@@ -174,6 +174,8 @@ tasks.register<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport")
       include("tmp/kotlin-classes/debug/**")
       include("intermediates/**/classes/**")
       include("intermediates/**/compileDebugKotlin/**")
+      // Only app code counts: test classes are always fully covered and would inflate this.
+      exclude("**/debugUnitTest/**", "**/debugAndroidTest/**", "**/test*/**")
     }.matching {
       // Generated code carries no behaviour worth measuring.
       exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/*_Factory*", "**/*_Impl*")
