@@ -17,3 +17,9 @@ local.properties
 .env
 debug.keystore
 *-debug.log
+
+# Quality tool binaries downloaded by scripts/quality.sh
+/.tools/
+
+# Node dependencies
+node_modules/

@@ -49,7 +49,8 @@ object Pbkdf2Helper {
             var u = mac.doFinal()
             val t = u.copyOf()
 
-            for (iter in 2..iterations) {
+            // PBKDF2 needs iterations - 1 additional rounds after the first block hash.
+            repeat((iterations - 1).coerceAtLeast(0)) {
                 mac.reset()
                 u = mac.doFinal(u)
                 for (j in t.indices) {

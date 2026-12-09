@@ -1,0 +1,107 @@
+# Quality gates
+
+Every push to any branch and every pull request runs `.github/workflows/ci.yml`.
+A change is mergeable only when the single check **`ci-required`** is green; it
+fails if any gate below fails. No gate needs a paid service, a Firebase project
+or an emulator.
+
+## What runs
+
+| Job | Gate | Fails when |
+| --- | --- | --- |
+| `static-analysis` | ktlint 1.5.0 on `app/src/**/*.kt`, `*.kts`, `app/*.kts` | formatting, import order, wildcard imports, unused imports, line length over 160 |
+| `static-analysis` | detekt 1.23.8, `config/detekt/detekt.yml` | a rule in that config reports an issue |
+| `secret-scan` | gitleaks 8.21.2 over the full git history | a credential appears in any commit |
+| `functions` | `npm ci`, `npm run lint`, `npm test`, `npm audit --audit-level=high --omit=dev` | an ESLint error, a failing `node --test` test, or a high/critical advisory in production dependencies |
+| `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
+| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 25%) |
+| `android` | `./gradlew assembleDebug` | the debug APK does not build |
+| `android-lint` | `./gradlew lintDebug` | Android Lint reports an error-severity issue |
+
+The Kotlin jobs run in parallel with the fast static and secret jobs, and all of
+them gate `ci-required`. Gradle dependencies are cached by
+`gradle/actions/setup-gradle`; the analysis binaries are cached under `.tools/`,
+keyed on `scripts/quality.sh`.
+
+## Run the same gates locally
+
+```bash
+./scripts/quality.sh              # ktlint + detekt + secret scan
+./scripts/quality.sh ktlint       # just formatting
+./scripts/quality.sh detekt       # just static analysis
+./scripts/quality.sh secrets      # just the secret scan
+
+./gradlew testDebugUnitTest jacocoTestReport
+node scripts/check-coverage.mjs   # coverage floor, reads the Jacoco XML
+./gradlew lintDebug assembleDebug
+
+cd functions && npm ci && npm run lint && npm test && npm audit --audit-level=high --omit=dev
+```
+
+`scripts/quality.sh` downloads ktlint, detekt and gitleaks into `.tools/`
+(git-ignored) and verifies each download against a pinned SHA-256, so a local run
+and a CI run use byte-identical tools. If you bump a version, update both the
+version and the checksum in that script.
+
+## Why the rules are tuned this way
+
+The app is a single-module Compose UI with large stateful screens and Arabic
+copy, so a few detekt defaults would fire on every screen without pointing at a
+defect. `config/detekt/detekt.yml` states the reasoning next to each change:
+
+- Complexity and size rules (`LongMethod`, `CyclomaticComplexMethod`,
+  `ComplexCondition`, `LongParameterList`, `TooManyFunctions`) exclude `**/ui/**`
+  and use thresholds just above today's worst offender, so the codebase can only
+  get tidier.
+- `MagicNumber` and `MaxLineLength` are off in detekt because colours, dimensions
+  and Arabic strings are pervasive, and ktlint already owns line length.
+- `FunctionNaming` accepts PascalCase so Compose entry points stay idiomatic.
+- Everything that has caught a real problem here stays on: swallowed exceptions,
+  generic catch blocks, unused imports and members, wildcard imports, exception
+  handling inside loops.
+
+Line length is 160 (`.editorconfig`), which is where wrapping Compose call sites
+and Arabic UI strings stop being useful.
+
+## Coverage floor
+
+`scripts/check-coverage.mjs` fails the build under 25% line coverage. It is a
+ratchet: raise the floor when coverage improves, never lower it to make a red
+build green. Override for a one-off look with
+`MIN_LINE_COVERAGE=0.4 node scripts/check-coverage.mjs <path-to-xml>`.
+
+## Secret scanning exceptions
+
+`.gitleaks.toml` keeps the full default ruleset. It exempts only:
+
+- unit and function test files, which use intentionally fake tokens and keys;
+- one `generic-api-key` false positive: the byte-length constant
+  `minPrivateKeyBytes`.
+
+If the scanner flags something real, rotate the credential first, then remove it
+from history (`git filter-repo`) before the branch can merge.
+
+## Branch protection
+
+`scripts/setup-branch-protection.sh` applies the required-check rule to `main`:
+
+```bash
+GITHUB_TOKEN=... ./scripts/setup-branch-protection.sh --apply
+```
+
+It requires `ci-required` on `main`, blocks force pushes and deletions, and does
+**not** require a pull request or a review, so direct pushes to `main` keep
+working for the owner. `enforce_admins` is false, so the owner can still bypass a
+red gate; set it to true once the pipeline is trusted. Run it without `--apply`
+to print the exact payload first.
+
+## Known gaps
+
+- Instrumented tests (`app/src/androidTest`) are not run: they need a device or
+  emulator, which the pipeline deliberately does not provision.
+- `firestore.test.js` needs the Firestore emulator and the
+  `@firebase/rules-unit-testing` package, which the repo does not install yet.
+  Until that is wired up, run the rules tests by hand:
+  `firebase emulators:exec --only firestore "node --test firestore.test.js"`.
+- The release build (`assembleRelease`) is not built in CI because it needs the
+  upload keystore and its passwords.

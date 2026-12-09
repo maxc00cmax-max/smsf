@@ -1,0 +1,138 @@
+# Detekt ruleset for the smsf Android app.
+#
+# This is deliberately not detekt's default set: the app is a Compose UI with
+# large, stateful screens and generated-looking data classes, so the default
+# complexity and magic-number thresholds fire on every screen without pointing
+# at a defect. The rules kept below are the ones that have caught real problems
+# here (swallowed failures, dead code, unused imports, generic catch blocks) plus
+# a few structural limits set just above today's worst offender so the codebase
+# can only get tidier, not messier. Run `./scripts/quality.sh detekt` locally.
+
+build:
+  maxIssues: 0
+  excludeCorrectable: false
+
+config:
+  validation: true
+  warningsAsErrors: false
+
+complexity:
+  active: true
+  LongMethod:
+    active: true
+    threshold: 120
+    excludes: ['**/ui/**'] # Compose screens are long by construction.
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 30 # Receivers and rule analysers branch heavily; today's worst is 29.
+    excludes: ['**/ui/**']
+  ComplexCondition:
+    active: true
+    threshold: 6
+    excludes: ['**/ui/**']
+  LongParameterList:
+    active: true
+    functionThreshold: 8
+    constructorThreshold: 10
+    ignoreDefaultParameters: true
+    excludes: ['**/ui/**']
+  NestedBlockDepth:
+    active: true
+    threshold: 5
+  TooManyFunctions:
+    active: true
+    thresholdInFiles: 30
+    thresholdInClasses: 35 # MainViewModel is the current ceiling.
+    thresholdInInterfaces: 15
+    thresholdInObjects: 20
+    excludes: ['**/ui/**']
+  LargeClass:
+    active: true
+    threshold: 800
+  ComplexInterface:
+    active: true
+    threshold: 20
+
+style:
+  active: true
+  MagicNumber:
+    active: false # Colour, dimension and timeout literals are pervasive and benign here.
+  MaxLineLength:
+    active: false # ktlint owns line length (see .editorconfig).
+  ReturnCount:
+    active: true
+    max: 6
+    excludeGuardClauses: true
+  WildcardImport:
+    active: true
+  UnusedPrivateProperty:
+    active: true
+  UnusedPrivateMember:
+    active: true
+  UnusedParameter:
+    active: true
+  ForbiddenComment:
+    active: true
+    comments: ['FIXME:', 'STOPSHIP:']
+  UnnecessaryAbstractClass:
+    active: true
+  UnnecessaryInheritance:
+    active: true
+  LoopWithTooManyJumpStatements:
+    active: false # Retry and drain loops here legitimately mix continue and break.
+  DestructuringDeclarationWithTooManyEntries:
+    active: false # Multi-value diagnostics reads better destructured.
+  ThrowsCount:
+    active: true
+    max: 4
+
+naming:
+  active: true
+  FunctionNaming:
+    active: true
+    # Compose entry points are PascalCase; everything else must stay camelCase.
+    functionPattern: '[a-zA-Z][a-zA-Z0-9]*'
+    excludes: ['**/test/**']
+  TopLevelPropertyNaming:
+    active: true
+    constantPattern: '[A-Z][_A-Z0-9]*'
+    propertyPattern: '[A-Za-z][_A-Za-z0-9]*'
+    privatePropertyPattern: '_?[A-Za-z][_A-Za-z0-9]*'
+  VariableNaming:
+    active: true
+    variablePattern: '[a-z][A-Za-z0-9]*'
+    privateVariablePattern: '_?[a-z][A-Za-z0-9]*'
+  MatchingDeclarationName:
+    active: true
+
+exceptions:
+  active: true
+  TooGenericExceptionCaught:
+    active: true
+  SwallowedException:
+    active: true
+  TooGenericExceptionThrown:
+    active: false # Result.failure(IllegalStateException(msg)) is the local idiom.
+  InstanceOfCheckForException:
+    active: true
+
+potential-bugs:
+  active: true
+  UnsafeCallOnNullableType:
+    active: true
+  LateinitUsage:
+    active: false # Android lifecycle wiring.
+
+coroutines:
+  active: true
+  GlobalCoroutineUsage:
+    active: true
+  RedundantSuspendModifier:
+    active: true
+  SuspendFunWithFlowReturnType:
+    active: true
+
+performance:
+  active: true
+  SpreadOperator:
+    active: false

@@ -163,7 +163,7 @@ object SettingsAnalyzer {
                 pattern = pattern,
                 packageName = selectedPackages.first(),
                 title = testTitle,
-                    body = testBody
+                body = testBody
             )
             if (!matched) {
                 return false to SettingsChangeDiagnostic(

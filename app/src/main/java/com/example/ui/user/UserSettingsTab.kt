@@ -329,7 +329,13 @@ private fun CompactPermissionsCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("oem_background_settings_button")
                         ) {
-                            Text("تشغيل تلقائي (${oem.manufacturerDisplay})", color = EmeraldBright, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "تشغيل تلقائي (${oem.manufacturerDisplay})",
+                                color = EmeraldBright,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         OutlinedButton(
                             onClick = { runCatching { context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context)) } },
@@ -465,7 +471,12 @@ private fun CompactSmsRuleCard(
                                                                 sectionInput = sug.senderAddress
                                                                 onAnalyzeSection(sug.senderAddress, selectedMode)
                                                             },
-                                                            label = { Text("${sug.senderAddress} (${sug.messageCount})", style = MaterialTheme.typography.labelMedium) },
+                                                            label = {
+                                                                Text(
+                                                                    "${sug.senderAddress} (${sug.messageCount})",
+                                                                    style = MaterialTheme.typography.labelMedium
+                                                                )
+                                                            },
                                                             colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
                                                         )
                                                     }
@@ -940,8 +951,20 @@ private fun InstalledAppsPickerDialog(
                                     colors = CheckboxDefaults.colors(checkedColor = EmeraldPrimary)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(app.appLabel, style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text(app.packageName, style = MaterialTheme.typography.labelMedium, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        app.appLabel,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        app.packageName,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
                             }
                         }

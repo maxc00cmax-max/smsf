@@ -402,6 +402,9 @@ class SecurityRepository(
         private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
         private val BLOCKED_SUFFIXES = listOf(".local", ".localhost", ".internal", ".arpa", ".lan", ".home", ".corp", ".localdomain")
 
+        // Each rejected host shape returns early on purpose; collapsing them would hide which
+        // rule refused a URL, and the security tests assert on those outcomes.
+        @Suppress("ReturnCount")
         fun isSafePublicHttpsBaseUrl(rawUrl: String): Boolean {
             val trimmed = rawUrl.trim().trimEnd('/')
             if (trimmed.isEmpty() || trimmed.length > 220) return false

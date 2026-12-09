@@ -6,6 +6,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  jacoco
 }
 
 android {
@@ -28,14 +29,14 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "$rootDir/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
       keyAlias = "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      storeFile = file("$rootDir/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
@@ -141,4 +142,39 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// Unit-test coverage. CI runs `testDebugUnitTest jacocoTestReport` and then
+// scripts/check-coverage.mjs enforces the floor; see docs/quality-gates.md.
+jacoco {
+  toolVersion = "0.8.13"
+}
+
+tasks.withType<Test>().configureEach {
+  extensions.configure<org.gradle.testing.jacoco.plugins.JacocoTaskExtension> {
+    isEnabled = true
+    includes = listOf("com.example.*")
+  }
+}
+
+tasks.register<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport") {
+  group = "verification"
+  description = "Writes the unit-test coverage report the CI gate reads."
+  dependsOn("testDebugUnitTest")
+  reports {
+    xml.required.set(true)
+    html.required.set(true)
+    csv.required.set(false)
+  }
+  val classTrees =
+    files(
+      layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
+      layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
+    ).asFileTree.matching {
+      // Generated code carries no behaviour worth measuring.
+      exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/*_Factory*", "**/*_Impl*")
+    }
+  classDirectories.setFrom(classTrees)
+  sourceDirectories.setFrom(files("src/main/java"))
+  executionData.setFrom(fileTree(layout.buildDirectory) { include("**/*.exec") })
 }

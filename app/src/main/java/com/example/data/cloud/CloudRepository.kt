@@ -1,3 +1,9 @@
+// Every public call in this file returns Result instead of throwing: it runs from background
+// coroutines on a device that may be offline, so any failure (IO, TLS, JSON, unexpected runtime
+// error) has to become a user-facing message rather than a crash. Catching Exception at each
+// network boundary is therefore the intended policy here, not an oversight.
+@file:Suppress("TooGenericExceptionCaught")
+
 package com.example.data.cloud
 
 import android.content.Context
@@ -116,7 +122,7 @@ class CloudRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException("تعذر التحقق من السيرفر"))
+            Result.failure(IllegalStateException("تعذر التحقق من السيرفر", e))
         }
     }
 
@@ -311,7 +317,7 @@ class CloudRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر"))
+            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر", e))
         }
     }
 
