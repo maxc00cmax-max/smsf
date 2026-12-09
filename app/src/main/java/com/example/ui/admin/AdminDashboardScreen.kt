@@ -286,7 +286,8 @@ fun AdminDashboardScreen(
                     2 -> ServerLicensesTab(
                         state = state,
                         onRefresh = onRefreshServerLicenses,
-                        onSetStatus = onSetServerLicenseStatus
+                        onSetStatus = onSetServerLicenseStatus,
+                        onAttachBot = onAttachBotToLicense
                     )
                     3 -> AdminSupportAndSecurityTab(
                         state = state,
@@ -765,7 +766,8 @@ private fun InspectorTab(
 private fun ServerLicensesTab(
     state: MainUiState,
     onRefresh: () -> Unit,
-    onSetStatus: (String, String) -> Unit
+    onSetStatus: (String, String) -> Unit,
+    onAttachBot: (String, String) -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -921,7 +923,7 @@ private fun ServerLicensesTab(
                             )
                             Button(
                                 onClick = {
-                                    onAttachBotToLicense(lic.tokenHash, botTokenInput.trim())
+                                    onAttachBot(lic.tokenHash, botTokenInput.trim())
                                     botTokenInput = ""
                                     botEditing = false
                                 },
