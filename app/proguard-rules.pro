@@ -35,6 +35,7 @@
 
 # Room Entities and Generated Implementations
 -keep class * extends androidx.room.RoomDatabase
+-keepclassmembers class * extends androidx.room.RoomDatabase { *; }
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
 

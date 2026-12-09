@@ -1,6 +1,7 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 object DispatchStatus {
@@ -12,7 +13,14 @@ object DispatchStatus {
     const val FAILED = "FAILED"
 }
 
-@Entity(tableName = "sms_dispatches")
+@Entity(
+    tableName = "sms_dispatches",
+    indices = [
+        Index(value = ["status", "nextRetryAtMs"]),
+        Index(value = ["dedupeHash", "createdAtMs"]),
+        Index(value = ["createdAtMs"])
+    ]
+)
 data class SmsDispatchEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val originalSender: String,

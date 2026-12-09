@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import com.example.HisnApplication
 import com.example.data.LicenseSessionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,12 +26,14 @@ class SmsWatchdogJobService : JobService() {
     override fun onStartJob(params: JobParameters?): Boolean {
         scope.launch {
             try {
-                val app = applicationContext as HisnApplication
+                val app = applicationContext as? HisnApplication ?: return@launch
                 val repo = app.securityRepository
                 val license = repo.evaluateActiveLicense()
+                val audit = repo.runSecurityAudit()
                 val config = repo.getForwardingConfig()
 
                 if (license is LicenseSessionState.ActiveUser &&
+                    !audit.hasCriticalThreat &&
                     config.isForwardingEnabled &&
                     config.isReadyToForward
                 ) {
@@ -39,6 +42,10 @@ class SmsWatchdogJobService : JobService() {
                         SmsDispatcher(applicationContext).drainQueue()
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep JobService resilient
             } finally {
                 jobFinished(params, false)
             }

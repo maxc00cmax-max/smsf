@@ -164,7 +164,7 @@ fun UserDashboardScreen(
                             IconButton(
                                 onClick = onRefreshPermissions,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("refresh_state_button")
                             ) {
                                 Icon(Icons.Filled.Refresh, "تحديث", tint = TextSecondary, modifier = Modifier.size(18.dp))
@@ -172,7 +172,7 @@ fun UserDashboardScreen(
                             IconButton(
                                 onClick = onLockApp,
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("lock_app_button")
                             ) {
                                 Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))

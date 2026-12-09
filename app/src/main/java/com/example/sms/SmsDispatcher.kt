@@ -103,6 +103,20 @@ class SmsDispatcher(private val context: Context) {
         includeSenderHeader: Boolean
     ): Boolean {
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+        if (item.targetPhone.count { it.isDigit() } !in 8..16) {
+            val err = "رقم الهاتف المستهدف غير صالح للإرسال"
+            dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, err, System.currentTimeMillis())
+            SmsFailureNotifier.reportFailure(
+                context = context,
+                dispatchId = item.id,
+                targetPhone = item.targetPhone,
+                errorCode = -3,
+                reasonArabic = err,
+                isSimTest = isSimTest
+            )
+            return false
+        }
+
         val subId = if (item.subscriptionId > 0) item.subscriptionId else defaultSubId
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
 
@@ -127,6 +141,7 @@ class SmsDispatcher(private val context: Context) {
             val partCount = parts.size.coerceAtLeast(1)
             val sentIntents = ArrayList<PendingIntent>(partCount)
             val deliveredIntents = ArrayList<PendingIntent>(partCount)
+            val reqBase = ((item.id % 50_000L).toInt() * 400)
 
             for (i in 0 until partCount) {
                 val isLastPart = i == partCount - 1
@@ -142,11 +157,11 @@ class SmsDispatcher(private val context: Context) {
                     putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
                     putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
                 }
-                val reqBase = ((item.id % 100_000L).toInt() * 100) + i
+                val partOffset = (i.coerceAtMost(199) * 2)
                 sentIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        reqBase,
+                        reqBase + partOffset,
                         sentIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -154,7 +169,7 @@ class SmsDispatcher(private val context: Context) {
                 deliveredIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        reqBase + 50,
+                        reqBase + partOffset + 1,
                         deliveredIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )

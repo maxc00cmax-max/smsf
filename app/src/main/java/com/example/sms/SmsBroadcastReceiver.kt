@@ -9,6 +9,7 @@ import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -31,7 +32,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val app = context.applicationContext as HisnApplication
+                val app = context.applicationContext as? HisnApplication ?: return@launch
                 val securityRepo = app.securityRepository
                 val dispatchDao = app.database.smsDispatchDao()
 
@@ -45,7 +46,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 if (!config.isForwardingEnabled ||
                     !config.smsForwardingEnabled ||
                     !config.smsRuleVerified ||
-                    !config.targetVerified
+                    !config.targetVerified ||
+                    config.targetPhoneNumber.count { it.isDigit() } !in 8..16
                 ) return@launch
 
                 val subIdFromIntent = intent.getIntExtra("subscription", -1)
@@ -55,7 +57,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 val now = System.currentTimeMillis()
 
                 for ((sender, bodyBuilder) in grouped) {
-                    val fullBody = bodyBuilder.toString()
+                    val fullBody = bodyBuilder.toString().take(1600)
                     if (fullBody.isBlank()) continue
 
                     if (SectionMatcher.isSamePhoneNumber(sender, config.targetPhoneNumber)) {
@@ -102,6 +104,10 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                         SmsDispatcher(context).drainQueue()
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep receiver resilient
             } finally {
                 pendingResult.finish()
             }

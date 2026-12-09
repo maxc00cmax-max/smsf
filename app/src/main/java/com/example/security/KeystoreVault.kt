@@ -2,12 +2,12 @@ package com.example.security
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -94,10 +94,17 @@ class KeystoreVault(context: Context) : VaultStore {
             ks.load(null)
             getOrCreateSecretKey(ks)?.let { return it }
         }
-        // Device-bound AES fallback strictly when AndroidKeyStore daemon is unavailable
-        val raw = MessageDigest.getInstance("SHA-256")
-            .digest(("hisn_vault_fallback_${Build.MODEL}_${Build.BOARD}").toByteArray(Charsets.UTF_8))
-        return SecretKeySpec(raw, "AES")
+        // High-entropy random per-install fallback strictly if Keystore HAL is unavailable
+        val existingB64 = prefs.getString(KEY_EMERGENCY_FALLBACK, null)
+        val rawBytes = if (!existingB64.isNullOrBlank()) {
+            Base64.decode(existingB64, Base64.NO_WRAP)
+        } else {
+            ByteArray(32).also {
+                SecureRandom().nextBytes(it)
+                prefs.edit().putString(KEY_EMERGENCY_FALLBACK, Base64.encodeToString(it, Base64.NO_WRAP)).apply()
+            }
+        }
+        return SecretKeySpec(rawBytes, "AES")
     }
 
     private fun getOrCreateSecretKey(keyStore: KeyStore): SecretKey? {
@@ -146,5 +153,6 @@ class KeystoreVault(context: Context) : VaultStore {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
         private const val KEY_ALIAS = "hisn_master_aes_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val KEY_EMERGENCY_FALLBACK = "_vault_ek_v2"
     }
 }

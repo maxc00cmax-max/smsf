@@ -146,7 +146,7 @@ fun AdminSupportAndSecurityTab(
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_save_backend_url_button")
                     ) {
                         Text("حفظ رابط السيرفر", style = MaterialTheme.typography.labelLarge)
@@ -244,7 +244,7 @@ fun AdminSupportAndSecurityTab(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("admin_save_tg_button")
                         ) {
                             if (state.isSavingSupportConfig) {
@@ -268,7 +268,7 @@ fun AdminSupportAndSecurityTab(
                                 },
                                 border = BorderStroke(1.dp, TelegramBlue),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier.heightIn(min = 38.dp)
+                                modifier = Modifier.heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.AutoMirrored.Filled.OpenInNew, "تجربة", tint = TelegramBlue, modifier = Modifier.size(15.dp))
                             }
@@ -358,7 +358,7 @@ fun AdminSupportAndSecurityTab(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("حفظ الرمز", style = MaterialTheme.typography.labelLarge)
                         }
@@ -369,7 +369,7 @@ fun AdminSupportAndSecurityTab(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Text("حذف", color = CrimsonAlert, style = MaterialTheme.typography.labelLarge)
                             }

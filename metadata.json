@@ -1,6 +1,6 @@
 {
   "name": "حصن الرسائل",
-  "description": "نظام توجيه رسائل SMS الذكي حسب القسم تلقائياً بدون إنترنت مع حماية التفعيل الأوفلاين ولوحة تحكم الأدمن",
+  "description": "تطبيق حصن الرسائل لتوجيه رسائل SMS وإشعارات النظام 24/7 مع فحص الإعدادات والرصيد وتفعيل آمن عبر السيرفر",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

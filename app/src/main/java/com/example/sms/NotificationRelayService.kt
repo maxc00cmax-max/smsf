@@ -8,6 +8,7 @@ import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
 import com.example.data.SmsDispatchEntity
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -46,77 +47,89 @@ class NotificationRelayService : NotificationListenerService() {
 
         val notification = item.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val extras = notification.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty().trim()
         val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
-        val body = bigText.ifBlank { plainText }
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
+            ?.joinToString("\n")
+            .orEmpty()
+        val body = bigText.ifBlank { plainText }.ifBlank { textLines }
         val combined = NotificationMatcher.extractNotificationText(title, body)
         if (combined.isBlank()) return
 
         serviceScope.launch {
-            val app = applicationContext as HisnApplication
-            val securityRepo = app.securityRepository
-            val dispatchDao = app.database.smsDispatchDao()
+            try {
+                val app = applicationContext as? HisnApplication ?: return@launch
+                val securityRepo = app.securityRepository
+                val dispatchDao = app.database.smsDispatchDao()
 
-            val license = securityRepo.evaluateActiveLicense()
-            if (license !is LicenseSessionState.ActiveUser) return@launch
+                val license = securityRepo.evaluateActiveLicense()
+                if (license !is LicenseSessionState.ActiveUser) return@launch
 
-            val audit = securityRepo.runSecurityAudit()
-            if (audit.hasCriticalThreat) return@launch
+                val audit = securityRepo.runSecurityAudit()
+                if (audit.hasCriticalThreat) return@launch
 
-            val appLabel = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
-            recordRecentPreview(
-                CapturedNotificationPreview(
+                val appLabel = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
+                recordRecentPreview(
+                    CapturedNotificationPreview(
+                        packageName = pkg,
+                        appLabel = appLabel,
+                        title = title,
+                        body = body,
+                        timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                )
+
+                val config = securityRepo.getForwardingConfig()
+                if (!config.isForwardingEnabled ||
+                    !config.notificationForwardingEnabled ||
+                    !config.notificationRuleVerified ||
+                    !config.targetVerified ||
+                    config.targetPhoneNumber.count { it.isDigit() } !in 8..16
+                ) {
+                    return@launch
+                }
+
+                val matched = NotificationMatcher.matches(
+                    selectedPackages = config.notificationPackages,
+                    mode = config.notificationFormatMode,
+                    pattern = config.notificationPattern,
                     packageName = pkg,
-                    appLabel = appLabel,
                     title = title,
-                    body = body,
-                    timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    body = body
                 )
-            )
+                if (!matched) return@launch
 
-            val config = securityRepo.getForwardingConfig()
-            if (!config.isForwardingEnabled ||
-                !config.notificationForwardingEnabled ||
-                !config.notificationRuleVerified ||
-                config.targetPhoneNumber.count { it.isDigit() } < 8
-            ) {
-                return@launch
-            }
+                val now = System.currentTimeMillis()
+                val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
+                if (dispatchDao.countRecentWithHash(dedupeHash, now - 30_000L) > 0) return@launch
 
-            val matched = NotificationMatcher.matches(
-                selectedPackages = config.notificationPackages,
-                mode = config.notificationFormatMode,
-                pattern = config.notificationPattern,
-                packageName = pkg,
-                title = title,
-                body = body
-            )
-            if (!matched) return@launch
-
-            val now = System.currentTimeMillis()
-            val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
-            if (dispatchDao.countRecentWithHash(dedupeHash, now - 30_000L) > 0) return@launch
-
-            dispatchDao.insert(
-                SmsDispatchEntity(
-                    originalSender = "إشعار: $appLabel",
-                    matchedSection = appLabel,
-                    messageBody = combined,
-                    targetPhone = config.targetPhoneNumber,
-                    subscriptionId = config.preferredSubscriptionId,
-                    dedupeHash = dedupeHash,
-                    status = DispatchStatus.PENDING,
-                    createdAtMs = now,
-                    updatedAtMs = now
+                dispatchDao.insert(
+                    SmsDispatchEntity(
+                        originalSender = "إشعار: $appLabel",
+                        matchedSection = appLabel,
+                        messageBody = combined.take(1200),
+                        targetPhone = config.targetPhoneNumber,
+                        subscriptionId = config.preferredSubscriptionId,
+                        dedupeHash = dedupeHash,
+                        status = DispatchStatus.PENDING,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
                 )
-            )
 
-            val startedFgs = SmsForwardService.startOrKick(applicationContext)
-            if (!startedFgs) {
-                SmsDispatcher(applicationContext).drainQueue()
+                val startedFgs = SmsForwardService.startOrKick(applicationContext)
+                if (!startedFgs) {
+                    SmsDispatcher(applicationContext).drainQueue()
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep NotificationListenerService resilient on unexpected OEM payload quirks
             }
         }
     }

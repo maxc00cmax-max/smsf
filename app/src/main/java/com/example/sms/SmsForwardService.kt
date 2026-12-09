@@ -70,12 +70,16 @@ class SmsForwardService : Service() {
         retryLoopJob = serviceScope.launch {
             while (isActive) {
                 delay(45_000L)
-                val app = applicationContext as HisnApplication
+                val app = applicationContext as? HisnApplication ?: break
                 val repo = app.securityRepository
                 val license = repo.evaluateActiveLicense()
+                val audit = repo.runSecurityAudit()
                 val config = repo.getForwardingConfig()
 
-                if (license !is LicenseSessionState.ActiveUser || !config.isForwardingEnabled) {
+                if (license !is LicenseSessionState.ActiveUser ||
+                    audit.hasCriticalThreat ||
+                    !config.isForwardingEnabled
+                ) {
                     stopSelfCleanly()
                     break
                 }

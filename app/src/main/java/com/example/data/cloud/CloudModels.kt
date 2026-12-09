@@ -29,7 +29,10 @@ data class SupportConfigModel(
 
         fun isValidTelegramUrl(url: String): Boolean {
             if (url.isEmpty()) return true
-            return url.length <= 200 && TELEGRAM_REGEX.matches(url)
+            if (url.length > 200 || url.contains("..") || url.substringAfter("://").contains("//")) {
+                return false
+            }
+            return TELEGRAM_REGEX.matches(url)
         }
     }
 }
@@ -53,5 +56,6 @@ data class CloudLicenseModel(
     companion object {
         const val STATUS_ACTIVE = "active"
         const val STATUS_REVOKED = "revoked"
+        const val STATUS_EXPIRED = "expired"
     }
 }

@@ -165,8 +165,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cloudRepo.checkServerLicenseStatus(active.token, securityRepo.deviceId)
                     .onSuccess { (status, support) ->
                         _uiState.update { it.copy(supportConfig = support) }
-                        if (status == CloudLicenseModel.STATUS_REVOKED) {
-                            revokeDeviceLicenseAndLock("تم إلغاء التوكين من السيرفر")
+                        if (status == CloudLicenseModel.STATUS_REVOKED || status == CloudLicenseModel.STATUS_EXPIRED) {
+                            revokeDeviceLicenseAndLock(
+                                if (status == CloudLicenseModel.STATUS_EXPIRED) "انتهت صلاحية التوكين من السيرفر"
+                                else "تم إلغاء التوكين من السيرفر"
+                            )
                         }
                     }
             } else {
@@ -398,14 +401,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sampleBody = sampleBody,
                     permissions = curPerms
                 )
-                val updated = securityRepo.getForwardingConfig().copy(
+                val updatedBase = securityRepo.getForwardingConfig().copy(
                     smsForwardingEnabled = smsEnabled,
                     sectionName = if (mode == SectionMatchMode.ALL_SMS) "" else sectionName.trim(),
                     matchMode = mode,
                     verifiedSectionMatchesCount = matchCount,
                     smsRuleVerified = verified
                 )
+                val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {
+                    updatedBase.copy(isForwardingEnabled = false)
+                } else {
+                    updatedBase
+                }
                 securityRepo.saveForwardingConfig(updated)
+                if (!updated.isForwardingEnabled) {
+                    SmsForwardService.stop(app)
+                    SmsWatchdogJobService.cancel(app)
+                }
                 QuadSave(securityRepo.getForwardingConfig(), curPerms, inboxResult, diag)
             }
             _uiState.update {
@@ -440,14 +452,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sampleBody = sampleBody,
                     permissions = curPerms
                 )
-                val updated = securityRepo.getForwardingConfig().copy(
+                val updatedBase = securityRepo.getForwardingConfig().copy(
                     notificationForwardingEnabled = notifEnabled,
                     notificationPackages = selectedPackages,
                     notificationFormatMode = mode,
                     notificationPattern = pattern.trim(),
                     notificationRuleVerified = verified
                 )
+                val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {
+                    updatedBase.copy(isForwardingEnabled = false)
+                } else {
+                    updatedBase
+                }
                 securityRepo.saveForwardingConfig(updated)
+                if (!updated.isForwardingEnabled) {
+                    SmsForwardService.stop(app)
+                    SmsWatchdogJobService.cancel(app)
+                }
                 Triple(securityRepo.getForwardingConfig(), curPerms, diag)
             }
             _uiState.update {
@@ -484,7 +505,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     permissions = curPerms,
                     activeSims = curSims
                 )
-                securityRepo.saveForwardingConfig(candidate.copy(targetVerified = verified))
+                val verifiedConfig = candidate.copy(targetVerified = verified).let {
+                    if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
+                }
+                securityRepo.saveForwardingConfig(verifiedConfig)
+                if (!verifiedConfig.isForwardingEnabled) {
+                    SmsForwardService.stop(app)
+                    SmsWatchdogJobService.cancel(app)
+                }
                 QuadSave(securityRepo.getForwardingConfig(), curPerms, curSims, diag)
             }
             _uiState.update {
@@ -501,32 +529,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleForwardingService(enable: Boolean) {
         viewModelScope.launch {
-            val (persisted, perms) = withContext(Dispatchers.IO) {
+            val (persisted, perms, audit) = withContext(Dispatchers.IO) {
                 val curCfg = securityRepo.getForwardingConfig()
                 val curPerms = PermissionsHelper.getSnapshot(app)
+                val curAudit = securityRepo.runSecurityAudit()
                 val hasActiveSourcePerm = (!curCfg.smsForwardingEnabled || curPerms.allSmsCoreGranted) &&
                     (!curCfg.notificationForwardingEnabled || curPerms.notificationAccessGranted)
 
-                if (enable && (!curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
-                    curCfg to curPerms
+                if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
+                    Triple(curCfg, curPerms, curAudit)
                 } else {
                     val updated = curCfg.copy(isForwardingEnabled = enable)
                     securityRepo.saveForwardingConfig(updated)
-                    securityRepo.getForwardingConfig() to curPerms
+                    Triple(securityRepo.getForwardingConfig(), curPerms, curAudit)
                 }
             }
-            if (persisted.isForwardingEnabled && enable) {
+            if (persisted.isForwardingEnabled && enable && !audit.hasCriticalThreat) {
                 SmsForwardService.startOrKick(app)
                 SmsWatchdogJobService.schedule(app)
-            } else if (!enable) {
+            } else if (!enable || !persisted.isForwardingEnabled) {
                 SmsForwardService.stop(app)
                 SmsWatchdogJobService.cancel(app)
             }
-            val diagnostic = SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)
+            val diagnostic = if (enable && audit.hasCriticalThreat) {
+                com.example.sms.SettingsChangeDiagnostic(
+                    actionTitle = "حظر أمني",
+                    level = com.example.sms.DiagnosticLevel.FAILED,
+                    summaryArabic = "تعذر التشغيل: تم رصد بيئة غير آمنة أو تلاعب بالنظام."
+                )
+            } else {
+                SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)
+            }
             _uiState.update {
                 it.copy(
                     forwardingConfig = persisted,
                     permissions = perms,
+                    securityAudit = audit,
                     settingsDiagnostic = diagnostic,
                     statusBannerMessage = diagnostic.summaryArabic
                 )
@@ -537,12 +575,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runLiveSimTest(testPhoneOverride: String? = null, subIdOverride: Int? = null) {
         val cfg = _uiState.value.forwardingConfig
         val phone = testPhoneOverride?.trim()?.takeIf { it.isNotBlank() } ?: cfg.targetPhoneNumber
-        if (phone.count { it.isDigit() } < 8) {
+        if (phone.count { it.isDigit() } !in 8..16) {
             SmsFailureNotifier.updateSimTestState(
                 SimTestOutcome(
                     state = SimTestState.FAILED,
                     targetPhone = phone,
-                    messageArabic = "أدخل رقماً صحيحاً (8+ أرقام).",
+                    messageArabic = "أدخل رقماً صحيحاً (8 إلى 16 رقم).",
                     timestampMs = System.currentTimeMillis()
                 )
             )
@@ -560,6 +598,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
         viewModelScope.launch {
             val dispatchId = withContext(Dispatchers.IO) {
+                if (securityRepo.runSecurityAudit().hasCriticalThreat) {
+                    SmsFailureNotifier.updateSimTestState(
+                        SimTestOutcome(
+                            state = SimTestState.FAILED,
+                            targetPhone = phone,
+                            messageArabic = "تعذر الفحص: تم رصد بيئة غير آمنة.",
+                            timestampMs = System.currentTimeMillis()
+                        )
+                    )
+                    return@withContext -1L
+                }
                 val id = dispatchDao.insert(
                     SmsDispatchEntity(
                         originalSender = "اختبار الشريحة",
@@ -576,8 +625,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SmsDispatcher(app).sendSingleDispatchNow(id)
                 id
             }
-            _uiState.update {
-                it.copy(simTestOutcome = it.simTestOutcome.copy(dispatchId = dispatchId))
+            if (dispatchId > 0L) {
+                _uiState.update {
+                    it.copy(simTestOutcome = it.simTestOutcome.copy(dispatchId = dispatchId))
+                }
             }
         }
     }

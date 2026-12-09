@@ -88,15 +88,16 @@ fun LazyListScope.userLogsSection(
                         Text("٥. سجل التوجيه (${dispatches.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
                     if (dispatches.isNotEmpty()) {
-                        Text(
-                            text = "مسح",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextSecondary,
-                            modifier = Modifier
-                                .clickable(onClick = onClearHistory)
-                                .padding(horizontal = 6.dp, vertical = 4.dp)
-                                .testTag("clear_dispatch_history_button")
-                        )
+                        TextButton(
+                            onClick = onClearHistory,
+                            modifier = Modifier.testTag("clear_dispatch_history_button")
+                        ) {
+                            Text(
+                                text = "مسح",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                        }
                     }
                 }
 
@@ -218,14 +219,16 @@ private fun CompactDispatchCard(
                     color = TextMuted
                 )
                 if (item.status == DispatchStatus.FAILED || item.status == DispatchStatus.RETRY_SCHEDULED) {
-                    Text(
-                        text = "إعادة",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldBright,
-                        modifier = Modifier
-                            .clickable(onClick = onRetry)
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    )
+                    TextButton(
+                        onClick = onRetry,
+                        modifier = Modifier.testTag("retry_dispatch_button_${item.id}")
+                    ) {
+                        Text(
+                            text = "إعادة",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = EmeraldBright
+                        )
+                    }
                 }
             }
             if (!item.errorReason.isNullOrBlank()) {

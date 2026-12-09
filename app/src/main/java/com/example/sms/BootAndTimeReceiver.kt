@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.example.HisnApplication
 import com.example.data.LicenseSessionState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -16,7 +17,7 @@ class BootAndTimeReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val app = context.applicationContext as HisnApplication
+                val app = context.applicationContext as? HisnApplication ?: return@launch
                 val repo = app.securityRepository
 
                 when (action) {
@@ -30,8 +31,10 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                     ACTION_HTC_QUICKBOOT,
                     Intent.ACTION_MY_PACKAGE_REPLACED -> {
                         val license = repo.evaluateActiveLicense()
+                        val audit = repo.runSecurityAudit()
                         val config = repo.getForwardingConfig()
                         if (license is LicenseSessionState.ActiveUser &&
+                            !audit.hasCriticalThreat &&
                             config.isForwardingEnabled &&
                             config.isReadyToForward
                         ) {
@@ -40,6 +43,10 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep receiver resilient on unexpected OEM boot state
             } finally {
                 pendingResult.finish()
             }

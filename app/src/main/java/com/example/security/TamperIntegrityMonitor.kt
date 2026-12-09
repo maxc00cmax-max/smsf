@@ -137,7 +137,7 @@ object TamperIntegrityMonitor {
             val validStandard = dataDir.contains("/$pkg/") &&
                 (dataDir.startsWith("/data/user/") || dataDir.startsWith("/data/data/"))
             val uidUserId = Process.myUid() / 100000
-            !validStandard || (uidUserId > 0 && uidUserId != 0 && !dataDir.contains("/data/user/$uidUserId/"))
+            !validStandard || (uidUserId > 0 && !dataDir.contains("/data/user/$uidUserId/"))
         }.getOrDefault(false)
     }
 

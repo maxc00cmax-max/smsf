@@ -212,7 +212,7 @@ fun AdminDashboardScreen(
                                 IconButton(
                                     onClick = onLogout,
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(48.dp)
                                         .testTag("admin_logout_button")
                                 ) {
                                     Icon(Icons.AutoMirrored.Filled.Logout, "خروج", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
@@ -451,7 +451,7 @@ private fun GeneratorTab(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                             .testTag("admin_generate_token_button")
                     ) {
                         Icon(Icons.Filled.Key, null, modifier = Modifier.size(15.dp))
@@ -491,7 +491,7 @@ private fun GeneratorTab(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("copy_generated_token_button")
                                 ) {
                                     Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(14.dp))
@@ -504,7 +504,7 @@ private fun GeneratorTab(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 48.dp)
                                 ) {
                                     Icon(Icons.Filled.Share, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
@@ -578,7 +578,7 @@ private fun InspectorTab(
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("فحص", style = MaterialTheme.typography.labelLarge)
                     }
@@ -657,7 +657,7 @@ private fun ServerLicensesTab(
                     enabled = state.isServerConfigured && !state.isLoadingServerLicenses,
                     border = BorderStroke(1.dp, ObsidianBorder),
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.heightIn(min = 36.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     if (state.isLoadingServerLicenses) {
                         CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = EmeraldBright)
@@ -740,7 +740,7 @@ private fun ServerLicensesTab(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Icon(
                                 imageVector = if (isRevoked) Icons.Filled.CheckCircle else Icons.Filled.Block,

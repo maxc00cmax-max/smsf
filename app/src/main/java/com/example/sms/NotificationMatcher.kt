@@ -30,6 +30,9 @@ object NotificationMatcher {
             return "الصيغة طويلة جداً"
         }
         if (mode == NotificationFormatMode.REGEX_PATTERN) {
+            if (hasUnsafeRegexConstructs(trimmed)) {
+                return "صيغة Regex معقدة جداً — بسّط التكرار"
+            }
             return try {
                 Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
                 null
@@ -38,6 +41,54 @@ object NotificationMatcher {
             }
         }
         return null
+    }
+
+    private fun hasUnsafeRegexConstructs(pattern: String): Boolean {
+        // Reject backreferences (\1..\9) and lookaround assertions that can trigger catastrophic backtracking
+        if (Regex("\\\\[1-9]|\\(\\?[=!<]").containsMatchIn(pattern)) return true
+
+        val stackHasQuantifier = ArrayDeque<Boolean>()
+        var escaped = false
+        var inCharClass = false
+        var i = 0
+        while (i < pattern.length) {
+            val ch = pattern[i]
+            if (escaped) {
+                escaped = false
+                i++
+                continue
+            }
+            if (ch == '\\') {
+                escaped = true
+                i++
+                continue
+            }
+            if (inCharClass) {
+                if (ch == ']') inCharClass = false
+                i++
+                continue
+            }
+            when (ch) {
+                '[' -> inCharClass = true
+                '(' -> stackHasQuantifier.addLast(false)
+                ')' -> {
+                    val innerHadQuantifier = if (stackHasQuantifier.isEmpty()) false else stackHasQuantifier.removeLast()
+                    val next = pattern.getOrNull(i + 1)
+                    val groupQuantified = next == '+' || next == '*' || next == '?' || next == '{'
+                    if (innerHadQuantifier && groupQuantified) return true
+                    if (groupQuantified && stackHasQuantifier.isNotEmpty()) {
+                        stackHasQuantifier[stackHasQuantifier.lastIndex] = true
+                    }
+                }
+                '+', '*', '?', '{' -> {
+                    if (stackHasQuantifier.isNotEmpty()) {
+                        stackHasQuantifier[stackHasQuantifier.lastIndex] = true
+                    }
+                }
+            }
+            i++
+        }
+        return false
     }
 
     fun matches(
@@ -49,7 +100,7 @@ object NotificationMatcher {
         body: String
     ): Boolean {
         if (packageName.isBlank() || packageName !in selectedPackages) return false
-        val combined = extractNotificationText(title, body)
+        val combined = extractNotificationText(title, body).take(2000)
         if (combined.isBlank()) return false
 
         return when (mode) {
@@ -68,7 +119,7 @@ object NotificationMatcher {
             }
             NotificationFormatMode.REGEX_PATTERN -> {
                 val trimmed = pattern.trim()
-                if (trimmed.isEmpty()) return false
+                if (trimmed.isEmpty() || hasUnsafeRegexConstructs(trimmed)) return false
                 runCatching {
                     Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
                         .containsMatchIn(combined)

@@ -186,6 +186,7 @@ private fun CompactPermissionsCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)
                     .clickable { expanded = !expanded },
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -247,7 +248,7 @@ private fun CompactPermissionsCard(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("request_all_permissions_button")
                         ) {
                             Text("منح صلاحيات الهاتف و SMS", style = MaterialTheme.typography.labelLarge)
@@ -262,7 +263,7 @@ private fun CompactPermissionsCard(
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("grant_notification_access_button")
                         ) {
                             Icon(Icons.Filled.NotificationsActive, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
@@ -288,7 +289,7 @@ private fun CompactPermissionsCard(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("battery_exempt_button")
                                 ) {
                                     Icon(Icons.Filled.BatteryChargingFull, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
@@ -307,7 +308,7 @@ private fun CompactPermissionsCard(
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .heightIn(min = 38.dp)
+                                        .heightIn(min = 48.dp)
                                         .testTag("auto_revoke_whitelist_button")
                                 ) {
                                     Icon(Icons.Filled.VerifiedUser, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
@@ -325,7 +326,7 @@ private fun CompactPermissionsCard(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("oem_background_settings_button")
                         ) {
                             Text("تشغيل تلقائي (${oem.manufacturerDisplay})", color = EmeraldBright, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -336,7 +337,7 @@ private fun CompactPermissionsCard(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 36.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("open_app_settings_button")
                         ) {
                             Icon(Icons.Filled.Settings, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
@@ -379,7 +380,10 @@ private fun CompactSmsRuleCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.FilterAlt, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                     Text("٢. رسائل SMS", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    VerifiedPill(verified = !cfg.smsForwardingEnabled || cfg.smsRuleVerified)
+                    val smsDirty = smsEnabled != cfg.smsForwardingEnabled ||
+                        selectedMode != cfg.matchMode ||
+                        (selectedMode != SectionMatchMode.ALL_SMS && sectionInput.trim() != cfg.sectionName)
+                    VerifiedPill(verified = !cfg.smsForwardingEnabled || cfg.smsRuleVerified, dirty = smsDirty)
                 }
                 HisnSwitch(
                     checked = smsEnabled,
@@ -514,7 +518,7 @@ private fun CompactSmsRuleCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("save_section_button")
             ) {
                 Text(if (smsEnabled) "اختبار وحفظ SMS" else "حفظ إيقاف SMS", style = MaterialTheme.typography.labelLarge)
@@ -568,7 +572,11 @@ private fun CompactNotificationRuleCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Icon(Icons.Filled.NotificationsActive, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                     Text("٣. إشعارات التطبيقات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified)
+                    val notifDirty = notifEnabled != cfg.notificationForwardingEnabled ||
+                        selectedPackages != cfg.notificationPackages ||
+                        notifMode != cfg.notificationFormatMode ||
+                        (notifMode != NotificationFormatMode.ALL_FROM_APP && notifPattern.trim() != cfg.notificationPattern)
+                    VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified, dirty = notifDirty)
                 }
                 HisnSwitch(
                     checked = notifEnabled,
@@ -585,7 +593,7 @@ private fun CompactNotificationRuleCard(
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 36.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Text("منح إذن قراءة إشعارات الستارة", color = AmberAccent, style = MaterialTheme.typography.labelMedium)
                     }
@@ -601,7 +609,7 @@ private fun CompactNotificationRuleCard(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("pick_apps_button")
                 ) {
                     Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
@@ -724,7 +732,7 @@ private fun CompactNotificationRuleCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 38.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("save_notif_rule_button")
             ) {
                 Text(if (notifEnabled) "اختبار وحفظ الإشعارات" else "حفظ إيقاف الإشعارات", style = MaterialTheme.typography.labelLarge)
@@ -756,7 +764,10 @@ private fun CompactTargetAndBalanceCard(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.PhoneAndroid, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                 Text("٤. الرقم والشريحة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                VerifiedPill(verified = cfg.targetVerified)
+                val targetDirty = targetPhoneInput.trim() != cfg.targetPhoneNumber ||
+                    selectedSubId != cfg.preferredSubscriptionId ||
+                    includeHeader != cfg.includeSenderHeader
+                VerifiedPill(verified = cfg.targetVerified, dirty = targetDirty)
             }
 
             OutlinedTextField(
@@ -806,7 +817,7 @@ private fun CompactTargetAndBalanceCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("save_target_phone_button")
                 ) {
                     Text("اختبار وحفظ", style = MaterialTheme.typography.labelLarge)
@@ -820,7 +831,7 @@ private fun CompactTargetAndBalanceCard(
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                     modifier = Modifier
                         .weight(1f)
-                        .heightIn(min = 38.dp)
+                        .heightIn(min = 48.dp)
                         .testTag("run_sim_test_button")
                 ) {
                     if (simTest.state == SimTestState.SENDING) {
@@ -955,15 +966,20 @@ private fun InstalledAppsPickerDialog(
 }
 
 @Composable
-private fun VerifiedPill(verified: Boolean) {
+private fun VerifiedPill(verified: Boolean, dirty: Boolean = false) {
+    val isOk = verified && !dirty
     Surface(
-        color = if (verified) EmeraldContainer else AmberContainer,
+        color = if (isOk) EmeraldContainer else AmberContainer,
         shape = RoundedCornerShape(6.dp)
     ) {
         Text(
-            text = if (verified) "مُختبر ✓" else "يحتاج اختبار",
+            text = when {
+                dirty -> "اضغط حفظ"
+                verified -> "مُختبر ✓"
+                else -> "يحتاج اختبار"
+            },
             style = MaterialTheme.typography.labelMedium,
-            color = if (verified) EmeraldBright else AmberAccent,
+            color = if (isOk) EmeraldBright else AmberAccent,
             modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
         )
     }
@@ -998,8 +1014,8 @@ private fun SettingsDiagnosticBanner(
                     Icon(icon, null, tint = accent, modifier = Modifier.size(16.dp))
                     Text(diagnostic.actionTitle, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(14.dp))
+                IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(16.dp))
                 }
             }
             Text(diagnostic.summaryArabic, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)

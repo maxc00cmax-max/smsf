@@ -278,7 +278,7 @@ fun ActivationScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("copy_device_id_button")
                             ) {
                                 Icon(Icons.Filled.ContentCopy, "نسخ", tint = EmeraldBright, modifier = Modifier.size(16.dp))
@@ -295,7 +295,7 @@ fun ActivationScreen(
                                     }
                                 },
                                 modifier = Modifier
-                                    .size(40.dp)
+                                    .size(48.dp)
                                     .testTag("share_device_id_button")
                             ) {
                                 Icon(Icons.Filled.Share, "مشاركة", tint = TextPrimary, modifier = Modifier.size(16.dp))
@@ -434,7 +434,7 @@ fun ActivationScreen(
                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("activate_button")
                         ) {
                             if (state.isActivating) {

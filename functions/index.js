@@ -39,7 +39,12 @@ async function verifyAdminRequest(req) {
   const nonceHeader = req.get("x-hisn-nonce") || "";
   const sigHeader = req.get("x-hisn-signature") || "";
 
-  if (!/^\d{10,15}$/.test(tsHeader) || !/^[A-Za-z0-9_-]{16,64}$/.test(nonceHeader) || !sigHeader) {
+  if (
+    !/^\d{10,15}$/.test(tsHeader) ||
+    !/^[A-Za-z0-9_-]{16,64}$/.test(nonceHeader) ||
+    !sigHeader ||
+    sigHeader.length > 256
+  ) {
     return { ok: false, status: 401, error: "بيانات التوثيق غير مكتملة" };
   }
 
@@ -50,6 +55,9 @@ async function verifyAdminRequest(req) {
   }
 
   const rawBody = req.rawBody ? req.rawBody.toString("utf8") : JSON.stringify(req.body || {});
+  if (rawBody.length > 64_000) {
+    return { ok: false, status: 413, error: "حجم الطلب يتجاوز الحد المسموح" };
+  }
   const bodyHash = sha256Hex(rawBody);
   const canonical = `${req.method.toUpperCase()}|${req.path}|${tsHeader}|${nonceHeader}|${bodyHash}`;
 
@@ -75,7 +83,10 @@ async function verifyAdminRequest(req) {
       if (existing.exists) {
         throw new Error("REPLAY");
       }
-      tx.set(nonceRef, { expiresAtMs: nowMs + 180_000 });
+      tx.set(nonceRef, {
+        expiresAtMs: nowMs + 180_000,
+        expireAt: new Date(nowMs + 300_000)
+      });
     });
   } catch {
     return { ok: false, status: 409, error: "طلب مكرر مرفوض" };
@@ -86,7 +97,10 @@ async function verifyAdminRequest(req) {
 
 function isValidTelegramUrl(url) {
   if (!url) return true;
-  return url.length <= 200 && /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_/+\-]{2,120}$/.test(url);
+  if (url.length > 200 || url.includes("..") || url.slice(8).includes("//")) {
+    return false;
+  }
+  return /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_/+\-]{2,120}$/.test(url);
 }
 
 async function readSupportConfig() {
@@ -119,7 +133,12 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
       const body = req.body || {};
       const token = typeof body.token === "string" ? body.token.trim() : "";
       const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 64) : "";
-      if (!token.startsWith("HF1.") || token.length < 32 || !deviceId) {
+      if (
+        !token.startsWith("HF1.") ||
+        token.length < 32 ||
+        token.length > 512 ||
+        !/^[A-Z0-9-]{8,64}$/.test(deviceId)
+      ) {
         return res.status(400).json({ ok: false, error: "صيغة التوكين أو الجهاز غير صالحة" });
       }
       const hash = sha256Hex(token);
@@ -167,7 +186,7 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
       const token = typeof body.token === "string" ? body.token.trim() : "";
       const deviceId = typeof body.deviceId === "string" ? body.deviceId.trim().slice(0, 64) : "";
       const support = await readSupportConfig();
-      if (!token) {
+      if (!token || token.length > 512) {
         return res.status(200).json({ status: "locked", support });
       }
       const snap = await db.collection("licenses").doc(sha256Hex(token)).get();
@@ -175,8 +194,11 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
         return res.status(200).json({ status: "revoked", support });
       }
       const lic = snap.data();
-      if (lic.status !== "active" || (lic.boundDeviceId && deviceId && lic.boundDeviceId !== deviceId)) {
+      if (lic.status !== "active" || (lic.boundDeviceId && (!deviceId || lic.boundDeviceId !== deviceId))) {
         return res.status(200).json({ status: "revoked", support });
+      }
+      if (typeof lic.expiresAtMs === "number" && Date.now() >= lic.expiresAtMs) {
+        return res.status(200).json({ status: "expired", support });
       }
       return res.status(200).json({ status: "active", support });
     }
@@ -192,28 +214,46 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
         const b = req.body || {};
         const tokenHash = typeof b.tokenHash === "string" && /^[a-f0-9]{64}$/.test(b.tokenHash) ? b.tokenHash : "";
         const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
-        const targetDeviceId = typeof b.targetDeviceId === "string" ? b.targetDeviceId.trim().slice(0, 64) : "ANY-DEVICE";
         const deviceBound = Boolean(b.deviceBound);
+        const targetDeviceId = deviceBound
+          ? (typeof b.targetDeviceId === "string" ? b.targetDeviceId.trim().slice(0, 64) : "")
+          : "ANY-DEVICE";
         const durationLabel = typeof b.durationLabel === "string" ? b.durationLabel.trim().slice(0, 40) : "";
         const tokenPreview = typeof b.tokenPreview === "string" ? b.tokenPreview.trim().slice(0, 24) : "";
         const expiresAtMs = Number(b.expiresAtMs || 0);
-        if (!tokenHash || !label || !durationLabel || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) {
+        const now = Date.now();
+        const maxExpiry = now + 10 * 365 * 86_400_000;
+        if (
+          !tokenHash ||
+          !label ||
+          !durationLabel ||
+          (deviceBound && !/^[A-Z0-9-]{8,64}$/.test(targetDeviceId)) ||
+          !Number.isFinite(expiresAtMs) ||
+          expiresAtMs <= now + 30_000 ||
+          expiresAtMs > maxExpiry
+        ) {
           return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة" });
         }
-        const now = Date.now();
-        await db.collection("licenses").doc(tokenHash).set({
-          tokenHash,
-          tokenPreview,
-          label,
-          targetDeviceId,
-          deviceBound,
-          durationLabel,
-          status: "active",
-          expiresAtMs,
-          boundDeviceId: "",
-          createdAtMs: now,
-          updatedAtMs: now
-        });
+        try {
+          await db.collection("licenses").doc(tokenHash).create({
+            tokenHash,
+            tokenPreview,
+            label,
+            targetDeviceId,
+            deviceBound,
+            durationLabel,
+            status: "active",
+            expiresAtMs,
+            boundDeviceId: "",
+            createdAtMs: now,
+            updatedAtMs: now
+          });
+        } catch (err) {
+          if (err && (err.code === 6 || String(err.message).includes("ALREADY_EXISTS"))) {
+            return res.status(409).json({ ok: false, error: "الترخيص مسجل مسبقاً" });
+          }
+          throw err;
+        }
         return res.status(200).json({ ok: true });
       }
 
@@ -226,6 +266,10 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
         if (status === "delete") {
           await ref.delete();
         } else {
+          const snap = await ref.get();
+          if (!snap.exists) {
+            return res.status(404).json({ ok: false, error: "الترخيص غير موجود" });
+          }
           await ref.update({ status, updatedAtMs: Date.now() });
         }
         return res.status(200).json({ ok: true });

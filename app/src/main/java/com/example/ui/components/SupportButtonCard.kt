@@ -77,7 +77,7 @@ fun TelegramSupportCard(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 40.dp)
+                    .heightIn(min = 48.dp)
                     .testTag("telegram_support_button")
             ) {
                 Row(

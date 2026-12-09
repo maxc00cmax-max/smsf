@@ -15,9 +15,13 @@ import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
 import com.example.security.TokenVerificationResult
+import java.net.URI
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Arrays
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 sealed interface ActivationOutcome {
     data class UserActivated(val state: LicenseSessionState.ActiveUser) : ActivationOutcome
@@ -158,48 +162,88 @@ class SecurityRepository(
     ): Boolean {
         val clean = customAliasToken.trim()
         if (clean.length < 6) return false
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val hash = hashAdminAlias(clean, salt)
-        vault.putString(KEY_ALIAS_SALT, Base64.encodeToString(salt, Base64.NO_WRAP))
-        vault.putString(KEY_ALIAS_HASH, Base64.encodeToString(hash, Base64.NO_WRAP))
-        vault.putString(KEY_ALIAS_PRIV, Base64.encodeToString(adminPrivateKeyPkcs8, Base64.NO_WRAP))
-        return true
+        val saltAuth = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val saltEnc = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
+        var authHash: ByteArray? = null
+        var encKey: ByteArray? = null
+        return try {
+            authHash = deriveAliasBytes(clean, saltAuth)
+            encKey = deriveAliasBytes(clean, saltEnc)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(ALIAS_AAD.toByteArray(Charsets.UTF_8))
+            val sealedPriv = cipher.doFinal(adminPrivateKeyPkcs8)
+
+            vault.putString(KEY_ALIAS_SALT, Base64.encodeToString(saltAuth, Base64.NO_WRAP))
+            vault.putString(KEY_ALIAS_HASH, Base64.encodeToString(authHash, Base64.NO_WRAP))
+            vault.putString(KEY_ALIAS_ENC_SALT, Base64.encodeToString(saltEnc, Base64.NO_WRAP))
+            vault.putString(KEY_ALIAS_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
+            vault.putString(KEY_ALIAS_PRIV, Base64.encodeToString(sealedPriv, Base64.NO_WRAP))
+            true
+        } catch (_: Throwable) {
+            false
+        } finally {
+            authHash?.let { Arrays.fill(it, 0.toByte()) }
+            encKey?.let { Arrays.fill(it, 0.toByte()) }
+        }
     }
 
-    fun hasLocalAdminAlias(): Boolean = vault.getString(KEY_ALIAS_HASH) != null
+    fun hasLocalAdminAlias(): Boolean =
+        vault.getString(KEY_ALIAS_HASH) != null && vault.getString(KEY_ALIAS_PRIV) != null
 
     fun clearLocalAdminAlias() {
         vault.remove(KEY_ALIAS_SALT)
         vault.remove(KEY_ALIAS_HASH)
+        vault.remove(KEY_ALIAS_ENC_SALT)
+        vault.remove(KEY_ALIAS_IV)
         vault.remove(KEY_ALIAS_PRIV)
     }
 
     private fun tryUnlockLocalAdminAlias(candidate: String): ByteArray? {
         val saltB64 = vault.getString(KEY_ALIAS_SALT) ?: return null
         val hashB64 = vault.getString(KEY_ALIAS_HASH) ?: return null
+        val encSaltB64 = vault.getString(KEY_ALIAS_ENC_SALT) ?: return null
+        val ivB64 = vault.getString(KEY_ALIAS_IV) ?: return null
         val privB64 = vault.getString(KEY_ALIAS_PRIV) ?: return null
-        return runCatching {
+        var actualHash: ByteArray? = null
+        var encKey: ByteArray? = null
+        return try {
             val salt = Base64.decode(saltB64, Base64.NO_WRAP)
             val expectedHash = Base64.decode(hashB64, Base64.NO_WRAP)
-            val actualHash = hashAdminAlias(candidate, salt)
+            actualHash = deriveAliasBytes(candidate.trim(), salt)
             if (!MessageDigest.isEqual(expectedHash, actualHash)) return null
-            Base64.decode(privB64, Base64.NO_WRAP)
-        }.getOrNull()
+
+            val encSalt = Base64.decode(encSaltB64, Base64.NO_WRAP)
+            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
+            val sealedPriv = Base64.decode(privB64, Base64.NO_WRAP)
+            encKey = deriveAliasBytes(candidate.trim(), encSalt)
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(encKey, "AES"), GCMParameterSpec(128, iv))
+            cipher.updateAAD(ALIAS_AAD.toByteArray(Charsets.UTF_8))
+            cipher.doFinal(sealedPriv)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            actualHash?.let { Arrays.fill(it, 0.toByte()) }
+            encKey?.let { Arrays.fill(it, 0.toByte()) }
+        }
     }
 
-    private fun hashAdminAlias(pin: String, salt: ByteArray): ByteArray {
+    private fun deriveAliasBytes(pin: String, salt: ByteArray): ByteArray {
         return Pbkdf2Helper.deriveKey(
             password = pin.toCharArray(),
             salt = salt,
-            iterations = 30000,
+            iterations = OfflineTokenEngine.PBKDF2_ITERATIONS,
             keyLengthBits = 256
         )
     }
 
     fun getCloudBackendUrl(): String {
         val saved = vault.getString(KEY_CLOUD_BACKEND_URL)?.trim().orEmpty()
-        if (saved.isNotBlank()) return saved
-        return BuildConfig.CLOUD_BACKEND_URL.trim()
+        if (saved.isNotBlank() && isSafePublicHttpsBaseUrl(saved)) return saved
+        val buildUrl = BuildConfig.CLOUD_BACKEND_URL.trim().trimEnd('/')
+        return if (isSafePublicHttpsBaseUrl(buildUrl)) buildUrl else ""
     }
 
     fun saveCloudBackendUrl(rawUrl: String): Boolean {
@@ -208,13 +252,7 @@ class SecurityRepository(
             vault.remove(KEY_CLOUD_BACKEND_URL)
             return true
         }
-        if (!trimmed.startsWith("https://", ignoreCase = true) || trimmed.length > 220) {
-            return false
-        }
-        val host = trimmed.removePrefix("https://").substringBefore("/").substringBefore(":").lowercase()
-        if (host.isBlank() || host == "localhost" || host.startsWith("127.") ||
-            host.startsWith("10.") || host.startsWith("192.168.") || host == "169.254.169.254"
-        ) {
+        if (!isSafePublicHttpsBaseUrl(trimmed)) {
             return false
         }
         vault.putString(KEY_CLOUD_BACKEND_URL, trimmed)
@@ -355,8 +393,31 @@ class SecurityRepository(
         private const val KEY_LOCKOUT_UNTIL_MS = "lic_lockout_until"
         private const val KEY_ALIAS_SALT = "adm_alias_salt"
         private const val KEY_ALIAS_HASH = "adm_alias_hash"
+        private const val KEY_ALIAS_ENC_SALT = "adm_alias_enc_salt"
+        private const val KEY_ALIAS_IV = "adm_alias_iv"
         private const val KEY_ALIAS_PRIV = "adm_alias_priv"
+        private const val ALIAS_AAD = "HSN-LOCAL-ALIAS-V2"
         private const val KEY_CLOUD_BACKEND_URL = "cfg_cloud_backend_url"
+
+        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        private val BLOCKED_SUFFIXES = listOf(".local", ".localhost", ".internal", ".arpa", ".lan", ".home", ".corp", ".localdomain")
+
+        fun isSafePublicHttpsBaseUrl(rawUrl: String): Boolean {
+            val trimmed = rawUrl.trim().trimEnd('/')
+            if (trimmed.isEmpty() || trimmed.length > 220) return false
+            val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+            if (!uri.scheme.equals("https", ignoreCase = true)) return false
+            if (uri.rawUserInfo != null || uri.rawQuery != null || uri.rawFragment != null) return false
+            if (uri.port != -1 && uri.port != 443) return false
+            val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+            if (host.isBlank() || !host.contains('.') || host.contains('[') || host.contains(']') || host.contains(':')) {
+                return false
+            }
+            if (IPV4_REGEX.matches(host)) return false
+            if (host.substringAfterLast('.').all { it.isDigit() }) return false
+            if (BLOCKED_SUFFIXES.any { host == it.removePrefix(".") || host.endsWith(it) }) return false
+            return true
+        }
 
         private const val KEY_CFG_SMS_ENABLED = "cfg_sms_enabled"
         private const val KEY_CFG_SECTION = "cfg_section_name"

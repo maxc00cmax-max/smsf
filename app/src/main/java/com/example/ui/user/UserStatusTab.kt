@@ -96,8 +96,8 @@ fun LazyListScope.userHeroSection(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        IconButton(onClick = onDismissUrgentAlert, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(15.dp))
+                        IconButton(onClick = onDismissUrgentAlert, modifier = Modifier.size(48.dp)) {
+                            Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
 
@@ -119,7 +119,7 @@ fun LazyListScope.userHeroSection(
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .heightIn(min = 38.dp)
+                                    .heightIn(min = 48.dp)
                             ) {
                                 Icon(Icons.Filled.Refresh, null, tint = TextPrimary, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
@@ -140,7 +140,7 @@ fun LazyListScope.userHeroSection(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 38.dp)
+                                .heightIn(min = 48.dp)
                         ) {
                             Text("فحص الرصيد", style = MaterialTheme.typography.labelMedium)
                         }

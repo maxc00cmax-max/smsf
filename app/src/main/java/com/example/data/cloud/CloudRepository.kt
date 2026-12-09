@@ -30,9 +30,12 @@ class CloudRepository(
             .build()
     }
 
-    private fun baseUrl(): String = securityRepo.getCloudBackendUrl().trim().trimEnd('/')
+    private fun baseUrl(): String {
+        val url = securityRepo.getCloudBackendUrl().trim().trimEnd('/')
+        return if (SecurityRepository.isSafePublicHttpsBaseUrl(url)) url else ""
+    }
 
-    fun isServerConfigured(): Boolean = baseUrl().startsWith("https://", ignoreCase = true)
+    fun isServerConfigured(): Boolean = baseUrl().isNotEmpty()
 
     fun getCachedSupportConfig(): SupportConfigModel {
         val url = vault.getString(KEY_CACHE_TG_URL).orEmpty()
@@ -56,7 +59,7 @@ class CloudRepository(
 
     suspend fun fetchSupportConfig(): Result<SupportConfigModel> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.success(getCachedSupportConfig())
         }
         try {
@@ -86,7 +89,7 @@ class CloudRepository(
         deviceId: String
     ): Result<SupportConfigModel> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.success(getCachedSupportConfig())
         }
         try {
@@ -122,7 +125,7 @@ class CloudRepository(
         deviceId: String
     ): Result<Pair<String, SupportConfigModel>> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.success("active" to getCachedSupportConfig())
         }
         try {
@@ -163,7 +166,7 @@ class CloudRepository(
         expiresAtMs: Long
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("أضف رابط سيرفر Firebase في تبويب السيرفر"))
         }
         val tokenHash = tokenSha256(tokenString)
@@ -191,7 +194,7 @@ class CloudRepository(
         status: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("رابط السيرفر غير مضبوط"))
         }
         val payload = JSONObject()
@@ -206,7 +209,7 @@ class CloudRepository(
         adminPrivateKeyPkcs8: ByteArray
     ): Result<List<CloudLicenseModel>> = withContext(Dispatchers.IO) {
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             return@withContext Result.success(emptyList())
         }
         postSignedAdmin(url, "/v1/admin/licenses/list", "{}", adminPrivateKeyPkcs8)
@@ -255,7 +258,7 @@ class CloudRepository(
             enabled = enabled
         )
         val url = baseUrl()
-        if (!url.startsWith("https://")) {
+        if (url.isEmpty()) {
             cacheSupportConfig(model)
             return@withContext Result.failure(IllegalStateException("أضف رابط السيرفر للنشر لكل الهواتف"))
         }

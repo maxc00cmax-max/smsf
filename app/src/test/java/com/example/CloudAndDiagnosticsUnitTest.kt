@@ -133,4 +133,90 @@ class CloudAndDiagnosticsUnitTest {
         val genericMsg = SmsFailureNotifier.mapCarrierErrorArabic(SmsManager.RESULT_ERROR_GENERIC_FAILURE)
         assertTrue(genericMsg.contains("رصيد"))
     }
+
+    @Test
+    fun `security repository blocks SSRF hosts, IP literals, non-https, queries, and ports`() {
+        assertTrue(
+            com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl(
+                "https://us-central1-hisn-prod.cloudfunctions.net/api"
+            )
+        )
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("http://us-central1-hisn.cloudfunctions.net/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://169.254.169.254/latest"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://172.16.0.1/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://100.64.0.1/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://0x7f.0.0.1/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://[::1]/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://[fe80::1]/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://admin:pass@example.com/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://printer.local/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://db.internal/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://example.com:8443/api"))
+        assertFalse(com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl("https://example.com/api?x=1"))
+    }
+
+    @Test
+    fun `notification matcher blocks ReDoS nested quantifiers and lookarounds while keeping real rules`() {
+        assertTrue(
+            com.example.sms.NotificationMatcher.validatePattern(
+                NotificationFormatMode.REGEX_PATTERN,
+                "(a+)+$"
+            ) != null
+        )
+        assertTrue(
+            com.example.sms.NotificationMatcher.validatePattern(
+                NotificationFormatMode.REGEX_PATTERN,
+                "(?=a)a+"
+            ) != null
+        )
+        assertFalse(
+            com.example.sms.NotificationMatcher.matches(
+                selectedPackages = setOf("com.bank"),
+                mode = NotificationFormatMode.REGEX_PATTERN,
+                pattern = "(a+)+$",
+                packageName = "com.bank",
+                title = "Alert",
+                body = "aaaaaaaaaaaaaaaaaaaaaaaaaaaa!"
+            )
+        )
+        assertEquals(
+            null,
+            com.example.sms.NotificationMatcher.validatePattern(
+                NotificationFormatMode.REGEX_PATTERN,
+                "(تحويل|إيداع)\\s+\\d+"
+            )
+        )
+        assertTrue(
+            com.example.sms.NotificationMatcher.matches(
+                selectedPackages = setOf("com.bank"),
+                mode = NotificationFormatMode.REGEX_PATTERN,
+                pattern = "(تحويل|إيداع)\\s+\\d+",
+                packageName = "com.bank",
+                title = "بنك",
+                body = "تم تحويل 500 جنيه"
+            )
+        )
+    }
+
+    @Test
+    fun `telegram url validator blocks path traversal and double slash injection`() {
+        assertFalse(SupportConfigModel.isValidTelegramUrl("https://t.me/../../evil"))
+        assertFalse(SupportConfigModel.isValidTelegramUrl("https://t.me//bypass"))
+        assertTrue(SupportConfigModel.isValidTelegramUrl("https://t.me/hisn_support_01"))
+    }
+
+    @Test
+    fun `settings analyzer rejects overly long phone numbers over 16 digits`() {
+        val sim1 = SimSlotInfo(subscriptionId = 1, slotIndex = 0, displayName = "SIM1", carrierName = "Carrier")
+        val (verified, diag) = SettingsAnalyzer.analyzeTargetPhoneAndSimSave(
+            requestedPhone = "012345678901234567",
+            requestedSubId = 1,
+            includeHeader = true,
+            persisted = ForwardingConfig(),
+            permissions = fullPermissions(),
+            activeSims = listOf(sim1)
+        )
+        assertFalse(verified)
+        assertEquals(DiagnosticLevel.FAILED, diag.level)
+    }
 }

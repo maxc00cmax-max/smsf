@@ -7,6 +7,7 @@ import android.content.Intent
 import android.telephony.SmsManager
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -23,7 +24,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
         val resultCode = resultCode
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val app = context.applicationContext as HisnApplication
+                val app = context.applicationContext as? HisnApplication ?: return@launch
                 val dao = app.database.smsDispatchDao()
                 val now = System.currentTimeMillis()
                 val entity = dao.getById(dispatchId)
@@ -72,23 +73,41 @@ class SmsStatusReceiver : BroadcastReceiver() {
                     }
 
                     ACTION_SMS_DELIVERED -> {
-                        if (resultCode == Activity.RESULT_OK && isLastPart) {
-                            dao.updateStatus(dispatchId, DispatchStatus.DELIVERED, null, now)
-                            if (isSimTest) {
-                                SmsFailureNotifier.updateSimTestState(
-                                    SimTestOutcome(
-                                        state = SimTestState.DELIVERED_OK,
-                                        dispatchId = dispatchId,
-                                        targetPhone = entity?.targetPhone.orEmpty(),
-                                        messageArabic = "تم التسليم للرقم المستهدف! الشريحة والرصيد والتوجيه يعملون بنسبة 100%.",
-                                        errorCode = 0,
-                                        timestampMs = now
+                        if (isLastPart) {
+                            if (resultCode == Activity.RESULT_OK) {
+                                dao.updateStatus(dispatchId, DispatchStatus.DELIVERED, null, now)
+                                if (isSimTest) {
+                                    SmsFailureNotifier.updateSimTestState(
+                                        SimTestOutcome(
+                                            state = SimTestState.DELIVERED_OK,
+                                            dispatchId = dispatchId,
+                                            targetPhone = entity?.targetPhone.orEmpty(),
+                                            messageArabic = "تم التسليم للرقم المستهدف! الشريحة والرصيد والتوجيه يعملون بنسبة 100%.",
+                                            errorCode = 0,
+                                            timestampMs = now
+                                        )
                                     )
+                                }
+                            } else {
+                                val reason = "تعذر تسليم الرسالة للرقم المستهدف (رمز الشبكة: $resultCode)."
+                                val targetPhone = entity?.targetPhone.orEmpty()
+                                dao.updateStatus(dispatchId, DispatchStatus.FAILED, reason, now)
+                                SmsFailureNotifier.reportFailure(
+                                    context = context,
+                                    dispatchId = dispatchId,
+                                    targetPhone = targetPhone,
+                                    errorCode = resultCode,
+                                    reasonArabic = reason,
+                                    isSimTest = isSimTest
                                 )
                             }
                         }
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Keep receiver resilient
             } finally {
                 pendingResult.finish()
             }
