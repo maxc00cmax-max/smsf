@@ -43,3 +43,12 @@ test("direct client access to all Firestore collections is strictly denied", asy
   await assertFails(authDb.collection("app_config").doc("support").get());
   await assertFails(authDb.collection("app_config").doc("support").set({ enabled: true }));
 });
+
+test("the catch-all rule denies collections that do not exist yet", async () => {
+  // A new collection must be closed the moment it appears, not when someone
+  // remembers to add a rule for it.
+  const db = testEnv.authenticatedContext("client-uid").firestore();
+  await assertFails(db.collection("anything_new").doc("doc-1").get());
+  await assertFails(db.collection("anything_new").doc("doc-1").set({ open: true }));
+  await assertFails(db.collection("licenses").doc("hash-1").collection("nested").doc("x").get());
+});

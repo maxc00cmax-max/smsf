@@ -1,0 +1,13 @@
+{
+  "name": "smsf-firestore-rules-tests",
+  "private": true,
+  "description": "Firestore security rules tests. Run with the Firestore emulator; see docs/quality-gates.md.",
+  "scripts": {
+    "test:rules": "firebase emulators:exec --only firestore --project demo-no-project \"node --test firestore.test.js\""
+  },
+  "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "firebase": "^13.0.0",
+    "firebase-tools": "^15.38.1"
+  }
+}

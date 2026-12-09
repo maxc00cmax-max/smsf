@@ -173,12 +173,11 @@ class SmsDispatcher(private val context: Context) {
      * then they fail loudly rather than silently sitting in the queue forever.
      */
     private suspend fun deferOrFail(item: SmsDispatchEntity, reason: String, delayMs: Long, nowMs: Long) {
-        val horizonMs = item.createdAtMs + DEFER_HORIZON_MS
-        if (nowMs >= horizonMs) {
+        val nextAttempt = nextDeferAtMs(item.createdAtMs, delayMs, nowMs)
+        if (nextAttempt == null) {
             dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, nowMs)
             return
         }
-        val nextAttempt = nowMs + delayMs.coerceAtLeast(30_000L).coerceAtMost(horizonMs - nowMs)
         dispatchDao.deferUntil(
             id = item.id,
             status = DispatchStatus.DEFERRED,
@@ -212,25 +211,19 @@ class SmsDispatcher(private val context: Context) {
         )
     }
 
-    private fun reasonArabic(channel: String, reason: String): String {
-        if (channel != DispatchChannelNames.TELEGRAM) return reason
-        return when (reason) {
-            "not_connected" -> "تليجرام غير مربوط على هذا الهاتف"
-            "token_rejected" -> "توكين البوت مرفوض من تليجرام، تواصل مع الدعم لإعادة ربطه"
-            "bot_blocked" -> "البوت محظور من المحادثة، أرسل Start للبوت من جديد"
-            "bot_not_in_chat" -> "البوت ليس عضواً في المجموعة أو القناة"
-            "chat_not_found" -> "محادثة الوجهة غير موجودة أو تم حذفها"
-            "no_network" -> "لا يوجد إنترنت لإرسال رسالة تليجرام، ستُعاد المحاولة تلقائياً"
-            "telegram_unavailable" -> "تليجرام لا يستجيب حالياً، ستُعاد المحاولة تلقائياً"
-            "rate_limited" -> "تليجرام يحد من الإرسال حالياً، ستُعاد المحاولة تلقائياً"
-            "partial_delivery" -> "تم إرسال جزء من الرسالة فقط، راجع المحادثة"
-            "empty_text" -> "لا يوجد نص للإرسال"
-            else -> "تعذر الإرسال إلى تليجرام ($reason)"
-        }
-    }
-
     companion object {
         private val dispatchMutex = Mutex()
+
+        /**
+         * When a deferred (environment) failure should be retried, or null when the 24h horizon
+         * has passed and the message must fail loudly instead of waiting again.
+         */
+        internal fun nextDeferAtMs(createdAtMs: Long, delayMs: Long, nowMs: Long): Long? {
+            val horizonMs = createdAtMs + DEFER_HORIZON_MS
+            if (nowMs >= horizonMs) return null
+            return nowMs + delayMs.coerceAtLeast(30_000L).coerceAtMost(horizonMs - nowMs)
+        }
+
         private val RETRY_DELAYS_MS = longArrayOf(30_000L, 120_000L, 300_000L, 600_000L)
         private const val DEFER_HORIZON_MS = 24L * 60L * 60L * 1000L
 
@@ -253,6 +246,24 @@ class SmsDispatcher(private val context: Context) {
                     errorReason = reason,
                     nowMs = now
                 )
+            }
+        }
+
+        /** Operator-facing Arabic text for a channel failure, keyed by the raw reason code. */
+        internal fun reasonArabic(channel: String, reason: String): String {
+            if (channel != DispatchChannelNames.TELEGRAM) return reason
+            return when (reason) {
+                "not_connected" -> "تليجرام غير مربوط على هذا الهاتف"
+                "token_rejected" -> "توكين البوت مرفوض من تليجرام، تواصل مع الدعم لإعادة ربطه"
+                "bot_blocked" -> "البوت محظور من المحادثة، أرسل Start للبوت من جديد"
+                "bot_not_in_chat" -> "البوت ليس عضواً في المجموعة أو القناة"
+                "chat_not_found" -> "محادثة الوجهة غير موجودة أو تم حذفها"
+                "no_network" -> "لا يوجد إنترنت لإرسال رسالة تليجرام، ستُعاد المحاولة تلقائياً"
+                "telegram_unavailable" -> "تليجرام لا يستجيب حالياً، ستُعاد المحاولة تلقائياً"
+                "rate_limited" -> "تليجرام يحد من الإرسال حالياً، ستُعاد المحاولة تلقائياً"
+                "partial_delivery" -> "تم إرسال جزء من الرسالة فقط، راجع المحادثة"
+                "empty_text" -> "لا يوجد نص للإرسال"
+                else -> "تعذر الإرسال إلى تليجرام ($reason)"
             }
         }
     }

@@ -23,3 +23,9 @@ debug.keystore
 
 # Node dependencies
 node_modules/
+
+# Firestore rules tests (root package.json)
+/node_modules
+firestore-debug.log
+firebase-debug.log
+ui-debug.log

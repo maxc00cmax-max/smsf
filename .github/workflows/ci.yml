@@ -78,6 +78,33 @@ jobs:
       - name: Dependency audit
         run: npm audit --audit-level=high --omit=dev
 
+  firestore-rules:
+    name: firestore rules (emulator)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      # firebase-tools 15 needs a JDK 21 runtime for the Firestore emulator.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci
+      - name: Rules tests against the Firestore emulator
+        run: npm run test:rules
+      - name: Upload emulator log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: firestore-emulator-log
+          path: firestore-debug.log
+          if-no-files-found: ignore
+
   android:
     name: android build, unit tests, coverage
     runs-on: ubuntu-latest
@@ -144,7 +171,7 @@ jobs:
   ci-required:
     name: ci-required
     if: always()
-    needs: [static-analysis, secret-scan, functions, android, android-lint]
+    needs: [static-analysis, secret-scan, functions, firestore-rules, android, android-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Check every gate
