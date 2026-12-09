@@ -73,6 +73,7 @@ fun UserDashboardScreen(
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onTestTelegram: () -> Unit,
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
@@ -211,6 +212,7 @@ fun UserDashboardScreen(
                         onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
                         onSetChannelSelection = onSetChannelSelection,
                         onConnectTelegram = onConnectTelegram,
+                        onTestTelegram = onTestTelegram,
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissDiagnostic = onDismissSettingsDiagnostic
                     )

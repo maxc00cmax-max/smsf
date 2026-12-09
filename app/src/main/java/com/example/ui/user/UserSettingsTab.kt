@@ -117,6 +117,7 @@ fun LazyListScope.userSettingsSections(
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onTestTelegram: () -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
 ) {
@@ -159,7 +160,8 @@ fun LazyListScope.userSettingsSections(
         CompactTelegramChannelCard(
             state = state,
             onSetChannelSelection = onSetChannelSelection,
-            onConnectTelegram = onConnectTelegram
+            onConnectTelegram = onConnectTelegram,
+            onTestTelegram = onTestTelegram
         )
     }
 }
@@ -1136,7 +1138,8 @@ private fun openTelegramLink(context: android.content.Context, url: String) {
 private fun CompactTelegramChannelCard(
     state: MainUiState,
     onSetChannelSelection: (ChannelSelection) -> Unit,
-    onConnectTelegram: (String?) -> Unit
+    onConnectTelegram: (String?) -> Unit,
+    onTestTelegram: () -> Unit
 ) {
     val context = LocalContext.current
     val cfg = state.forwardingConfig
@@ -1187,6 +1190,27 @@ private fun CompactTelegramChannelCard(
 
                 state.telegramStatusMessage?.let { message ->
                     Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+
+                if (connected) {
+                    OutlinedButton(
+                        onClick = onTestTelegram,
+                        enabled = !state.isTestingTelegram,
+                        border = BorderStroke(1.dp, EmeraldBright),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            text = if (state.isTestingTelegram) "جاري اختبار القناة..." else "اختبار القناة الآن",
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                    state.telegramTestMessage?.let { message ->
+                        Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
                 }
 
                 if (!connected) {

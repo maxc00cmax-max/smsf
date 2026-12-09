@@ -93,6 +93,15 @@ data class ForwardingConfig(
 
     val isReadyToForward: Boolean
         get() = (isSmsSourceReady || isNotificationSourceReady) && isDestinationReady
+
+    /**
+     * Where messages actually go, in the words the dashboard and the service notification use.
+     * A shop that only uses Telegram has no phone destination, so it is never shown one.
+     */
+    fun destinationLabel(telegramLabel: String = "محادثة تليجرام"): String = when {
+        channelSelection.usesSms -> targetPhoneNumber
+        else -> telegramLabel
+    }
 }
 
 sealed interface LicenseSessionState {

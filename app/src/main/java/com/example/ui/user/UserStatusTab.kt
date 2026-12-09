@@ -37,6 +37,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.security.HeartbeatDecision
+import com.example.security.LicenseHeartbeatPolicy
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -194,7 +196,7 @@ fun LazyListScope.userHeroSection(
                                     if (cfg.isSmsSourceReady) add("SMS")
                                     if (cfg.isNotificationSourceReady) add("${cfg.notificationPackages.size} تطبيق")
                                 }.joinToString(" + ")
-                                "$sources ← ${cfg.targetPhoneNumber}"
+                                "$sources ← ${cfg.destinationLabel()}"
                             } else {
                                 "اضبط واختبر الإعدادات أدناه"
                             }
@@ -205,6 +207,22 @@ fun LazyListScope.userHeroSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            val heartbeatDecision = LicenseHeartbeatPolicy.decide(
+                                state.licenseHeartbeat,
+                                System.currentTimeMillis(),
+                                state.isServerConfigured
+                            )
+                            if (heartbeatDecision != HeartbeatDecision.PROCEED) {
+                                Text(
+                                    text = LicenseHeartbeatPolicy.reasonArabic(heartbeatDecision),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (LicenseHeartbeatPolicy.stopsForwarding(heartbeatDecision)) {
+                                        CrimsonAlert
+                                    } else {
+                                        AmberAccent
+                                    }
+                                )
+                            }
                         }
                     }
 

@@ -12,11 +12,13 @@ import com.example.data.LicenseSessionState
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.DispatchChannelNames
 import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
 import com.example.data.cloud.TelegramChatCandidate
 import com.example.security.DeviceFingerprintProvider
+import com.example.security.LicenseHeartbeatState
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
@@ -88,6 +90,9 @@ data class MainUiState(
     val supportConfig: SupportConfigModel = SupportConfigModel(),
     val cloudBackendUrl: String = "",
     val isServerConfigured: Boolean = false,
+    val licenseHeartbeat: LicenseHeartbeatState = LicenseHeartbeatState(),
+    val isTestingTelegram: Boolean = false,
+    val telegramTestMessage: String? = null,
     val isSavingSupportConfig: Boolean = false,
     val isLoadingServerLicenses: Boolean = false,
     val serverLicenses: List<CloudLicenseModel> = emptyList(),
@@ -218,6 +223,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val hasAlias = securityRepo.hasLocalAdminAlias()
                 val flagSecure = securityRepo.isScreenCaptureProtectionEnabled()
                 val backendUrl = securityRepo.getCloudBackendUrl()
+                val heartbeat = securityRepo.getHeartbeatState()
 
                 if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
                     SmsWatchdogJobService.schedule(app)
@@ -225,7 +231,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SmsWatchdogJobService.cancel(app)
                 }
 
-                SnapshotBundle(devId, license, audit, perms, oemGuide, sims, cfg, cooldown, hasAlias, flagSecure, backendUrl)
+                SnapshotBundle(
+                    devId, license, audit, perms, oemGuide, sims, cfg, cooldown, hasAlias, flagSecure, backendUrl, heartbeat
+                )
             }
 
             _uiState.update { cur ->
@@ -252,7 +260,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     hasLocalAdminAlias = snapshot.hasAlias,
                     screenCaptureProtectionEnabled = snapshot.flagSecure,
                     cloudBackendUrl = snapshot.backendUrl,
-                    isServerConfigured = cloudRepo.isServerConfigured()
+                    isServerConfigured = cloudRepo.isServerConfigured(),
+                    licenseHeartbeat = snapshot.heartbeat
                 )
             }
             if (snapshot.cooldown > 0L) {
@@ -595,6 +604,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusBannerMessage = diagnostic.summaryArabic
                 )
             }
+        }
+    }
+
+    /**
+     * Sends one real message through the Telegram channel, so a shop can re-check the connection
+     * months after setup. It goes through the same queue as a forwarded message: same credential
+     * store, same error mapping, same log row.
+     */
+    fun testTelegramChannelNow() {
+        if (_uiState.value.isTestingTelegram) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingTelegram = true, telegramTestMessage = null) }
+            val message = withContext(Dispatchers.IO) {
+                if (securityRepo.runSecurityAudit().hasCriticalThreat) {
+                    return@withContext "تعذر الاختبار: تم رصد بيئة غير آمنة."
+                }
+                if (app.telegramCredentials.load() == null) {
+                    return@withContext "تليجرام غير مربوط على هذا الهاتف"
+                }
+                val now = System.currentTimeMillis()
+                val id = dispatchDao.insert(
+                    SmsDispatchEntity(
+                        originalSender = "اختبار تليجرام",
+                        matchedSection = "اختبار",
+                        messageBody = "رسالة تجريبية من حصن الرسائل. إن وصلتك هذه الرسالة فقناة تليجرام تعمل.",
+                        targetPhone = "",
+                        subscriptionId = -1,
+                        dedupeHash = "TG_TEST_$now",
+                        channel = DispatchChannelNames.TELEGRAM,
+                        status = DispatchStatus.PENDING,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+                SmsDispatcher(app).sendSingleDispatchNow(id)
+                val row = dispatchDao.getById(id)
+                when (row?.status) {
+                    DispatchStatus.DELIVERED -> "تم إرسال رسالة الاختبار إلى تليجرام بنجاح"
+                    else -> row?.errorReason ?: "تعذر إرسال رسالة الاختبار"
+                }
+            }
+            _uiState.update { it.copy(isTestingTelegram = false, telegramTestMessage = message) }
         }
     }
 
@@ -1219,7 +1270,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val cooldown: Long,
         val hasAlias: Boolean,
         val flagSecure: Boolean,
-        val backendUrl: String
+        val backendUrl: String,
+        val heartbeat: LicenseHeartbeatState
     )
 
     private data class QuadSave<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

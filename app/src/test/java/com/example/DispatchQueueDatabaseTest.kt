@@ -4,6 +4,7 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AppDatabase
 import com.example.data.DispatchStatus
+import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.DispatchChannelNames
@@ -12,6 +13,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -128,5 +130,48 @@ class DispatchQueueDatabaseTest {
         assertEquals(0L, reloaded?.nextRetryAtMs)
         assertNull(reloaded?.errorReason)
         assertEquals(listOf("failed"), dao.getActionableBatch(2_000_000L).map { it.dedupeHash })
+    }
+
+    @Test
+    fun `a row whose carrier callback never arrived is found and then never resent`() = runBlocking {
+        val now = 1_000_000L
+        val id = dao.insert(
+            row("lost-callback", createdAtMs = now - 60_000L, status = DispatchStatus.SENDING)
+        )
+        // updatedAtMs defaults to the wall clock, so the row is fresh and must not be touched yet.
+        assertTrue(dao.getStaleSending(now - 300_000L).none { it.id == id })
+
+        dao.updateStatus(id, DispatchStatus.SENDING, null, now - 400_000L)
+        val stale = dao.getStaleSending(now - 300_000L)
+        assertEquals(listOf("lost-callback"), stale.map { it.dedupeHash })
+
+        dao.updateStatus(id, DispatchStatus.SENT_UNCONFIRMED, "لم يصل تأكيد الشبكة", now)
+        assertTrue(
+            "an unconfirmed row must never come back for sending",
+            dao.getActionableBatch(now + 86_400_000L).none { it.dedupeHash == "lost-callback" }
+        )
+        assertEquals(0, dao.observePendingCount().first())
+        assertEquals(0, dao.observeSuccessCount().first())
+    }
+
+    @Test
+    fun `old bodies are dropped while the delivery log keeps its metadata`() = runBlocking {
+        val now = 100L * RetentionPolicy.DAY_MS
+        val oldId = dao.insert(row("old", createdAtMs = now - 10L * RetentionPolicy.DAY_MS))
+        val freshId = dao.insert(row("fresh", createdAtMs = now - 2L * RetentionPolicy.DAY_MS))
+
+        val cutoff = RetentionPolicy.cutoffMs(now, 7)
+        assertEquals(1, dao.pruneBodiesBefore(cutoff, RetentionPolicy.REDACTED_BODY, now))
+
+        val old = dao.getById(oldId)
+        val fresh = dao.getById(freshId)
+        assertEquals(RetentionPolicy.REDACTED_BODY, old?.messageBody)
+        assertEquals("تم استلام 250 جنيه", fresh?.messageBody)
+        assertEquals("VF-Cash", old?.originalSender)
+        assertEquals("VF-Cash", old?.matchedSection)
+        assertEquals(DispatchStatus.PENDING, old?.status)
+        assertTrue((old?.createdAtMs ?: 0L) < cutoff)
+
+        assertEquals("pruning is idempotent", 0, dao.pruneBodiesBefore(cutoff, RetentionPolicy.REDACTED_BODY, now))
     }
 }

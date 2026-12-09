@@ -53,6 +53,7 @@ class MainActivity : ComponentActivity() {
                         onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
                         onSetChannelSelection = viewModel::setChannelSelection,
                         onConnectTelegram = viewModel::connectTelegram,
+                        onTestTelegram = viewModel::testTelegramChannelNow,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,
                         onDismissUrgentAlert = viewModel::dismissUrgentAlert,

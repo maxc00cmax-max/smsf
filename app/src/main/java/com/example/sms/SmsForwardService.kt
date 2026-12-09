@@ -19,6 +19,9 @@ import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.SectionMatchMode
 import com.example.data.SecurityRepository
+import com.example.security.HeartbeatDecision
+import com.example.security.LicenseHeartbeatPolicy
+import com.example.security.LicenseHeartbeatState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -183,7 +186,7 @@ class SmsForwardService : Service() {
             System.currentTimeMillis(),
             repo.isCloudBackendConfigured()
         )
-        val destination = destinationLabel(config)
+        val destination = config.destinationLabel()
 
         val text = when {
             license !is LicenseSessionState.ActiveUser ->
@@ -205,15 +208,6 @@ class SmsForwardService : Service() {
         }
         val mgr = getSystemService(NotificationManager::class.java)
         mgr?.notify(NOTIFICATION_ID, buildNotification(getString(R.string.service_notification_title), text))
-    }
-
-    /**
-     * Where a message actually goes. A shop that only uses Telegram has no phone destination,
-     * so it must never be shown an empty or foreign number.
-     */
-    private fun destinationLabel(config: ForwardingConfig): String = when {
-        config.channelSelection.usesSms -> config.targetPhoneNumber
-        else -> "محادثة تليجرام"
     }
 
     private fun buildNotification(title: String, text: String): Notification {
