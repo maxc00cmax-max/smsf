@@ -15,7 +15,7 @@ project: the Firestore rules job starts a local emulator on the runner.
 | `functions` | `npm ci`, `npm run lint`, `npm test`, `npm audit --audit-level=high --omit=dev` | an ESLint error, a failing `node --test` test, or a high/critical advisory in production dependencies |
 | `firestore-rules` | `npm run test:rules`: `firestore.test.js` against the Firestore emulator (`firebase-tools` 15 on JDK 21) | a rules test fails, or the emulator cannot start |
 | `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
-| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 11%) |
+| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 12%) |
 | `android` | `./gradlew assembleDebug` | the debug APK does not build |
 | `android-lint` | `./gradlew lintDebug` | Android Lint reports an error-severity issue |
 
@@ -72,7 +72,7 @@ and Arabic UI strings stop being useful.
 
 ## Coverage floor
 
-`scripts/check-coverage.mjs` fails the build under 11% line coverage. It is a
+`scripts/check-coverage.mjs` fails the build under 12% line coverage. It is a
 ratchet: raise the floor when coverage improves, never lower it to make a red
 build green. Test classes are excluded from the measurement because they are
 always fully covered and would inflate it.
@@ -81,6 +81,7 @@ always fully covered and would inflate it.
 | --- | --- | --- |
 | gate introduced | 10% | 10.35% (687 of 6638) |
 | dispatch and matcher tests added | 11% | 11.16% (741 of 6640) |
+| P1 hardening: heartbeat, duplicate guard, retention, pinning, Telegram | 12% | 12.12% (838 of 6917) |
 
 The measured number is what the `android` job prints on every run, so the floor
 can be moved up again the moment it climbs. Override for a one-off look with
