@@ -19,7 +19,6 @@ import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
-import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -69,8 +68,6 @@ fun AdminSupportAndSecurityTab(
     onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
-    onSaveAlias: (String) -> Unit,
-    onClearAlias: () -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -81,7 +78,6 @@ fun AdminSupportAndSecurityTab(
     }
     var tgHelperInput by rememberSaveable(state.supportConfig.helperMessage) { mutableStateOf(state.supportConfig.helperMessage) }
     var tgEnabled by rememberSaveable(state.supportConfig.enabled) { mutableStateOf(state.supportConfig.enabled) }
-    var aliasInput by remember { mutableStateOf("") }
     val audit = state.securityAudit
 
     LazyColumn(
@@ -325,63 +321,6 @@ fun AdminSupportAndSecurityTab(
             }
         }
 
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                border = BorderStroke(1.dp, ObsidianBorder),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Filled.VerifiedUser, null, tint = AmberAccent, modifier = Modifier.size(16.dp))
-                        Text("رمز دخول سريع للأدمن", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    OutlinedTextField(
-                        value = aliasInput,
-                        onValueChange = { aliasInput = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("رمز مخصص (6 أحرف+)", style = MaterialTheme.typography.bodySmall) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AmberAccent,
-                            unfocusedBorderColor = ObsidianBorder,
-                            focusedTextColor = TextPrimary,
-                            unfocusedTextColor = TextPrimary
-                        )
-                    )
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Button(
-                            onClick = {
-                                onSaveAlias(aliasInput)
-                                aliasInput = ""
-                            },
-                            enabled = aliasInput.length >= 6,
-                            colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = ObsidianBg),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Text("حفظ الرمز", style = MaterialTheme.typography.labelLarge)
-                        }
-                        if (state.hasLocalAdminAlias) {
-                            OutlinedButton(
-                                onClick = onClearAlias,
-                                border = BorderStroke(1.dp, CrimsonAlert),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text("حذف", color = CrimsonAlert, style = MaterialTheme.typography.labelLarge)
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }
 

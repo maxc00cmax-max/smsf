@@ -27,10 +27,10 @@ bots are deliberate: a leaked token then costs that customer their own bot, not 
 | --- | --- | --- |
 | `POST /v1/channel/credentials` | licence token + device id | hands the app the bot token and destination chat, throttled to one pull per 15s |
 | `POST /v1/channel/connect` | licence token + device id | shop-initiated: records the chat that pressed Start, sends a confirmation |
-| `POST /v1/admin/telegram/set` | signed admin | validates the bot with getMe, stores it encrypted, returns the start link |
-| `POST /v1/admin/telegram/capture` | signed admin | server-side capture of the destination chat |
-| `POST /v1/admin/telegram/verify` | signed admin | sends a live test message |
-| `POST /v1/admin/telegram/clear` | signed admin | detaches the bot without touching the licence |
+| `POST /v1/admin/telegram/set` | admin session | validates the bot with getMe, stores it encrypted, returns the start link |
+| `POST /v1/admin/telegram/capture` | admin session | server-side capture of the destination chat |
+| `POST /v1/admin/telegram/verify` | admin session | sends a live test message |
+| `POST /v1/admin/telegram/clear` | admin session | detaches the bot without touching the licence |
 
 ## The two flows
 

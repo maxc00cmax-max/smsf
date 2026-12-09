@@ -16,6 +16,7 @@ project: the Firestore rules job starts a local emulator on the runner.
 | `firestore-rules` | `npm run test:rules`: `firestore.test.js` against the Firestore emulator (`firebase-tools` 15 on JDK 21) | a rules test fails, or the emulator cannot start |
 | `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
 | `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 12%) |
+| `android-instrumented` | `connectedDebugAndroidTest` on an API 30 emulator | a device test fails, or the emulator does not boot inside 15 minutes |
 | `android` | `./gradlew assembleDebug` | the debug APK does not build |
 | `android-lint` | `./gradlew lintDebug` | Android Lint reports an error-severity issue |
 

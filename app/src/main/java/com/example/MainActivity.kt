@@ -77,8 +77,6 @@ class MainActivity : ComponentActivity() {
                         onAttachBotToLicense = viewModel::attachTelegramBotToLicenseAsAdmin,
                         onSaveCloudBackendUrl = viewModel::saveCloudBackendUrlAsAdmin,
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
-                        onSaveAdminAlias = viewModel::saveLocalAdminAlias,
-                        onClearAdminAlias = viewModel::clearLocalAdminAlias,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
                         onOpenUserPreview = viewModel::navigateToUserPreviewFromAdmin,

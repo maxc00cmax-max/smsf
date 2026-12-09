@@ -2,17 +2,9 @@ package com.example.security
 
 import java.nio.ByteBuffer
 import java.security.KeyFactory
-import java.security.PrivateKey
 import java.security.PublicKey
-import java.security.SecureRandom
 import java.security.Signature
-import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
-import java.util.Arrays
-import java.util.Locale
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 sealed interface TokenVerificationResult {
     data class Valid(
@@ -39,16 +31,13 @@ data class TokenInspection(
 )
 
 /**
- * Asymmetric ECDSA P-256 Offline License Engine.
- * - Verification uses ONLY the XOR-split public key (cannot forge tokens).
- * - Admin signing decrypts the ECDSA private key in memory using PBKDF2-HMAC-SHA256 + AES-256-GCM
- *   derived from the Admin Token, never storing plaintext admin credentials in code.
+ * ECDSA P-256 licence token verification.
+ *
+ * This engine only verifies. Signing happens on the server, where the private key lives in
+ * Secret Manager, so a copy of this APK cannot mint a licence no matter what it is fed.
  */
 class OfflineTokenEngine(
-    private val publicKeyBytesOverride: ByteArray? = null,
-    private val adminSaltOverride: ByteArray? = null,
-    private val adminIvOverride: ByteArray? = null,
-    private val adminCiphertextOverride: ByteArray? = null
+    private val publicKeyBytesOverride: ByteArray? = null
 ) {
 
     fun verifyUserToken(
@@ -146,142 +135,6 @@ class OfflineTokenEngine(
             expiresAtMs = expiresMs,
             isExpiredNow = nowMillis >= expiresMs
         )
-    }
-
-    /**
-     * Attempts to unlock the encrypted ECDSA Private Key using the candidate Admin Token.
-     * Normalizes common mobile copy/paste artifacts (bidi marks, spaces, lowercase, Arabic digits,
-     * Unicode dashes, or pasted surrounding text) before failing.
-     * Returns decrypted PKCS8 bytes on success, or null if the token is wrong.
-     */
-    fun unlockAdminPrivateKey(candidateAdminToken: String): ByteArray? {
-        val exact = candidateAdminToken.trim()
-        if (exact.length < 8) return null
-        val salt = adminSaltOverride ?: hexToBytes(ADMIN_SALT_HEX)
-        val iv = adminIvOverride ?: hexToBytes(ADMIN_IV_HEX)
-        val ct = adminCiphertextOverride ?: hexToBytes(ADMIN_CT_HEX)
-
-        tryDecryptAdminKey(exact, salt, iv, ct)?.let { return it }
-
-        val normalized = normalizeAdminCandidate(candidateAdminToken)
-        if (normalized != exact && normalized.length >= 8) {
-            tryDecryptAdminKey(normalized, salt, iv, ct)?.let { return it }
-        }
-        return null
-    }
-
-    private fun tryDecryptAdminKey(
-        passcode: String,
-        salt: ByteArray,
-        iv: ByteArray,
-        ct: ByteArray
-    ): ByteArray? {
-        var derivedKey: ByteArray? = null
-        return try {
-            derivedKey = Pbkdf2Helper.deriveKey(
-                password = passcode.toCharArray(),
-                salt = salt,
-                iterations = PBKDF2_ITERATIONS,
-                keyLengthBits = 256
-            )
-
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(derivedKey, "AES"),
-                GCMParameterSpec(128, iv)
-            )
-            cipher.updateAAD(ADMIN_AAD.toByteArray(Charsets.UTF_8))
-            cipher.doFinal(ct)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            derivedKey?.let { Arrays.fill(it, 0.toByte()) }
-        }
-    }
-
-    private fun normalizeAdminCandidate(raw: String): String {
-        val asciiDigitsAndDashes = buildString(raw.length) {
-            for (ch in raw) {
-                when {
-                    ch in '\u0660'..'\u0669' -> append(('0'.code + (ch.code - 0x0660)).toChar())
-                    ch in '\u06F0'..'\u06F9' -> append(('0'.code + (ch.code - 0x06F0)).toChar())
-                    ch == '\u2010' || ch == '\u2011' || ch == '\u2012' || ch == '\u2013' ||
-                        ch == '\u2014' || ch == '\u2015' || ch == '\u2212' || ch == '\uFE58' ||
-                        ch == '\uFE63' || ch == '\uFF0D' || ch == '\u0640' -> append('-')
-                    ch.isWhitespace() -> Unit
-                    Character.getType(ch) == Character.FORMAT.toInt() ||
-                        Character.getType(ch) == Character.CONTROL.toInt() -> Unit
-                    else -> append(ch.uppercaseChar())
-                }
-            }
-        }
-        val alnumOnly = asciiDigitsAndDashes.filter { it in 'A'..'Z' || it in '0'..'9' }
-        val admIdx = alnumOnly.indexOf("ADMSHIELD")
-        if (admIdx >= 0 && alnumOnly.length >= admIdx + 21) {
-            val core = alnumOnly.substring(admIdx, admIdx + 21)
-            return "${core.substring(0, 3)}-${core.substring(3, 9)}-${core.substring(9, 13)}-${core.substring(13, 17)}-${core.substring(17, 21)}"
-        }
-        return asciiDigitsAndDashes.uppercase(Locale.ROOT)
-    }
-
-    fun signUserToken(
-        privateKeyPkcs8: ByteArray,
-        targetDeviceId: String,
-        deviceBound: Boolean,
-        durationMillis: Long,
-        nowMillis: Long = System.currentTimeMillis()
-    ): String {
-        val keySpec = PKCS8EncodedKeySpec(privateKeyPkcs8)
-        val privateKey: PrivateKey = KeyFactory.getInstance("EC").generatePrivate(keySpec)
-
-        val issuedSec = nowMillis / 1000L
-        val durationSec = (durationMillis / 1000L).coerceAtLeast(60L)
-        val expiresSec = issuedSec + durationSec
-
-        val deviceHash = if (deviceBound) {
-            DeviceFingerprintProvider.deviceIdHash8Bytes(targetDeviceId)
-        } else {
-            ByteArray(8)
-        }
-
-        val nonce = ByteArray(4)
-        SecureRandom().nextBytes(nonce)
-
-        val payload = ByteBuffer.allocate(PAYLOAD_SIZE).apply {
-            put(PROTOCOL_VERSION.toByte())
-            put(if (deviceBound) 0x01.toByte() else 0x00.toByte())
-            put(deviceHash)
-            putLong(issuedSec)
-            putLong(expiresSec)
-            put(nonce)
-        }.array()
-
-        val signer = Signature.getInstance(SIG_ALGO)
-        signer.initSign(privateKey, SecureRandom())
-        signer.update(payload)
-        val sigBytes = signer.sign()
-
-        val packet = ByteBuffer.allocate(2 + payload.size + sigBytes.size).apply {
-            putShort(sigBytes.size.toShort())
-            put(payload)
-            put(sigBytes)
-        }.array()
-
-        val encoded = base64UrlEncode(packet)
-        return "$TOKEN_PREFIX$encoded"
-    }
-
-    fun signAdminPayloadBase64Url(
-        privateKeyPkcs8: ByteArray,
-        canonicalPayload: ByteArray
-    ): String {
-        val keySpec = PKCS8EncodedKeySpec(privateKeyPkcs8)
-        val privateKey: PrivateKey = KeyFactory.getInstance("EC").generatePrivate(keySpec)
-        val signer = Signature.getInstance(SIG_ALGO)
-        signer.initSign(privateKey, SecureRandom())
-        signer.update(canonicalPayload)
-        return base64UrlEncode(signer.sign())
     }
 
     private fun reconstructPublicKey(): PublicKey? {
@@ -384,19 +237,11 @@ class OfflineTokenEngine(
         private const val PROTOCOL_VERSION = 1
         private const val PAYLOAD_SIZE = 30
         private const val SIG_ALGO = "SHA256withECDSA"
-        internal const val PBKDF2_ITERATIONS = 65000
-        internal const val ADMIN_AAD = "HSN-ADMIN-ECDSA-P256-V1"
-
         // XOR-split ECDSA P-256 X.509 Public Key (91 bytes)
         private const val PUB_MASK_HEX =
             "ad26b3f73472119053abe1cd7fcee8c6f4eee1b47fb7b0c04f66ec47373df72684681ca14966b6b0584b0c0e0744045944ab4f3d392b8c8aa4c162b796c03a0ebfcaf5dc5f88202326c24bd48c2709d0ed1973deb6ee08f9256d40"
         private const val PUB_XOR_HEX =
             "9d7f83e432753b161b65dccf7ec8e0ec72a62f897cb6b7c30d66e876453d7424bacdb6241e46f61daadac8fb163bff192fe369536e22c4859693b61fdba5e5b67a25a6fd406426cd305a783fbcb5c31d373795e530779d5ec3fba9"
 
-        // PBKDF2-HMAC-SHA256 + AES-256-GCM Encrypted ECDSA P-256 PKCS8 Private Key
-        private const val ADMIN_SALT_HEX = "d2bad0646e7c23ca99133dc95793c458"
-        private const val ADMIN_IV_HEX = "b0db8fbcd396069b3d98172b"
-        private const val ADMIN_CT_HEX =
-            "054e9f809828b5ac6dd763cac4e18bcb3353f368efdfdd0c9186959a4813696b28fa37abcf419575d5f0415a9a60cc276cadec4f0c7677bf5205a802544c08e4c68db1b7d7f6dbaab4193711908ad268b4b9a8"
     }
 }

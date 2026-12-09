@@ -125,8 +125,6 @@ fun AdminDashboardScreen(
     onAttachBotToLicense: (String, String) -> Unit,
     onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
-    onSaveAdminAlias: (String) -> Unit,
-    onClearAdminAlias: () -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
     onOpenUserPreview: () -> Unit,
@@ -294,8 +292,6 @@ fun AdminDashboardScreen(
                         onSaveCloudBackendUrl = onSaveCloudBackendUrl,
                         onSaveSupportConfig = onSaveSupportConfig,
                         onRefreshAudit = onRefreshAudit,
-                        onSaveAlias = onSaveAdminAlias,
-                        onClearAlias = onClearAdminAlias,
                         onToggleScreenProtection = onToggleScreenProtection
                     )
                 }

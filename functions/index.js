@@ -4,6 +4,8 @@ const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
 const telegram = require("./telegram.js");
 const channelApi = require("./channelApi.js");
+const adminAuth = require("./adminAuth.js");
+const licenseToken = require("./licenseToken.js");
 
 const DATABASE_ID = "ai-studio-android-e9ee36e3-1eb6-4d1d-a88a-b927da0c853b";
 const ADMIN_PUB_MASK_HEX =
@@ -44,7 +46,19 @@ function fromBase64Url(b64) {
   return Buffer.from(norm + pad, "base64");
 }
 
-async function verifyAdminRequest(req) {
+// Session first; the ECDSA path stays for builds that predate server-side signing and is
+// removed once every admin phone runs a build that has no key in it.
+async function authorizeAdminRequest(req) {
+  const session = req.get("x-hisn-session") || "";
+  if (session) {
+    const ok = await adminAuth.verifySession({ db, session, nowMs: Date.now() });
+    if (ok) return { ok: true, mode: "session" };
+    return { ok: false, status: 401, error: "انتهت الجلسة، أعد الدخول بكلمة مرور الأدمن" };
+  }
+  return verifyLegacyAdminSignature(req);
+}
+
+async function verifyLegacyAdminSignature(req) {
   const tsHeader = req.get("x-hisn-timestamp") || "";
   const nonceHeader = req.get("x-hisn-nonce") || "";
   const sigHeader = req.get("x-hisn-signature") || "";
@@ -130,7 +144,15 @@ async function readSupportConfig() {
 // CHANNEL_SECRET_KEY must be created before deploy:
 //   firebase functions:secrets:set CHANNEL_SECRET_KEY   (32 random bytes, base64)
 // It is the AES-256-GCM key that protects every customer's bot token at rest.
-exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20, secrets: ["CHANNEL_SECRET_KEY"] }, async (req, res) => {
+// ADMIN_TOKEN_VERIFIER is the PBKDF2 verifier for the Master Admin Token (scripts/make-admin-verifier.mjs).
+// LICENSE_SIGNING_KEY is the ECDSA P-256 private key that signs licence tokens
+// (scripts/export-signing-key.mjs pulls it out of the old build once).
+exports.api = onRequest({
+  region: "us-central1",
+  cors: false,
+  maxInstances: 20,
+  secrets: ["CHANNEL_SECRET_KEY", "ADMIN_TOKEN_VERIFIER", "LICENSE_SIGNING_KEY"]
+}, async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.set("X-Content-Type-Options", "nosniff");
 
@@ -238,47 +260,145 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20, 
       });
       return res.status(out.status).json(out.body);
     }
-    // All /v1/admin/* endpoints strictly require valid ECDSA P-256 signature + anti-replay nonce
+    // The admin exchanges the Master Admin Token for a 30-minute session. The token itself
+    // never travels on any other request, and nothing reusable is stored in the app.
+    if (req.method === "POST" && path === "/v1/admin/session") {
+      const source = req.ip || req.get("x-forwarded-for") || "unknown";
+      const now = Date.now();
+      const throttle = await adminAuth.checkThrottle({ db, source, nowMs: now });
+      if (throttle.blocked) {
+        res.set("Retry-After", String(Math.ceil(throttle.retryAfterMs / 1000)));
+        return res.status(429).json({ ok: false, error: "محاولات كثيرة، انتظر قليلاً" });
+      }
+      const body = req.body || {};
+      const checked = adminAuth.verifyAdminToken({
+        verifier: process.env.ADMIN_TOKEN_VERIFIER || "",
+        token: typeof body.adminToken === "string" ? body.adminToken : ""
+      });
+      if (!checked.ok) {
+        await adminAuth.recordFailure({ db, source, nowMs: now });
+        return res.status(401).json({ ok: false, error: "كلمة مرور الأدمن غير صحيحة" });
+      }
+      await adminAuth.clearFailures({ db, source });
+      const created = await adminAuth.createSession({ db, nowMs: now });
+      return res.status(200).json({ ok: true, session: created.session, expiresAtMs: created.expiresAtMs });
+    }
+
+    // Every other /v1/admin/* endpoint needs a live session, or the legacy ECDSA request
+    // signature that pre-session builds still send.
     if (path.startsWith("/v1/admin/")) {
-      const authCheck = await verifyAdminRequest(req);
+      const authCheck = await authorizeAdminRequest(req);
       if (!authCheck.ok) {
         return res.status(authCheck.status).json({ ok: false, error: authCheck.error });
       }
 
       if (req.method === "POST" && path === "/v1/admin/license/issue") {
         const b = req.body || {};
-        const tokenHash = typeof b.tokenHash === "string" && /^[a-f0-9]{64}$/.test(b.tokenHash) ? b.tokenHash : "";
-        const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
-        const deviceBound = Boolean(b.deviceBound);
-        const targetDeviceId = deviceBound
-          ? (typeof b.targetDeviceId === "string" ? b.targetDeviceId.trim().slice(0, 64) : "")
-          : "ANY-DEVICE";
-        const durationLabel = typeof b.durationLabel === "string" ? b.durationLabel.trim().slice(0, 40) : "";
-        const tokenPreview = typeof b.tokenPreview === "string" ? b.tokenPreview.trim().slice(0, 24) : "";
-        const expiresAtMs = Number(b.expiresAtMs || 0);
         const now = Date.now();
-        const maxExpiry = now + 10 * 365 * 86_400_000;
-        if (
-          !tokenHash ||
-          !label ||
-          !durationLabel ||
-          (deviceBound && !/^[A-Z0-9-]{8,64}$/.test(targetDeviceId)) ||
-          !Number.isFinite(expiresAtMs) ||
-          expiresAtMs <= now + 30_000 ||
-          expiresAtMs > maxExpiry
-        ) {
-          return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة" });
+
+        // Legacy: a build that still signs on the phone posts the token hash for the record only.
+        if (typeof b.tokenHash === "string" && !b.requestId) {
+          const tokenHash = /^[a-f0-9]{64}$/.test(b.tokenHash) ? b.tokenHash : "";
+          const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
+          const deviceBound = Boolean(b.deviceBound);
+          const targetDeviceId = deviceBound
+            ? (typeof b.targetDeviceId === "string" ? b.targetDeviceId.trim().slice(0, 64) : "")
+            : "ANY-DEVICE";
+          const durationLabel = typeof b.durationLabel === "string" ? b.durationLabel.trim().slice(0, 40) : "";
+          const tokenPreview = typeof b.tokenPreview === "string" ? b.tokenPreview.trim().slice(0, 24) : "";
+          const expiresAtMs = Number(b.expiresAtMs || 0);
+          const maxExpiry = now + 10 * 365 * 86_400_000;
+          if (
+            !tokenHash ||
+            !label ||
+            !durationLabel ||
+            (deviceBound && !/^[A-Z0-9-]{8,64}$/.test(targetDeviceId)) ||
+            !Number.isFinite(expiresAtMs) ||
+            expiresAtMs <= now + 30_000 ||
+            expiresAtMs > maxExpiry
+          ) {
+            return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة" });
+          }
+          try {
+            await db.collection("licenses").doc(tokenHash).create({
+              tokenHash,
+              tokenPreview,
+              label,
+              targetDeviceId,
+              deviceBound,
+              durationLabel,
+              status: "active",
+              expiresAtMs,
+              boundDeviceId: "",
+              createdAtMs: now,
+              updatedAtMs: now
+            });
+          } catch (err) {
+            if (err && (err.code === 6 || String(err.message).includes("ALREADY_EXISTS"))) {
+              return res.status(409).json({ ok: false, error: "الترخيص مسجل مسبقاً" });
+            }
+            throw err;
+          }
+          return res.status(200).json({ ok: true });
         }
+
+        // Current: the server signs the token. requestId makes a retry idempotent, so a dropped
+        // response cannot leave the shop with two licences for one order.
+        let issue;
         try {
-          await db.collection("licenses").doc(tokenHash).create({
-            tokenHash,
-            tokenPreview,
-            label,
-            targetDeviceId,
-            deviceBound,
-            durationLabel,
+          issue = licenseToken.validateIssueRequest(b, now);
+        } catch (err) {
+          return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة", code: err.code || "invalid" });
+        }
+
+        const existing = await db.collection("licenses").where("requestId", "==", issue.requestId).limit(1).get();
+        if (!existing.empty) {
+          const data = existing.docs[0].data() || {};
+          if (typeof data.token === "string") {
+            return res.status(200).json({
+              ok: true,
+              duplicate: true,
+              token: data.token,
+              tokenHash: data.tokenHash,
+              tokenPreview: data.tokenPreview,
+              issuedAtMs: data.issuedAtMs,
+              expiresAtMs: data.expiresAtMs,
+              deviceBound: data.deviceBound,
+              targetDeviceId: data.targetDeviceId
+            });
+          }
+          return res.status(409).json({ ok: false, error: "الطلب مسجل مسبقاً" });
+        }
+
+        let signed;
+        try {
+          signed = licenseToken.signLicenseToken({
+            privateKeyPem: process.env.LICENSE_SIGNING_KEY || "",
+            deviceBound: issue.deviceBound,
+            targetDeviceId: issue.targetDeviceId,
+            issuedAtMs: issue.issuedAtMs,
+            durationDays: issue.durationDays
+          });
+        } catch (err) {
+          if (err && err.code === "missing_signing_key") {
+            return res.status(503).json({ ok: false, error: "مفتاح التوقيع غير مهيأ على السيرفر" });
+          }
+          throw err;
+        }
+
+        try {
+          await db.collection("licenses").doc(signed.tokenHash).create({
+            tokenHash: signed.tokenHash,
+            tokenPreview: signed.tokenPreview,
+            token: signed.token,
+            requestId: issue.requestId,
+            label: issue.label,
+            targetDeviceId: signed.targetDeviceId,
+            deviceBound: signed.deviceBound,
+            durationLabel: issue.durationLabel,
             status: "active",
-            expiresAtMs,
+            issuedAtMs: signed.issuedAtMs,
+            expiresAtMs: signed.expiresAtMs,
             boundDeviceId: "",
             createdAtMs: now,
             updatedAtMs: now
@@ -289,7 +409,17 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20, 
           }
           throw err;
         }
-        return res.status(200).json({ ok: true });
+
+        return res.status(200).json({
+          ok: true,
+          token: signed.token,
+          tokenHash: signed.tokenHash,
+          tokenPreview: signed.tokenPreview,
+          issuedAtMs: signed.issuedAtMs,
+          expiresAtMs: signed.expiresAtMs,
+          deviceBound: signed.deviceBound,
+          targetDeviceId: signed.targetDeviceId
+        });
       }
 
       if (req.method === "POST" && path === "/v1/admin/license/revoke") {
@@ -315,7 +445,10 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20, 
         // Never ship the encrypted bot token or a raw token to the admin app.
         const items = snap.docs.map((doc) => {
           const data = doc.data() || {};
-          return { ...data, telegram: telegram.summarizeTelegramForAdmin(data.telegram) };
+          const item = { ...data, telegram: telegram.summarizeTelegramForAdmin(data.telegram) };
+          // The issued token is shown once, at issuance; the list never re-serves it.
+          delete item.token;
+          return item;
         });
         return res.status(200).json({ ok: true, items });
       }

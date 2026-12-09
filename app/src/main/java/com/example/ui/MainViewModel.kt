@@ -17,6 +17,7 @@ import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
 import com.example.data.cloud.TelegramChatCandidate
+import com.example.security.AdminSessionPolicy
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.LicenseHeartbeatState
 import com.example.security.SecurityAuditReport
@@ -102,7 +103,8 @@ data class MainUiState(
     val cooldownSeconds: Long = 0L,
     val adminGeneratedToken: String? = null,
     val adminTokenInspection: TokenInspection? = null,
-    val hasLocalAdminAlias: Boolean = false,
+    val adminSessionExpiresAtMs: Long = 0L,
+    val isIssuingLicense: Boolean = false,
     val screenCaptureProtectionEnabled: Boolean = false,
     val statusBannerMessage: String? = null,
     val adminSessionActive: Boolean = false,
@@ -128,7 +130,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudRepo = app.cloudRepository
     private val dispatchDao = app.database.smsDispatchDao()
 
-    private var adminPrivateKeyBytes: ByteArray? = null
+    private var adminSessionId: String? = null
     private var refreshJob: Job? = null
     private var cooldownJob: Job? = null
 
@@ -220,7 +222,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val sims = SimSlotHelper.getActiveSims(app)
                 val cfg = securityRepo.getForwardingConfig()
                 val cooldown = securityRepo.getCooldownRemainingSeconds()
-                val hasAlias = securityRepo.hasLocalAdminAlias()
                 val flagSecure = securityRepo.isScreenCaptureProtectionEnabled()
                 val backendUrl = securityRepo.getCloudBackendUrl()
                 val heartbeat = securityRepo.getHeartbeatState()
@@ -232,7 +233,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 SnapshotBundle(
-                    devId, license, audit, perms, oemGuide, sims, cfg, cooldown, hasAlias, flagSecure, backendUrl, heartbeat
+                    devId, license, audit, perms, oemGuide, sims, cfg, cooldown,
+                    securityRepo.adminSessionExpiresAtMs(), flagSecure, backendUrl, heartbeat
                 )
             }
 
@@ -257,7 +259,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     activeSims = snapshot.sims,
                     forwardingConfig = snapshot.cfg,
                     cooldownSeconds = snapshot.cooldown,
-                    hasLocalAdminAlias = snapshot.hasAlias,
+                    adminSessionExpiresAtMs = snapshot.adminSessionExpiresAtMs,
                     screenCaptureProtectionEnabled = snapshot.flagSecure,
                     cloudBackendUrl = snapshot.backendUrl,
                     isServerConfigured = cloudRepo.isServerConfigured(),
@@ -315,24 +317,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 securityRepo.attemptActivation(raw)
             }
             when (outcome) {
-                is ActivationOutcome.AdminUnlocked -> {
-                    securityRepo.wipePrivateKey(adminPrivateKeyBytes)
-                    adminPrivateKeyBytes = outcome.privateKeyPkcs8
-                    val audit = withContext(Dispatchers.IO) { securityRepo.runSecurityAudit() }
-                    _uiState.update {
-                        it.copy(
-                            currentScreen = AppScreen.ADMIN_DASHBOARD,
-                            adminSessionActive = true,
-                            activationInput = "",
-                            activationError = null,
-                            isActivating = false,
-                            cooldownSeconds = 0L,
-                            securityAudit = audit,
-                            hasLocalAdminAlias = securityRepo.hasLocalAdminAlias(),
-                            statusBannerMessage = "تم فتح لوحة الأدمن"
-                        )
+                is ActivationOutcome.AdminLoginRequired -> {
+                    val result = withContext(Dispatchers.IO) {
+                        cloudRepo.openAdminSession(outcome.normalizedToken)
                     }
-                    refreshServerLicensesAsAdmin()
+                    result.onSuccess { grant ->
+                        adminSessionId = grant.session
+                        securityRepo.saveAdminSession(grant.session, grant.expiresAtMs)
+                        val audit = withContext(Dispatchers.IO) { securityRepo.runSecurityAudit() }
+                        _uiState.update {
+                            it.copy(
+                                currentScreen = AppScreen.ADMIN_DASHBOARD,
+                                adminSessionActive = true,
+                                adminSessionExpiresAtMs = grant.expiresAtMs,
+                                activationInput = "",
+                                activationError = null,
+                                isActivating = false,
+                                cooldownSeconds = 0L,
+                                securityAudit = audit,
+                                statusBannerMessage = "تم فتح لوحة الأدمن"
+                            )
+                        }
+                        refreshServerLicensesAsAdmin()
+                    }.onFailure { err ->
+                        _uiState.update {
+                            it.copy(
+                                isActivating = false,
+                                activationError = err.message ?: "تعذر فتح جلسة الأدمن"
+                            )
+                        }
+                    }
                 }
                 is ActivationOutcome.UserActivated -> {
                     if (cloudRepo.isServerConfigured()) {
@@ -754,14 +768,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshServerLicensesAsAdmin() {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         if (!cloudRepo.isServerConfigured()) {
             _uiState.update { it.copy(serverLicenses = emptyList()) }
             return
         }
         _uiState.update { it.copy(isLoadingServerLicenses = true) }
         viewModelScope.launch {
-            cloudRepo.fetchServerLicensesAsAdmin(privKey)
+            cloudRepo.fetchServerLicensesAsAdmin(adminSession)
                 .onSuccess { list ->
                     _uiState.update { it.copy(isLoadingServerLicenses = false, serverLicenses = list) }
                 }
@@ -776,11 +790,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         labelInput: String,
         deviceBound: Boolean,
         durationMillis: Long,
-        durationLabel: String
+        @Suppress("UNUSED_PARAMETER") durationLabel: String
     ) {
-        val privKey = adminPrivateKeyBytes
-        if (privKey == null) {
-            _uiState.update { it.copy(statusBannerMessage = "أعد الدخول كأدمن") }
+        val adminSession = requireAdminSession() ?: return
+        if (!cloudRepo.isServerConfigured()) {
+            _uiState.update {
+                it.copy(statusBannerMessage = "التوقيع يتم على السيرفر — أضف رابط السيرفر أولاً")
+            }
             return
         }
         val cleanDevice = DeviceFingerprintProvider.normalizeDeviceId(targetDeviceIdInput)
@@ -788,41 +804,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBannerMessage = "معرف الجهاز غير صحيح") }
             return
         }
-
+        val durationDays = (durationMillis / 86_400_000L).coerceAtLeast(1L).toInt()
+        val requestId = AdminSessionPolicy.newRequestId()
+        _uiState.update {
+            it.copy(
+                isIssuingLicense = true,
+                adminGeneratedToken = null,
+                statusBannerMessage = "جاري توقيع الترخيص على السيرفر..."
+            )
+        }
         viewModelScope.launch {
-            val now = System.currentTimeMillis()
-            val signed = withContext(Dispatchers.IO) {
-                securityRepo.generateUserToken(
-                    adminPrivateKeyPkcs8 = privKey,
-                    targetDeviceId = cleanDevice,
-                    deviceBound = deviceBound,
-                    durationMillis = durationMillis
-                )
-            }
-            val serverMsg = if (cloudRepo.isServerConfigured()) {
-                val res = cloudRepo.publishIssuedLicenseAsAdmin(
-                    adminPrivateKeyPkcs8 = privKey,
-                    tokenString = signed,
-                    label = labelInput,
-                    targetDeviceId = cleanDevice,
-                    deviceBound = deviceBound,
-                    durationLabel = durationLabel,
-                    expiresAtMs = now + durationMillis
-                )
-                if (res.isSuccess) {
-                    refreshServerLicensesAsAdmin()
-                    "تم التوليد والحفظ على السيرفر ✓"
-                } else {
-                    res.exceptionOrNull()?.message ?: "تم التوليد (تعذر الحفظ بالسيرفر)"
+            val res = cloudRepo.issueLicenseAsAdmin(
+                adminSession = adminSession,
+                label = labelInput,
+                targetDeviceId = cleanDevice,
+                deviceBound = deviceBound,
+                durationDays = durationDays,
+                requestId = requestId
+            )
+            res.onSuccess { issued ->
+                _uiState.update {
+                    it.copy(
+                        isIssuingLicense = false,
+                        adminGeneratedToken = issued.token,
+                        statusBannerMessage = "تم التوقيع على السيرفر وحفظ الترخيص ✓ — انسخ التوكين الآن"
+                    )
                 }
-            } else {
-                "تم توليد التوكين (انسخه الآن — لا يُحفظ بالهاتف)"
-            }
-            _uiState.update {
-                it.copy(
-                    adminGeneratedToken = signed,
-                    statusBannerMessage = serverMsg
-                )
+                refreshServerLicensesAsAdmin()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isIssuingLicense = false,
+                        statusBannerMessage = err.message ?: "تعذر إصدار الترخيص"
+                    )
+                }
             }
         }
     }
@@ -833,11 +848,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         helperMessage: String,
         enabled: Boolean
     ) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         _uiState.update { it.copy(isSavingSupportConfig = true) }
         viewModelScope.launch {
             val result = cloudRepo.saveSupportConfigAsAdmin(
-                adminPrivateKeyPkcs8 = privKey,
+                adminSession = adminSession,
                 rawTelegramInput = rawTelegramUrl,
                 buttonTitleInput = buttonTitle,
                 helperMessageInput = helperMessage,
@@ -864,9 +879,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setServerLicenseStatusAsAdmin(tokenHash: String, newStatus: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         viewModelScope.launch {
-            val res = cloudRepo.setLicenseStatusAsAdmin(privKey, tokenHash, newStatus)
+            val res = cloudRepo.setLicenseStatusAsAdmin(adminSession, tokenHash, newStatus)
             if (res.isSuccess) refreshServerLicensesAsAdmin()
             _uiState.update {
                 it.copy(
@@ -890,24 +905,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveLocalAdminAlias(customPin: String) {
-        val privKey = adminPrivateKeyBytes ?: return
-        viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { securityRepo.saveLocalAdminAlias(customPin, privKey) }
+    private fun requireAdminSession(): String? {
+        val session = adminSessionId ?: securityRepo.adminSession().also { adminSessionId = it }
+        if (session.isNullOrBlank()) {
+            _uiState.update { it.copy(statusBannerMessage = "أعد الدخول بكلمة مرور الأدمن") }
+            return null
+        }
+        if (!securityRepo.isAdminSessionUsable()) {
+            securityRepo.clearAdminSession()
+            adminSessionId = null
             _uiState.update {
                 it.copy(
-                    hasLocalAdminAlias = securityRepo.hasLocalAdminAlias(),
-                    statusBannerMessage = if (ok) "تم حفظ الرمز السريع" else "6 أحرف على الأقل"
+                    adminSessionActive = false,
+                    adminSessionExpiresAtMs = 0L,
+                    statusBannerMessage = "انتهت جلسة الأدمن — أعد الدخول بكلمة مرور الأدمن"
                 )
             }
+            return null
         }
-    }
-
-    fun clearLocalAdminAlias() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { securityRepo.clearLocalAdminAlias() }
-            _uiState.update { it.copy(hasLocalAdminAlias = false, statusBannerMessage = "تم الحذف") }
-        }
+        return session
     }
 
     fun setScreenCaptureProtection(enabled: Boolean) {
@@ -938,11 +954,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun lockAndLogout() {
-        securityRepo.wipePrivateKey(adminPrivateKeyBytes)
-        adminPrivateKeyBytes = null
+        adminSessionId = null
+        securityRepo.clearAdminSession()
         _uiState.update {
             it.copy(
                 adminSessionActive = false,
+                adminSessionExpiresAtMs = 0L,
                 adminGeneratedToken = null,
                 adminTokenInspection = null,
                 serverLicenses = emptyList(),
@@ -1150,7 +1167,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ telegram channel (admin)
 
     fun attachTelegramBotAsAdmin(botToken: String, chatId: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         val issuedToken = _uiState.value.adminGeneratedToken
         if (issuedToken.isNullOrBlank()) {
             _uiState.update { it.copy(adminTelegramStatus = "أنشئ توكين العميل أولاً ثم اربط البوت") }
@@ -1159,7 +1176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(adminTelegramStatus = "جاري التحقق من البوت...") }
             val result = withContext(Dispatchers.IO) {
-                cloudRepo.setTelegramBotAsAdmin(privKey, CloudRepository.tokenSha256(issuedToken), botToken, chatId)
+                cloudRepo.setTelegramBotAsAdmin(adminSession, CloudRepository.tokenSha256(issuedToken), botToken, chatId)
             }
             result.onSuccess { link ->
                 _uiState.update {
@@ -1179,12 +1196,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * issuing a new one. Used when a shop changes phones or its bot is deleted in Telegram.
      */
     fun attachTelegramBotToLicenseAsAdmin(tokenHash: String, botToken: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         if (tokenHash.isBlank() || botToken.isBlank()) return
         viewModelScope.launch {
             _uiState.update { it.copy(adminTelegramStatus = "جاري التحقق من البوت...") }
             val result = withContext(Dispatchers.IO) {
-                cloudRepo.setTelegramBotAsAdmin(privKey, tokenHash, botToken)
+                cloudRepo.setTelegramBotAsAdmin(adminSession, tokenHash, botToken)
             }
             result.onSuccess { link ->
                 _uiState.update {
@@ -1201,10 +1218,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun captureTelegramChatAsAdmin(tokenHash: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                cloudRepo.captureTelegramChatAsAdmin(privKey, tokenHash)
+                cloudRepo.captureTelegramChatAsAdmin(adminSession, tokenHash)
             }
             result.onSuccess { capture ->
                 _uiState.update {
@@ -1223,10 +1240,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun verifyTelegramAsAdmin(tokenHash: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                cloudRepo.verifyTelegramAsAdmin(privKey, tokenHash)
+                cloudRepo.verifyTelegramAsAdmin(adminSession, tokenHash)
             }
             _uiState.update {
                 it.copy(
@@ -1240,10 +1257,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearTelegramAsAdmin(tokenHash: String) {
-        val privKey = adminPrivateKeyBytes ?: return
+        val adminSession = requireAdminSession() ?: return
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
-                cloudRepo.clearTelegramAsAdmin(privKey, tokenHash)
+                cloudRepo.clearTelegramAsAdmin(adminSession, tokenHash)
             }
             _uiState.update {
                 it.copy(
@@ -1280,8 +1297,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        securityRepo.wipePrivateKey(adminPrivateKeyBytes)
-        adminPrivateKeyBytes = null
         super.onCleared()
     }
 
@@ -1294,7 +1309,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val sims: List<SimSlotInfo>,
         val cfg: ForwardingConfig,
         val cooldown: Long,
-        val hasAlias: Boolean,
+        val adminSessionExpiresAtMs: Long,
         val flagSecure: Boolean,
         val backendUrl: String,
         val heartbeat: LicenseHeartbeatState

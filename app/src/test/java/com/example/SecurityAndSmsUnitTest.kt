@@ -5,25 +5,14 @@ import com.example.security.ClockGuard
 import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.OfflineTokenEngine
-import com.example.security.Pbkdf2Helper
 import com.example.security.TokenVerificationResult
 import com.example.security.VaultStore
 import com.example.sms.SectionMatcher
-import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.security.KeyPairGenerator
-import java.security.SecureRandom
-import java.security.spec.ECGenParameterSpec
-import javax.crypto.Cipher
-import javax.crypto.SecretKeyFactory
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.PBEKeySpec
-import javax.crypto.spec.SecretKeySpec
 
 class SecurityAndSmsUnitTest {
 
@@ -40,39 +29,6 @@ class SecurityAndSmsUnitTest {
         override fun remove(key: String) { map.remove(key) }
     }
 
-    private fun createEphemeralTestEngine(adminPasscode: String): Pair<OfflineTokenEngine, ByteArray> {
-        val kpg = KeyPairGenerator.getInstance("EC")
-        kpg.initialize(ECGenParameterSpec("secp256r1"), SecureRandom())
-        val kp = kpg.generateKeyPair()
-        val pubDer = kp.public.encoded
-        val privDer = kp.private.encoded
-
-        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val aesKey = Pbkdf2Helper.deriveKey(
-            password = adminPasscode.toCharArray(),
-            salt = salt,
-            iterations = OfflineTokenEngine.PBKDF2_ITERATIONS,
-            keyLengthBits = 256
-        )
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(aesKey, "AES"), GCMParameterSpec(128, iv))
-        cipher.updateAAD(OfflineTokenEngine.ADMIN_AAD.toByteArray(Charsets.UTF_8))
-        val ct = cipher.doFinal(privDer)
-        return OfflineTokenEngine(pubDer, salt, iv, ct) to privDer
-    }
-
-    @Test
-    fun `pbkdf2 helper matches standard JCA PBKDF2WithHmacSHA256 bit for bit`() {
-        val password = "SAMPLE-VERIFY-KEY-123".toCharArray()
-        val salt = byteArrayOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)
-        val expected = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
-            .generateSecret(PBEKeySpec(password, salt, 1000, 256))
-            .encoded
-        val actual = Pbkdf2Helper.deriveKey(password, salt, 1000, 256)
-        assertArrayEquals(expected, actual)
-    }
-
     @Test
     fun `device fingerprint format validates and detects typos`() {
         val devId = DeviceFingerprintProvider.computeFromRaw("seed-device-alpha-01")
@@ -87,23 +43,19 @@ class SecurityAndSmsUnitTest {
 
     @Test
     fun `ecdsa offline token enforces device binding, expiry, inspection, and tamper rejection`() {
-        val adminSecret = "TEST-ADMIN-PASS-7744"
-        val (engine, _) = createEphemeralTestEngine(adminSecret)
-
-        assertNull(engine.unlockAdminPrivateKey("WRONG-ADMIN-PASS"))
-        val unlockedPriv = engine.unlockAdminPrivateKey(adminSecret)
-        assertNotNull(unlockedPriv)
+        val keyPair = TokenTestFactory.newKeyPair()
+        val engine = OfflineTokenEngine(publicKeyBytesOverride = keyPair.public.encoded)
 
         val deviceA = DeviceFingerprintProvider.computeFromRaw("phone-A")
         val deviceB = DeviceFingerprintProvider.computeFromRaw("phone-B")
         val now = 1_750_000_000_000L
 
-        val token = engine.signUserToken(
-            privateKeyPkcs8 = unlockedPriv!!,
-            targetDeviceId = deviceA,
+        val token = TokenTestFactory.sign(
+            keyPair = keyPair,
             deviceBound = true,
-            durationMillis = 3_600_000L,
-            nowMillis = now
+            targetDeviceId = deviceA,
+            issuedAtMs = now,
+            expiresAtMs = now + 3_600_000L
         )
 
         val okResult = engine.verifyUserToken(token, deviceA, now + 10_000L)
@@ -126,6 +78,24 @@ class SecurityAndSmsUnitTest {
 
         val inspectedB = engine.inspectToken(token, deviceB, now + 10_000L)
         assertEquals(false, inspectedB!!.matchesGivenDevice)
+    }
+
+    @Test
+    fun `a token signed by another key is refused`() {
+        val issuedByServer = TokenTestFactory.newKeyPair()
+        val otherKey = TokenTestFactory.newKeyPair()
+        val engine = OfflineTokenEngine(publicKeyBytesOverride = otherKey.public.encoded)
+        val device = DeviceFingerprintProvider.computeFromRaw("phone-C")
+        val now = 1_750_000_000_000L
+
+        val token = TokenTestFactory.sign(
+            keyPair = issuedByServer,
+            deviceBound = false,
+            targetDeviceId = device,
+            issuedAtMs = now,
+            expiresAtMs = now + 86_400_000L
+        )
+        assertEquals(TokenVerificationResult.InvalidSignature, engine.verifyUserToken(token, device, now + 1000L))
     }
 
     @Test
@@ -167,14 +137,4 @@ class SecurityAndSmsUnitTest {
         assertEquals(h1, h2)
     }
 
-    @Test
-    fun `admin unlock normalizes bidi marks, lowercase, dashes, spaces, and arabic digits`() {
-        val passcode = "ADM-SHIELD-1234-ABCD-5678"
-        val (engine, _) = createEphemeralTestEngine(passcode)
-
-        assertNotNull(engine.unlockAdminPrivateKey("\u200Fadm\u2013shield\u2014١٢٣٤ abcd 5678\u200E"))
-        assertNotNull(engine.unlockAdminPrivateKey("توكين الأدمن: ADM-SHIELD-1234-ABCD-5678"))
-        assertNotNull(engine.unlockAdminPrivateKey("admshield1234abcd5678"))
-        assertNull(engine.unlockAdminPrivateKey("ADM-SHIELD-9999-XXXX-0000"))
-    }
 }

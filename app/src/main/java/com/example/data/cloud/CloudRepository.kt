@@ -19,8 +19,22 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
+
+/** What the admin session endpoint hands back: an id to send, and when it stops working. */
+data class AdminSessionGrant(
+    val session: String,
+    val expiresAtMs: Long
+)
+
+/** A licence the server signed. The token is shown once, at issuance. */
+data class IssuedLicense(
+    val token: String,
+    val tokenHash: String,
+    val issuedAtMs: Long,
+    val expiresAtMs: Long,
+    val deviceBound: Boolean
+)
 
 class CloudRepository(
     context: Context,
@@ -163,39 +177,45 @@ class CloudRepository(
         }
     }
 
-    suspend fun publishIssuedLicenseAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray, tokenString: String,
+    /**
+     * Asks the server to sign a licence. The response carries the finished token, which is shown
+     * once. requestId makes the call safe to retry: the same id returns the same token instead of
+     * a second licence.
+     */
+    suspend fun issueLicenseAsAdmin(
+        adminSession: String,
         label: String,
         targetDeviceId: String,
         deviceBound: Boolean,
-        durationLabel: String,
-        expiresAtMs: Long
-    ): Result<Unit> = withContext(Dispatchers.IO) {
+        durationDays: Int,
+        requestId: String
+    ): Result<IssuedLicense> = withContext(Dispatchers.IO) {
         val url = baseUrl()
         if (url.isEmpty()) {
             return@withContext Result.failure(IllegalStateException("أضف رابط سيرفر Firebase في تبويب السيرفر"))
         }
-        val tokenHash = tokenSha256(tokenString)
-        val preview = if (tokenString.length > 14) {
-            "${tokenString.take(8)}...${tokenString.takeLast(4)}"
-        } else {
-            tokenString
-        }
         val payload = JSONObject()
-            .put("tokenHash", tokenHash)
-            .put("tokenPreview", preview)
             .put("label", label.trim().take(80).ifBlank { "عميل" })
             .put("targetDeviceId", if (deviceBound) targetDeviceId else "ANY-DEVICE")
             .put("deviceBound", deviceBound)
-            .put("durationLabel", durationLabel.trim().take(40))
-            .put("expiresAtMs", expiresAtMs)
+            .put("durationDays", durationDays)
+            .put("requestId", requestId)
             .toString()
-        postSignedAdmin(url, "/v1/admin/license/issue", payload, adminPrivateKeyPkcs8)
-            .map { }
+        postAdmin(url, "/v1/admin/license/issue", payload, adminSession).mapCatching { json ->
+            val token = json.optString("token")
+            if (token.isBlank()) throw IllegalStateException("السيرفر لم يُرجع توكيناً")
+            IssuedLicense(
+                token = token,
+                tokenHash = json.optString("tokenHash"),
+                issuedAtMs = json.optLong("issuedAtMs", 0L),
+                expiresAtMs = json.optLong("expiresAtMs", 0L),
+                deviceBound = json.optBoolean("deviceBound", deviceBound)
+            )
+        }
     }
 
     suspend fun setLicenseStatusAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         tokenHash: String,
         status: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
@@ -207,18 +227,18 @@ class CloudRepository(
             .put("tokenHash", tokenHash)
             .put("status", status)
             .toString()
-        postSignedAdmin(url, "/v1/admin/license/revoke", payload, adminPrivateKeyPkcs8)
+        postAdmin(url, "/v1/admin/license/revoke", payload, adminSession)
             .map { }
     }
 
     suspend fun fetchServerLicensesAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray
+        adminSession: String
     ): Result<List<CloudLicenseModel>> = withContext(Dispatchers.IO) {
         val url = baseUrl()
         if (url.isEmpty()) {
             return@withContext Result.success(emptyList())
         }
-        postSignedAdmin(url, "/v1/admin/licenses/list", "{}", adminPrivateKeyPkcs8)
+        postAdmin(url, "/v1/admin/licenses/list", "{}", adminSession)
             .map { json ->
                 val arr = json.optJSONArray("items") ?: return@map emptyList()
                 buildList {
@@ -244,7 +264,7 @@ class CloudRepository(
     }
 
     suspend fun saveSupportConfigAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         rawTelegramInput: String,
         buttonTitleInput: String,
         helperMessageInput: String,
@@ -274,7 +294,7 @@ class CloudRepository(
             .put("helperMessage", model.helperMessage)
             .put("enabled", model.enabled)
             .toString()
-        postSignedAdmin(url, "/v1/admin/support", payload, adminPrivateKeyPkcs8)
+        postAdmin(url, "/v1/admin/support", payload, adminSession)
             .map {
                 cacheSupportConfig(model)
                 model
@@ -282,31 +302,20 @@ class CloudRepository(
     }
 
     /**
-     * Same signed request as [postSignedAdmin] but hands back the parsed body even when the
-     * server says ok:false, because some routes answer with a structured non-ok payload
-     * (for example a chat selection list) that the caller has to act on.
+     * Same request as [postAdmin] but hands back the parsed body even when the server says
+     * ok:false, because some routes answer with a structured non-ok payload (for example a chat
+     * selection list) that the caller has to act on.
      */
-    private fun postSignedAdminRaw(
+    private fun postAdminRaw(
         baseUrl: String,
         path: String,
         rawBody: String,
-        adminPrivateKeyPkcs8: ByteArray
+        adminSession: String
     ): Result<JSONObject> {
         return try {
-            val timestamp = System.currentTimeMillis().toString()
-            val nonceBytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
-            val nonce = nonceBytes.joinToString("") { "%02x".format(it) }
-            val bodyHash = tokenSha256(rawBody)
-            val canonical = "POST|$path|$timestamp|$nonce|$bodyHash"
-            val signature = securityRepo.signAdminRequestPayload(
-                adminPrivateKeyPkcs8,
-                canonical.toByteArray(Charsets.UTF_8)
-            )
             val req = Request.Builder()
                 .url("$baseUrl$path")
-                .addHeader("X-Hisn-Timestamp", timestamp)
-                .addHeader("X-Hisn-Nonce", nonce)
-                .addHeader("X-Hisn-Signature", signature)
+                .addHeader("X-Hisn-Session", adminSession)
                 .post(rawBody.toRequestBody(JSON_MEDIA))
                 .build()
 
@@ -326,27 +335,16 @@ class CloudRepository(
         }
     }
 
-    private fun postSignedAdmin(
+    private fun postAdmin(
         baseUrl: String,
         path: String,
         rawBody: String,
-        adminPrivateKeyPkcs8: ByteArray
+        adminSession: String
     ): Result<JSONObject> {
         return try {
-            val timestamp = System.currentTimeMillis().toString()
-            val nonceBytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
-            val nonce = nonceBytes.joinToString("") { "%02x".format(it) }
-            val bodyHash = tokenSha256(rawBody)
-            val canonical = "POST|$path|$timestamp|$nonce|$bodyHash"
-            val signature = securityRepo.signAdminRequestPayload(
-                adminPrivateKeyPkcs8,
-                canonical.toByteArray(Charsets.UTF_8)
-            )
             val req = Request.Builder()
                 .url("$baseUrl$path")
-                .addHeader("X-Hisn-Timestamp", timestamp)
-                .addHeader("X-Hisn-Nonce", nonce)
-                .addHeader("X-Hisn-Signature", signature)
+                .addHeader("X-Hisn-Session", adminSession)
                 .post(rawBody.toRequestBody(JSON_MEDIA))
                 .build()
 
@@ -358,6 +356,44 @@ class CloudRepository(
                     return Result.failure(IllegalStateException(msg))
                 }
                 Result.success(json)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر", e))
+        }
+    }
+
+    /**
+     * Exchanges the Master Admin Token for a 30-minute session. The token is used once, here,
+     * and is never stored: the phone keeps the session id only.
+     */
+    suspend fun openAdminSession(adminToken: String): Result<AdminSessionGrant> = withContext(Dispatchers.IO) {
+        val url = baseUrl()
+        if (url.isEmpty()) {
+            return@withContext Result.failure(
+                IllegalStateException("أضف رابط سيرفر Firebase أولاً — فتح لوحة الأدمن يحتاج اتصالاً")
+            )
+        }
+        try {
+            val body = JSONObject().put("adminToken", adminToken).toString()
+            val req = Request.Builder()
+                .url("$url/v1/admin/session")
+                .post(body.toRequestBody(JSON_MEDIA))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
+                if (!resp.isSuccessful || !json.optBoolean("ok", false)) {
+                    val msg = json.optString("error").ifBlank { "تعذر فتح جلسة الأدمن" }
+                    return@withContext Result.failure(IllegalStateException(msg))
+                }
+                val session = json.optString("session")
+                val expiresAtMs = json.optLong("expiresAtMs", 0L)
+                if (session.isBlank() || expiresAtMs <= 0L) {
+                    return@withContext Result.failure(IllegalStateException("رد السيرفر غير مكتمل"))
+                }
+                Result.success(AdminSessionGrant(session = session, expiresAtMs = expiresAtMs))
             }
         } catch (e: CancellationException) {
             throw e
@@ -505,7 +541,7 @@ class CloudRepository(
     // ------------------------------------------------------------------ admin: telegram
 
     suspend fun setTelegramBotAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         tokenHash: String,
         botToken: String,
         chatId: String = ""
@@ -519,7 +555,7 @@ class CloudRepository(
             .put("botToken", botToken.trim())
             .apply { if (chatId.isNotBlank()) put("chatId", chatId.trim()) }
             .toString()
-        postSignedAdmin(url, "/v1/admin/telegram/set", payload, adminPrivateKeyPkcs8).map { json ->
+        postAdmin(url, "/v1/admin/telegram/set", payload, adminSession).map { json ->
             TelegramBotLink(
                 botUsername = json.optString("botUsername"),
                 botId = json.optString("botId"),
@@ -530,7 +566,7 @@ class CloudRepository(
     }
 
     suspend fun captureTelegramChatAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         tokenHash: String,
         chatId: String = ""
     ): Result<TelegramCaptureResult> = withContext(Dispatchers.IO) {
@@ -542,7 +578,7 @@ class CloudRepository(
             .put("tokenHash", tokenHash)
             .apply { if (chatId.isNotBlank()) put("chatId", chatId.trim()) }
             .toString()
-        postSignedAdminRaw(url, "/v1/admin/telegram/capture", payload, adminPrivateKeyPkcs8).map { json ->
+        postAdminRaw(url, "/v1/admin/telegram/capture", payload, adminSession).map { json ->
             val candidatesJson = json.optJSONArray("candidates")
             val candidates = ArrayList<TelegramChatCandidate>()
             if (candidatesJson != null) {
@@ -578,7 +614,7 @@ class CloudRepository(
     }
 
     suspend fun verifyTelegramAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         tokenHash: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val url = baseUrl()
@@ -586,7 +622,7 @@ class CloudRepository(
             return@withContext Result.failure(IllegalStateException("رابط السيرفر غير مضبوط"))
         }
         val payload = JSONObject().put("tokenHash", tokenHash).toString()
-        postSignedAdminRaw(url, "/v1/admin/telegram/verify", payload, adminPrivateKeyPkcs8).mapCatching { json ->
+        postAdminRaw(url, "/v1/admin/telegram/verify", payload, adminSession).mapCatching { json ->
             if (!json.optBoolean("ok", false)) {
                 throw IllegalStateException(telegramReasonArabic(json.optString("reason")))
             }
@@ -595,7 +631,7 @@ class CloudRepository(
     }
 
     suspend fun clearTelegramAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,
+        adminSession: String,
         tokenHash: String
     ): Result<Unit> = withContext(Dispatchers.IO) {
         val url = baseUrl()
@@ -603,7 +639,7 @@ class CloudRepository(
             return@withContext Result.failure(IllegalStateException("رابط السيرفر غير مضبوط"))
         }
         val payload = JSONObject().put("tokenHash", tokenHash).toString()
-        postSignedAdmin(url, "/v1/admin/telegram/clear", payload, adminPrivateKeyPkcs8).map { Unit }
+        postAdmin(url, "/v1/admin/telegram/clear", payload, adminSession).map { Unit }
     }
 
     private fun telegramReasonArabic(reason: String): String = when (reason) {

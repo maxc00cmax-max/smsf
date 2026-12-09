@@ -3,7 +3,6 @@ package com.example
 import com.example.data.ForwardingConfig
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
-import com.example.security.OfflineTokenEngine
 import com.example.sms.NotificationMatcher
 import com.example.sms.PermissionsSnapshot
 import org.junit.Assert.assertEquals
@@ -107,9 +106,4 @@ class ExampleRobolectricTest {
         )
     }
 
-    @Test
-    fun `production token engine rejects random admin credentials`() {
-        val engine = OfflineTokenEngine()
-        assertNull(engine.unlockAdminPrivateKey("INVALID-ADMIN-KEY-0000"))
-    }
 }

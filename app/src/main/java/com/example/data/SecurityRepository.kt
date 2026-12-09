@@ -3,30 +3,27 @@ package com.example.data
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
-import android.util.Base64
 import com.example.BuildConfig
 import com.example.security.ClockGuard
 import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
 import com.example.security.LicenseHeartbeatState
+import com.example.security.AdminSessionPolicy
 import com.example.security.OfflineTokenEngine
-import com.example.security.Pbkdf2Helper
 import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
 import com.example.security.TokenVerificationResult
 import java.net.URI
-import java.security.MessageDigest
-import java.security.SecureRandom
-import java.util.Arrays
-import javax.crypto.Cipher
-import javax.crypto.spec.GCMParameterSpec
-import javax.crypto.spec.SecretKeySpec
 
 sealed interface ActivationOutcome {
     data class UserActivated(val state: LicenseSessionState.ActiveUser) : ActivationOutcome
-    data class AdminUnlocked(val privateKeyPkcs8: ByteArray) : ActivationOutcome
+    /**
+     * The typed value is not a licence token, so it is an admin login. The server checks it and
+     * hands back a session; nothing about the admin lives on the phone any more.
+     */
+    data class AdminLoginRequired(val normalizedToken: String) : ActivationOutcome
     data class RateLimited(val remainingSeconds: Long) : ActivationOutcome
     data class Rejected(val reasonArabic: String) : ActivationOutcome
 }
@@ -82,21 +79,16 @@ class SecurityRepository(
             return ActivationOutcome.Rejected("أدخل التوكين أولاً")
         }
 
-        // 1. Master Admin Token (PBKDF2 + AES-GCM decrypt of ECDSA Private Key in volatile RAM)
-        val masterPrivKey = tokenEngine.unlockAdminPrivateKey(trimmed)
-        if (masterPrivKey != null) {
-            resetFailureCounter()
-            return ActivationOutcome.AdminUnlocked(masterPrivKey)
+        // 1. Anything that is not a licence token is an admin login, checked by the server.
+        if (!trimmed.startsWith(OfflineTokenEngine.TOKEN_PREFIX)) {
+            return if (AdminSessionPolicy.isTokenShaped(trimmed)) {
+                ActivationOutcome.AdminLoginRequired(AdminSessionPolicy.normalizeToken(trimmed))
+            } else {
+                ActivationOutcome.Rejected("صيغة التوكين غير صحيحة")
+            }
         }
 
-        // 2. Device-local quick Admin PIN alias (Keystore encrypted)
-        val aliasPrivKey = tryUnlockLocalAdminAlias(trimmed)
-        if (aliasPrivKey != null) {
-            resetFailureCounter()
-            return ActivationOutcome.AdminUnlocked(aliasPrivKey)
-        }
-
-        // 3. Verify User License Token (HF1....)
+        // 2. Verify User License Token (HF1....)
         return when (val result = tokenEngine.verifyUserToken(trimmed, deviceId, nowMs)) {
             is TokenVerificationResult.Valid -> {
                 resetFailureCounter()
@@ -130,114 +122,24 @@ class SecurityRepository(
         }
     }
 
-    fun generateUserToken(
-        adminPrivateKeyPkcs8: ByteArray,
-        targetDeviceId: String,
-        deviceBound: Boolean,
-        durationMillis: Long
-    ): String {
-        val normalizedId = if (deviceBound) {
-            DeviceFingerprintProvider.normalizeDeviceId(targetDeviceId)
-        } else {
-            ""
-        }
-        return tokenEngine.signUserToken(
-            privateKeyPkcs8 = adminPrivateKeyPkcs8,
-            targetDeviceId = normalizedId,
-            deviceBound = deviceBound,
-            durationMillis = durationMillis
-        )
-    }
-
-    fun signAdminRequestPayload(
-        adminPrivateKeyPkcs8: ByteArray,
-        canonicalPayload: ByteArray
-    ): String = tokenEngine.signAdminPayloadBase64Url(adminPrivateKeyPkcs8, canonicalPayload)
-
     fun inspectToken(rawToken: String, targetDeviceId: String?): TokenInspection? =
         tokenEngine.inspectToken(rawToken, targetDeviceId)
 
-    fun saveLocalAdminAlias(
-        customAliasToken: String,
-        adminPrivateKeyPkcs8: ByteArray
-    ): Boolean {
-        val clean = customAliasToken.trim()
-        if (clean.length < 6) return false
-        val saltAuth = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val saltEnc = ByteArray(16).also { SecureRandom().nextBytes(it) }
-        val iv = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        var authHash: ByteArray? = null
-        var encKey: ByteArray? = null
-        return try {
-            authHash = deriveAliasBytes(clean, saltAuth)
-            encKey = deriveAliasBytes(clean, saltEnc)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(encKey, "AES"), GCMParameterSpec(128, iv))
-            cipher.updateAAD(ALIAS_AAD.toByteArray(Charsets.UTF_8))
-            val sealedPriv = cipher.doFinal(adminPrivateKeyPkcs8)
-
-            vault.putString(KEY_ALIAS_SALT, Base64.encodeToString(saltAuth, Base64.NO_WRAP))
-            vault.putString(KEY_ALIAS_HASH, Base64.encodeToString(authHash, Base64.NO_WRAP))
-            vault.putString(KEY_ALIAS_ENC_SALT, Base64.encodeToString(saltEnc, Base64.NO_WRAP))
-            vault.putString(KEY_ALIAS_IV, Base64.encodeToString(iv, Base64.NO_WRAP))
-            vault.putString(KEY_ALIAS_PRIV, Base64.encodeToString(sealedPriv, Base64.NO_WRAP))
-            true
-        } catch (_: Throwable) {
-            false
-        } finally {
-            authHash?.let { Arrays.fill(it, 0.toByte()) }
-            encKey?.let { Arrays.fill(it, 0.toByte()) }
-        }
+    fun saveAdminSession(session: String, expiresAtMs: Long) {
+        vault.putString(KEY_ADMIN_SESSION, session)
+        vault.putLong(KEY_ADMIN_SESSION_EXPIRES, expiresAtMs)
     }
 
-    fun hasLocalAdminAlias(): Boolean =
-        vault.getString(KEY_ALIAS_HASH) != null && vault.getString(KEY_ALIAS_PRIV) != null
+    fun adminSession(): String? = vault.getString(KEY_ADMIN_SESSION)
 
-    fun clearLocalAdminAlias() {
-        vault.remove(KEY_ALIAS_SALT)
-        vault.remove(KEY_ALIAS_HASH)
-        vault.remove(KEY_ALIAS_ENC_SALT)
-        vault.remove(KEY_ALIAS_IV)
-        vault.remove(KEY_ALIAS_PRIV)
-    }
+    fun adminSessionExpiresAtMs(): Long = vault.getLong(KEY_ADMIN_SESSION_EXPIRES, 0L)
 
-    private fun tryUnlockLocalAdminAlias(candidate: String): ByteArray? {
-        val saltB64 = vault.getString(KEY_ALIAS_SALT) ?: return null
-        val hashB64 = vault.getString(KEY_ALIAS_HASH) ?: return null
-        val encSaltB64 = vault.getString(KEY_ALIAS_ENC_SALT) ?: return null
-        val ivB64 = vault.getString(KEY_ALIAS_IV) ?: return null
-        val privB64 = vault.getString(KEY_ALIAS_PRIV) ?: return null
-        var actualHash: ByteArray? = null
-        var encKey: ByteArray? = null
-        return try {
-            val salt = Base64.decode(saltB64, Base64.NO_WRAP)
-            val expectedHash = Base64.decode(hashB64, Base64.NO_WRAP)
-            actualHash = deriveAliasBytes(candidate.trim(), salt)
-            if (!MessageDigest.isEqual(expectedHash, actualHash)) return null
+    fun isAdminSessionUsable(nowMs: Long = System.currentTimeMillis()): Boolean =
+        AdminSessionPolicy.isUsableSession(adminSession(), adminSessionExpiresAtMs(), nowMs)
 
-            val encSalt = Base64.decode(encSaltB64, Base64.NO_WRAP)
-            val iv = Base64.decode(ivB64, Base64.NO_WRAP)
-            val sealedPriv = Base64.decode(privB64, Base64.NO_WRAP)
-            encKey = deriveAliasBytes(candidate.trim(), encSalt)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(encKey, "AES"), GCMParameterSpec(128, iv))
-            cipher.updateAAD(ALIAS_AAD.toByteArray(Charsets.UTF_8))
-            cipher.doFinal(sealedPriv)
-        } catch (_: Throwable) {
-            null
-        } finally {
-            actualHash?.let { Arrays.fill(it, 0.toByte()) }
-            encKey?.let { Arrays.fill(it, 0.toByte()) }
-        }
-    }
-
-    private fun deriveAliasBytes(pin: String, salt: ByteArray): ByteArray {
-        return Pbkdf2Helper.deriveKey(
-            password = pin.toCharArray(),
-            salt = salt,
-            iterations = OfflineTokenEngine.PBKDF2_ITERATIONS,
-            keyLengthBits = 256
-        )
+    fun clearAdminSession() {
+        vault.remove(KEY_ADMIN_SESSION)
+        vault.remove(KEY_ADMIN_SESSION_EXPIRES)
     }
 
     fun getCloudBackendUrl(): String {
@@ -411,20 +313,12 @@ class SecurityRepository(
         vault.remove(KEY_LOCKOUT_UNTIL_MS)
     }
 
-    fun wipePrivateKey(bytes: ByteArray?) {
-        bytes?.let { Arrays.fill(it, 0.toByte()) }
-    }
-
     companion object {
         private const val KEY_ACTIVE_TOKEN = "lic_active_token"
         private const val KEY_FAIL_COUNT = "lic_fail_count"
         private const val KEY_LOCKOUT_UNTIL_MS = "lic_lockout_until"
-        private const val KEY_ALIAS_SALT = "adm_alias_salt"
-        private const val KEY_ALIAS_HASH = "adm_alias_hash"
-        private const val KEY_ALIAS_ENC_SALT = "adm_alias_enc_salt"
-        private const val KEY_ALIAS_IV = "adm_alias_iv"
-        private const val KEY_ALIAS_PRIV = "adm_alias_priv"
-        private const val ALIAS_AAD = "HSN-LOCAL-ALIAS-V2"
+        private const val KEY_ADMIN_SESSION = "adm_session"
+        private const val KEY_ADMIN_SESSION_EXPIRES = "adm_session_expires"
         private const val KEY_CLOUD_BACKEND_URL = "cfg_cloud_backend_url"
 
         private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")

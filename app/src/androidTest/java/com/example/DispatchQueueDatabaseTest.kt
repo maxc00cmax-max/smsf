@@ -26,6 +26,10 @@ import org.junit.runner.RunWith
  * These are SQL rules, so they are checked against a real in-memory database on a device or
  * emulator: `./gradlew connectedDebugAndroidTest`. CI runs them in the
  * "android instrumented tests (emulator)" job, which is part of ci-required.
+ *
+ * Method names are plain camelCase on purpose: the instrumented test classes are dexed for the
+ * app's minSdk, and D8 refuses a class name with spaces in it, which is what a backticked test
+ * name compiles to.
  */
 @RunWith(AndroidJUnit4::class)
 class DispatchQueueDatabaseTest {
@@ -68,7 +72,7 @@ class DispatchQueueDatabaseTest {
     )
 
     @Test
-    fun `a duplicate is judged per channel so both channels still deliver`() = runBlocking {
+    fun aDuplicateIsJudgedPerChannelSoBothChannelsStillDeliver() = runBlocking {
         val now = 1_000_000L
         dao.insert(row(hash = "h1", channel = DispatchChannelNames.SMS, createdAtMs = now))
 
@@ -81,7 +85,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `a message older than the dedupe window is not a duplicate`() = runBlocking {
+    fun aMessageOlderThanTheDedupeWindowIsNotADuplicate() = runBlocking {
         val now = 1_000_000L
         dao.insert(row(hash = "h1", createdAtMs = now - 120_000L))
 
@@ -90,7 +94,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `only rows that are due come back for sending`() = runBlocking {
+    fun onlyRowsThatAreDueComeBackForSending() = runBlocking {
         val now = 1_000_000L
         dao.insert(row("pending", createdAtMs = now - 5_000L))
         dao.insert(
@@ -110,7 +114,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `the pending counter covers deferred and retrying rows but not finished ones`() = runBlocking {
+    fun thePendingCounterCoversDeferredAndRetryingRowsButNotFinishedOnes() = runBlocking {
         dao.insert(row("pending"))
         dao.insert(row("deferred", status = DispatchStatus.DEFERRED, nextRetryAtMs = 2_000_000L))
         dao.insert(row("sent", status = DispatchStatus.SENT))
@@ -121,7 +125,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `a manual retry puts the row back at the front of the queue with no error left`() = runBlocking {
+    fun aManualRetryPutsTheRowBackAtTheFrontOfTheQueueWithNoErrorLeft() = runBlocking {
         val id = dao.insert(
             row("failed", status = DispatchStatus.FAILED, nextRetryAtMs = 9_000L, errorReason = "تعذر الإرسال")
         )
@@ -135,7 +139,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `a row whose carrier callback never arrived is found and then never resent`() = runBlocking {
+    fun aRowWhoseCarrierCallbackNeverArrivedIsFoundAndThenNeverResent() = runBlocking {
         val now = 1_000_000L
         val id = dao.insert(
             row("lost-callback", createdAtMs = now - 60_000L, status = DispatchStatus.SENDING)
@@ -157,7 +161,7 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun `old bodies are dropped while the delivery log keeps its metadata`() = runBlocking {
+    fun oldBodiesAreDroppedWhileTheDeliveryLogKeepsItsMetadata() = runBlocking {
         val now = 100L * RetentionPolicy.DAY_MS
         val oldId = dao.insert(row("old", createdAtMs = now - 10L * RetentionPolicy.DAY_MS))
         val freshId = dao.insert(row("fresh", createdAtMs = now - 2L * RetentionPolicy.DAY_MS))

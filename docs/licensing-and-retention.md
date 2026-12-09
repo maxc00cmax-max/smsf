@@ -3,9 +3,45 @@
 How the phone decides whether it may keep forwarding, what it does when a carrier callback
 goes missing, and how long it keeps what it forwarded.
 
+## Where a licence comes from
+
+A licence token is signed in one place: the backend. The ECDSA P-256 private key lives in Secret
+Manager (`LICENSE_SIGNING_KEY`) and is used by `POST /v1/admin/license/issue`, which returns the
+finished `HF1.` token. The app keeps only the public key, split across two constants, and can
+verify a token but can never mint one.
+
+That closes the hole the old design had. The private key used to ship inside the APK, encrypted
+under the Master Admin Token, and the phone signed licences locally. Anyone who unpacked the APK
+and guessed or recovered that passphrase could mint valid licences offline, forever, with nothing
+to revoke. Now the same effort buys only the ability to call an endpoint that needs a live admin
+session, records every issuance, and can be shut off.
+
+Admin access works the same way:
+
+1. The admin types the Master Admin Token on the licence screen.
+2. `POST /v1/admin/session` checks it against a PBKDF2 verifier in Secret Manager
+   (`ADMIN_TOKEN_VERIFIER`) and returns a session id that expires in 30 minutes.
+3. Every admin call carries `X-Hisn-Session`. Nothing else is stored on the phone, and the token
+   is not kept after the session starts.
+
+What changed for the admin, honestly:
+
+- **Issuance needs the internet.** There is no offline issuing path any more. If the phone has no
+  connection, the screen says so and issues nothing; nothing is queued and nothing is signed
+  later on the phone.
+- **A dropped response is not a lost licence.** Each issue request carries a `requestId`, and a
+  retry with the same id returns the same token instead of creating a second licence. The screen
+  keeps the request id while the request is in flight and retries with it.
+- **The token is shown once.** The licence list never re-serves it. If it is lost, issue a
+  replacement and revoke the old one; both actions are in the admin screen.
+- **Old builds still work for now.** A build that predates server-side signing can still call the
+  legacy branch of the issue endpoint (record only) and still authenticate with its ECDSA request
+  signature. Both paths are for migration and are deleted once every admin phone runs a build
+  with no key in it. See `docs/licence-issuance.md`.
+
 ## Licence heartbeat
 
-The signed offline token is still the trust anchor: it carries the expiry the admin signed and
+The signed offline token is still the trust anchor: it carries the expiry the server signed and
 the app verifies it with a public key compiled into the build. The heartbeat adds the one thing
 an offline token cannot do on its own: notice a revocation that happened after activation.
 
