@@ -24,8 +24,8 @@ import org.junit.runner.RunWith
  * happens to a body once the retention window has passed.
  *
  * These are SQL rules, so they are checked against a real in-memory database on a device or
- * emulator: `./gradlew connectedDebugAndroidTest`. The CI pipeline does not provision an
- * emulator, so this file does not run there.
+ * emulator: `./gradlew connectedDebugAndroidTest`. CI runs them in the
+ * "android instrumented tests (emulator)" job, which is part of ci-required.
  */
 @RunWith(AndroidJUnit4::class)
 class DispatchQueueDatabaseTest {
