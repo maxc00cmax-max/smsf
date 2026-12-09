@@ -19,6 +19,7 @@ import com.example.data.cloud.SupportConfigModel
 import com.example.data.cloud.TelegramChatCandidate
 import com.example.security.AdminSessionPolicy
 import com.example.security.DeviceFingerprintProvider
+import com.example.security.LicenseIssuePolicy
 import com.example.security.LicenseHeartbeatState
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
@@ -799,12 +800,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             return
         }
-        val cleanDevice = DeviceFingerprintProvider.normalizeDeviceId(targetDeviceIdInput)
-        if (deviceBound && !DeviceFingerprintProvider.isValidDeviceIdFormat(cleanDevice)) {
-            _uiState.update { it.copy(statusBannerMessage = "معرف الجهاز غير صحيح") }
+        val cleanDevice = LicenseIssuePolicy.targetDeviceId(deviceBound, targetDeviceIdInput)
+        val durationDays = LicenseIssuePolicy.durationDays(durationMillis)
+        val blocked = LicenseIssuePolicy.problem(deviceBound, cleanDevice, durationDays)
+        if (blocked != null) {
+            _uiState.update { it.copy(statusBannerMessage = blocked) }
             return
         }
-        val durationDays = (durationMillis / 86_400_000L).coerceAtLeast(1L).toInt()
         val requestId = AdminSessionPolicy.newRequestId()
         _uiState.update {
             it.copy(
@@ -816,7 +818,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val res = cloudRepo.issueLicenseAsAdmin(
                 adminSession = adminSession,
-                label = labelInput,
+                label = LicenseIssuePolicy.label(labelInput),
                 targetDeviceId = cleanDevice,
                 deviceBound = deviceBound,
                 durationDays = durationDays,

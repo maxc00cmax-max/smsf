@@ -8,8 +8,8 @@ import com.example.security.ClockGuard
 import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
-import com.example.security.LicenseHeartbeatState
 import com.example.security.AdminSessionPolicy
+import com.example.security.LicenseHeartbeatState
 import com.example.security.OfflineTokenEngine
 import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
@@ -19,6 +19,7 @@ import java.net.URI
 
 sealed interface ActivationOutcome {
     data class UserActivated(val state: LicenseSessionState.ActiveUser) : ActivationOutcome
+
     /**
      * The typed value is not a licence token, so it is an admin login. The server checks it and
      * hands back a session; nothing about the admin lives on the phone any more.

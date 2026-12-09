@@ -237,11 +237,11 @@ class OfflineTokenEngine(
         private const val PROTOCOL_VERSION = 1
         private const val PAYLOAD_SIZE = 30
         private const val SIG_ALGO = "SHA256withECDSA"
+
         // XOR-split ECDSA P-256 X.509 Public Key (91 bytes)
         private const val PUB_MASK_HEX =
             "ad26b3f73472119053abe1cd7fcee8c6f4eee1b47fb7b0c04f66ec47373df72684681ca14966b6b0584b0c0e0744045944ab4f3d392b8c8aa4c162b796c03a0ebfcaf5dc5f88202326c24bd48c2709d0ed1973deb6ee08f9256d40"
         private const val PUB_XOR_HEX =
             "9d7f83e432753b161b65dccf7ec8e0ec72a62f897cb6b7c30d66e876453d7424bacdb6241e46f61daadac8fb163bff192fe369536e22c4859693b61fdba5e5b67a25a6fd406426cd305a783fbcb5c31d373795e530779d5ec3fba9"
-
     }
 }

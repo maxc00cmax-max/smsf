@@ -7,7 +7,8 @@ module.exports = [
   { ignores: ["node_modules/**"] },
   js.configs.recommended,
   {
-    files: ["**/*.js"],
+    // .mjs: the one-shot migration scripts under scripts/.
+    files: ["**/*.js", "**/*.mjs"],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: "commonjs",

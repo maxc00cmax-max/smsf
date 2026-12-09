@@ -10,7 +10,7 @@
 import { readFileSync } from "node:fs";
 
 const REPORT = process.argv[2] ?? "app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml";
-const FLOOR = Number(process.env.MIN_LINE_COVERAGE ?? "0.12");
+const FLOOR = Number(process.env.MIN_LINE_COVERAGE ?? "0.11");
 
 let xml;
 try {

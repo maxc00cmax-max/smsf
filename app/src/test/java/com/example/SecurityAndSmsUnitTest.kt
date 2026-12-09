@@ -136,5 +136,4 @@ class SecurityAndSmsUnitTest {
         val h2 = SectionMatcher.computeDedupeHash("vf-cash", "تم  تحويل 100 ج")
         assertEquals(h1, h2)
     }
-
 }
