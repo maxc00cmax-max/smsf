@@ -15,7 +15,7 @@ project: the Firestore rules job starts a local emulator on the runner.
 | `functions` | `npm ci`, `npm run lint`, `npm test`, `npm audit --audit-level=high --omit=dev` | an ESLint error, a failing `node --test` test, or a high/critical advisory in production dependencies |
 | `firestore-rules` | `npm run test:rules`: `firestore.test.js` against the Firestore emulator (`firebase-tools` 15 on JDK 21) | a rules test fails, or the emulator cannot start |
 | `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
-| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 10%) |
+| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 11%) |
 | `android` | `./gradlew assembleDebug` | the debug APK does not build |
 | `android-lint` | `./gradlew lintDebug` | Android Lint reports an error-severity issue |
 
@@ -72,11 +72,18 @@ and Arabic UI strings stop being useful.
 
 ## Coverage floor
 
-`scripts/check-coverage.mjs` fails the build under 10% line coverage. It is a
+`scripts/check-coverage.mjs` fails the build under 11% line coverage. It is a
 ratchet: raise the floor when coverage improves, never lower it to make a red
-build green. When the gate was introduced the app measured 10.4% of its own
-lines (695 of 6694 across 211 classes); test classes are excluded from the
-measurement because they are always fully covered and would inflate it. Override for a one-off look with
+build green. Test classes are excluded from the measurement because they are
+always fully covered and would inflate it.
+
+| When | Floor | Measured on main |
+| --- | --- | --- |
+| gate introduced | 10% | 10.35% (687 of 6638) |
+| dispatch and matcher tests added | 11% | 11.16% (741 of 6640) |
+
+The measured number is what the `android` job prints on every run, so the floor
+can be moved up again the moment it climbs. Override for a one-off look with
 `MIN_LINE_COVERAGE=0.4 node scripts/check-coverage.mjs <path-to-xml>`.
 
 ## Secret scanning exceptions
