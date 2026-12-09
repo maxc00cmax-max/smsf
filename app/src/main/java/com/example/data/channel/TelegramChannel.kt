@@ -1,3 +1,7 @@
+// A send runs off the UI thread and must never take the dispatch loop down with it, so the
+// last catch maps any unexpected failure to a deferred retry instead of rethrowing.
+@file:Suppress("TooGenericExceptionCaught")
+
 package com.example.data.channel
 
 import com.example.data.SmsDispatchEntity
@@ -94,9 +98,9 @@ class TelegramChannel(
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            ChannelSendResult.Deferred("no_network", 60_000L)
+            ChannelSendResult.Deferred("no_network", 60_000L, e)
         } catch (e: Exception) {
-            ChannelSendResult.Deferred("send_failed", 60_000L)
+            ChannelSendResult.Deferred("send_failed", 60_000L, e)
         }
     }
 

@@ -17,13 +17,21 @@ sealed interface ChannelSendResult {
     data object Accepted : ChannelSendResult
 
     /** A real send failure worth a bounded retry (the existing 30s..10m ladder). */
-    data class Retry(val reason: String, val delayMs: Long = 0L) : ChannelSendResult
+    data class Retry(
+        val reason: String,
+        val delayMs: Long = 0L,
+        val cause: Throwable? = null
+    ) : ChannelSendResult
 
     /**
      * Nothing is wrong with the message, the environment is (no internet, Telegram down).
      * These do not consume the retry ladder and are retried on a long horizon.
      */
-    data class Deferred(val reason: String, val delayMs: Long) : ChannelSendResult
+    data class Deferred(
+        val reason: String,
+        val delayMs: Long,
+        val cause: Throwable? = null
+    ) : ChannelSendResult
 
     /** The message itself cannot be delivered (bad chat id, empty text). Terminal. */
     data class Rejected(val reason: String) : ChannelSendResult

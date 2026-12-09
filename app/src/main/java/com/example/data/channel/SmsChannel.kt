@@ -1,3 +1,7 @@
+// SmsManager throws several unchecked types depending on the carrier and the SIM state; the
+// dispatch loop turns all of them into a retry rather than crashing the foreground service.
+@file:Suppress("TooGenericExceptionCaught")
+
 package com.example.data.channel
 
 import android.app.PendingIntent
@@ -96,7 +100,7 @@ class SmsChannel(
             ChannelSendResult.Accepted
         } catch (e: Exception) {
             val message = e.localizedMessage ?: "تعذر إرسال الرسالة: تحقق من الرصيد وصلاحية الشريحة"
-            ChannelSendResult.Retry(message)
+            ChannelSendResult.Retry(message, cause = e)
         }
     }
 }

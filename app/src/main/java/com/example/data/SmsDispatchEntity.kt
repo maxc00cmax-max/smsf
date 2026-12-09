@@ -11,6 +11,7 @@ object DispatchStatus {
     const val SENT = "SENT"
     const val DELIVERED = "DELIVERED"
     const val RETRY_SCHEDULED = "RETRY_SCHEDULED"
+
     /** Environment problem (no internet, Telegram down). Long horizon, no ladder burn. */
     const val DEFERRED = "DEFERRED"
     const val FAILED = "FAILED"

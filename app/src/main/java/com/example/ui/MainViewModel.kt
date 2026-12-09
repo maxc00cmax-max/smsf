@@ -13,7 +13,6 @@ import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.TelegramChatCandidate
-import com.example.data.channel.TelegramCredentials
 import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
@@ -113,6 +112,10 @@ data class MainUiState(
     val adminTelegramStatus: String? = null
 )
 
+// Known monolith: settings, license and channel state all live here. Splitting it is a
+// separate refactor; until then the size is tracked here rather than hidden behind a higher
+// global threshold in config/detekt/detekt.yml.
+@Suppress("LargeClass")
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as HisnApplication

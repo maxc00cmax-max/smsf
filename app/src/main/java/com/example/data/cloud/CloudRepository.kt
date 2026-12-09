@@ -164,7 +164,7 @@ class CloudRepository(
     }
 
     suspend fun publishIssuedLicenseAsAdmin(
-        adminPrivateKeyPkcs8: ByteArray,        tokenString: String,
+        adminPrivateKeyPkcs8: ByteArray, tokenString: String,
         label: String,
         targetDeviceId: String,
         deviceBound: Boolean,
@@ -322,7 +322,7 @@ class CloudRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر"))
+            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر", e))
         }
     }
 
@@ -411,7 +411,7 @@ class CloudRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر لجلب بيانات تليجرام"))
+            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر لجلب بيانات تليجرام", e))
         }
     }
 
@@ -498,7 +498,7 @@ class CloudRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر"))
+            Result.failure(IllegalStateException("تعذر الاتصال بالسيرفر", e))
         }
     }
 
