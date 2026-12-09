@@ -24,8 +24,9 @@ class NotificationMatcherTest {
     fun `title and body are joined only when they carry different text`() {
         assertEquals("تم استلام 250 جنيه", NotificationMatcher.extractNotificationText("", "تم استلام 250 جنيه"))
         assertEquals("فودافون كاش", NotificationMatcher.extractNotificationText("فودافون كاش", "   "))
+        // The body already repeats the title, so it is sent as is instead of doubling the text.
         assertEquals(
-            "تم استلام 250 جنيه",
+            "تم استلام 250 جنيه من 01012345678",
             NotificationMatcher.extractNotificationText("تم استلام 250 جنيه", "تم استلام 250 جنيه من 01012345678")
         )
         assertEquals(
