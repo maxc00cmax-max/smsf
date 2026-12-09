@@ -203,7 +203,7 @@ class CloudRepository(
             .toString()
         postAdmin(url, "/v1/admin/license/issue", payload, adminSession).mapCatching { json ->
             val token = json.optString("token")
-            if (token.isBlank()) throw IllegalStateException("السيرفر لم يُرجع توكيناً")
+            if (token.isBlank()) error("السيرفر لم يُرجع توكيناً")
             IssuedLicense(
                 token = token,
                 tokenHash = json.optString("tokenHash"),

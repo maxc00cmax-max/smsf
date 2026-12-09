@@ -188,25 +188,6 @@ class OfflineTokenEngine(
         return out
     }
 
-    private fun base64UrlEncode(data: ByteArray): String {
-        val table = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
-        val out = StringBuilder((data.size * 4 + 2) / 3)
-        var i = 0
-        while (i < data.size) {
-            val b0 = data[i++].toInt() and 0xFF
-            val hasB1 = i < data.size
-            val b1 = if (hasB1) data[i++].toInt() and 0xFF else 0
-            val hasB2 = i < data.size
-            val b2 = if (hasB2) data[i++].toInt() and 0xFF else 0
-            val triple = (b0 shl 16) or (b1 shl 8) or b2
-            out.append(table[(triple ushr 18) and 0x3F])
-            out.append(table[(triple ushr 12) and 0x3F])
-            if (hasB1) out.append(table[(triple ushr 6) and 0x3F])
-            if (hasB2) out.append(table[triple and 0x3F])
-        }
-        return out.toString()
-    }
-
     private fun base64UrlDecode(input: String): ByteArray {
         val clean = input.trimEnd('=')
         if (clean.isEmpty()) return ByteArray(0)
