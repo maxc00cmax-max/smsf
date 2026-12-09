@@ -49,6 +49,7 @@ ensure_detekt() {
 
 ensure_gitleaks() {
   if [ -x "$TOOLS_DIR/gitleaks" ]; then return 0; fi
+  mkdir -p "$TOOLS_DIR"
   local tmp; tmp="$(mktemp -d)"
   download "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
     "$tmp/gitleaks.tgz" "$GITLEAKS_SHA256"
