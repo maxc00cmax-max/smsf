@@ -88,8 +88,7 @@ class NotificationRelayService : NotificationListenerService() {
                 if (!config.isForwardingEnabled ||
                     !config.notificationForwardingEnabled ||
                     !config.notificationRuleVerified ||
-                    !config.targetVerified ||
-                    config.targetPhoneNumber.count { it.isDigit() } !in 8..16
+                    !config.isDestinationReady
                 ) {
                     return@launch
                 }
@@ -106,21 +105,26 @@ class NotificationRelayService : NotificationListenerService() {
 
                 val now = System.currentTimeMillis()
                 val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
-                if (dispatchDao.countRecentWithHash(dedupeHash, now - 30_000L) > 0) return@launch
-
-                dispatchDao.insert(
-                    SmsDispatchEntity(
-                        originalSender = "إشعار: $appLabel",
-                        matchedSection = appLabel,
-                        messageBody = combined.take(1200),
-                        targetPhone = config.targetPhoneNumber,
-                        subscriptionId = config.preferredSubscriptionId,
-                        dedupeHash = dedupeHash,
-                        status = DispatchStatus.PENDING,
-                        createdAtMs = now,
-                        updatedAtMs = now
+                var enqueuedAny = false
+                for (channel in config.channelSelection.enabledChannels()) {
+                    if (dispatchDao.countRecentWithHash(dedupeHash, channel, now - 30_000L) > 0) continue
+                    dispatchDao.insert(
+                        SmsDispatchEntity(
+                            originalSender = "إشعار: $appLabel",
+                            matchedSection = appLabel,
+                            messageBody = combined.take(1200),
+                            targetPhone = config.targetPhoneNumber,
+                            subscriptionId = config.preferredSubscriptionId,
+                            dedupeHash = dedupeHash,
+                            channel = channel,
+                            status = DispatchStatus.PENDING,
+                            createdAtMs = now,
+                            updatedAtMs = now
+                        )
                     )
-                )
+                    enqueuedAny = true
+                }
+                if (!enqueuedAny) return@launch
 
                 val startedFgs = SmsForwardService.startOrKick(applicationContext)
                 if (!startedFgs) {

@@ -335,6 +335,8 @@ class SecurityRepository(
             preferredSubscriptionId = subId,
             includeSenderHeader = includeHeader,
             targetVerified = targetVerified,
+            channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
+            telegramConnected = vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
             isForwardingEnabled = enabled
         )
     }
@@ -356,6 +358,8 @@ class SecurityRepository(
         vault.putInt(KEY_CFG_SUB_ID, config.preferredSubscriptionId)
         vault.putBoolean(KEY_CFG_HEADER, config.includeSenderHeader)
         vault.putBoolean(KEY_CFG_TARGET_VERIFIED, config.targetVerified)
+        vault.putString(KEY_CFG_CHANNEL_SELECTION, config.channelSelection.name)
+        vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
     }
 
@@ -439,6 +443,8 @@ class SecurityRepository(
         private const val KEY_CFG_ENABLED = "cfg_enabled"
         private const val KEY_CFG_HEADER = "cfg_header"
         private const val KEY_CFG_TARGET_VERIFIED = "cfg_target_verified"
+        private const val KEY_CFG_CHANNEL_SELECTION = "cfg_channel_selection"
+        private const val KEY_CFG_TELEGRAM_CONNECTED = "cfg_telegram_connected"
         private const val KEY_SCREEN_SECURE_OVERRIDE = "sec_flag_secure_override"
     }
 }

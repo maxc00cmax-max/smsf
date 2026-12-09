@@ -2,6 +2,8 @@ const crypto = require("node:crypto");
 const { onRequest } = require("firebase-functions/v2/https");
 const { initializeApp } = require("firebase-admin/app");
 const { getFirestore } = require("firebase-admin/firestore");
+const telegram = require("./telegram.js");
+const channelApi = require("./channelApi.js");
 
 const DATABASE_ID = "ai-studio-android-e9ee36e3-1eb6-4d1d-a88a-b927da0c853b";
 const ADMIN_PUB_MASK_HEX =
@@ -27,6 +29,14 @@ const ADMIN_PUBLIC_KEY = getAdminPublicKey();
 function sha256Hex(value) {
   return crypto.createHash("sha256").update(String(value).trim(), "utf8").digest("hex");
 }
+
+// 32-byte AES-256-GCM key for channel secrets, set once per deployment:
+//   firebase functions:secrets:set CHANNEL_SECRET_KEY
+// without it the Telegram endpoints refuse to store or serve bot tokens.
+function readChannelKey() {
+  return telegram.decodeChannelKey(process.env.CHANNEL_SECRET_KEY || "");
+}
+
 
 function fromBase64Url(b64) {
   const norm = String(b64).replace(/-/g, "+").replace(/_/g, "/");
@@ -117,7 +127,10 @@ async function readSupportConfig() {
   };
 }
 
-exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }, async (req, res) => {
+// CHANNEL_SECRET_KEY must be created before deploy:
+//   firebase functions:secrets:set CHANNEL_SECRET_KEY   (32 random bytes, base64)
+// It is the AES-256-GCM key that protects every customer's bot token at rest.
+exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20, secrets: ["CHANNEL_SECRET_KEY"] }, async (req, res) => {
   res.set("Cache-Control", "no-store");
   res.set("X-Content-Type-Options", "nosniff");
 
@@ -198,11 +211,33 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
         return res.status(200).json({ status: "revoked", support });
       }
       if (typeof lic.expiresAtMs === "number" && Date.now() >= lic.expiresAtMs) {
-        return res.status(200).json({ status: "expired", support });
+        return res.status(200).json({ status: "expired", support, channels: channelApi.channelStatusForLicense(lic) });
       }
-      return res.status(200).json({ status: "active", support });
+      return res.status(200).json({ status: "active", support, channels: channelApi.channelStatusForLicense(lic) });
     }
 
+    // The app pulls its Telegram bot token and destination chat here, after activation.
+    // Gated on the same licence rules as activation, and throttled per licence.
+    if (req.method === "POST" && path === "/v1/channel/credentials") {
+      const out = await channelApi.handleChannelCredentials({
+        db,
+        key: readChannelKey(),
+        body: req.body || {},
+        now: Date.now()
+      });
+      return res.status(out.status).json(out.body);
+    }
+
+    // The shop finishes the Telegram connection from the app after pressing Start.
+    if (req.method === "POST" && path === "/v1/channel/connect") {
+      const out = await channelApi.handleChannelConnect({
+        db,
+        key: readChannelKey(),
+        body: req.body || {},
+        now: Date.now()
+      });
+      return res.status(out.status).json(out.body);
+    }
     // All /v1/admin/* endpoints strictly require valid ECDSA P-256 signature + anti-replay nonce
     if (path.startsWith("/v1/admin/")) {
       const authCheck = await verifyAdminRequest(req);
@@ -277,8 +312,52 @@ exports.api = onRequest({ region: "us-central1", cors: false, maxInstances: 20 }
 
       if (req.method === "POST" && path === "/v1/admin/licenses/list") {
         const snap = await db.collection("licenses").orderBy("createdAtMs", "desc").limit(100).get();
-        const items = snap.docs.map((doc) => doc.data());
+        // Never ship the encrypted bot token or a raw token to the admin app.
+        const items = snap.docs.map((doc) => {
+          const data = doc.data() || {};
+          return { ...data, telegram: telegram.summarizeTelegramForAdmin(data.telegram) };
+        });
         return res.status(200).json({ ok: true, items });
+      }
+
+      // Telegram channel management. All four routes sit behind the signed-admin gate above.
+      if (req.method === "POST" && path === "/v1/admin/telegram/set") {
+        const out = await channelApi.handleAdminTelegramSet({
+          db,
+          key: readChannelKey(),
+          body: req.body || {},
+          now: Date.now()
+        });
+        return res.status(out.status).json(out.body);
+      }
+
+      if (req.method === "POST" && path === "/v1/admin/telegram/capture") {
+        const out = await channelApi.handleAdminTelegramCapture({
+          db,
+          key: readChannelKey(),
+          body: req.body || {},
+          now: Date.now()
+        });
+        return res.status(out.status).json(out.body);
+      }
+
+      if (req.method === "POST" && path === "/v1/admin/telegram/verify") {
+        const out = await channelApi.handleAdminTelegramVerify({
+          db,
+          key: readChannelKey(),
+          body: req.body || {},
+          now: Date.now()
+        });
+        return res.status(out.status).json(out.body);
+      }
+
+      if (req.method === "POST" && path === "/v1/admin/telegram/clear") {
+        const out = await channelApi.handleAdminTelegramClear({
+          db,
+          body: req.body || {},
+          now: Date.now()
+        });
+        return res.status(out.status).json(out.body);
       }
 
       if (req.method === "POST" && path === "/v1/admin/support") {

@@ -14,14 +14,14 @@ interface SmsDispatchDao {
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
     fun observeSuccessCount(): Flow<Int>
 
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED')")
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
     fun observePendingCount(): Flow<Int>
 
     @Query(
         """
         SELECT * FROM sms_dispatches 
         WHERE status = 'PENDING' 
-           OR (status = 'RETRY_SCHEDULED' AND nextRetryAtMs <= :nowMs)
+           OR (status IN ('RETRY_SCHEDULED', 'DEFERRED') AND nextRetryAtMs <= :nowMs)
         ORDER BY createdAtMs ASC
         LIMIT 20
         """
@@ -31,8 +31,9 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SmsDispatchEntity?
 
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND createdAtMs >= :sinceMs")
-    suspend fun countRecentWithHash(hash: String, sinceMs: Long): Int
+    /** Dedupe is per channel: the same message must still reach SMS and Telegram in both mode. */
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND channel = :channel AND createdAtMs >= :sinceMs")
+    suspend fun countRecentWithHash(hash: String, channel: String, sinceMs: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SmsDispatchEntity): Long
@@ -51,6 +52,22 @@ interface SmsDispatchDao {
         id: Long,
         status: String,
         retryCount: Int,
+        nextRetryAtMs: Long,
+        errorReason: String?,
+        nowMs: Long
+    )
+
+    /** Used for environment failures: retry later without spending the bounded ladder. */
+    @Query(
+        """
+        UPDATE sms_dispatches 
+        SET status = :status, nextRetryAtMs = :nextRetryAtMs, errorReason = :errorReason, updatedAtMs = :nowMs 
+        WHERE id = :id
+        """
+    )
+    suspend fun deferUntil(
+        id: Long,
+        status: String,
         nextRetryAtMs: Long,
         errorReason: String?,
         nowMs: Long

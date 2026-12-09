@@ -51,6 +51,8 @@ class MainActivity : ComponentActivity() {
                         onSaveAndTestSmsRule = viewModel::saveAndTestSmsRule,
                         onSaveAndTestNotificationRule = viewModel::saveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
+                        onSetChannelSelection = viewModel::setChannelSelection,
+                        onConnectTelegram = viewModel::connectTelegram,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,
                         onDismissUrgentAlert = viewModel::dismissUrgentAlert,
@@ -65,6 +67,9 @@ class MainActivity : ComponentActivity() {
                     AppScreen.ADMIN_DASHBOARD -> AdminDashboardScreen(
                         state = uiState,
                         onGenerateToken = viewModel::generateTokenAsAdmin,
+                        onAttachTelegramBot = viewModel::attachTelegramBotAsAdmin,
+                        onCaptureTelegramChat = viewModel::captureTelegramChatForGeneratedToken,
+                        onVerifyTelegramBot = viewModel::verifyTelegramForGeneratedToken,
                         onInspectToken = viewModel::inspectTokenAsAdmin,
                         onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
                         onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,

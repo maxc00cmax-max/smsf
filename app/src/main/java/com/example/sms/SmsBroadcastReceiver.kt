@@ -46,8 +46,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 if (!config.isForwardingEnabled ||
                     !config.smsForwardingEnabled ||
                     !config.smsRuleVerified ||
-                    !config.targetVerified ||
-                    config.targetPhoneNumber.count { it.isDigit() } !in 8..16
+                    !config.isDestinationReady
                 ) return@launch
 
                 val subIdFromIntent = intent.getIntExtra("subscription", -1)
@@ -73,29 +72,34 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                     if (!matched) continue
 
                     val dedupeHash = SectionMatcher.computeDedupeHash(sender, fullBody)
-                    val recentDupes = dispatchDao.countRecentWithHash(dedupeHash, now - 30_000L)
-                    if (recentDupes > 0) continue
-
                     val sectionLabel = if (config.matchMode == SectionMatchMode.ALL_SMS) {
                         "الكل"
                     } else {
                         config.sectionName
                     }
 
-                    dispatchDao.insert(
-                        SmsDispatchEntity(
-                            originalSender = sender,
-                            matchedSection = sectionLabel,
-                            messageBody = fullBody,
-                            targetPhone = config.targetPhoneNumber,
-                            subscriptionId = subIdFromIntent,
-                            dedupeHash = dedupeHash,
-                            status = DispatchStatus.PENDING,
-                            createdAtMs = now,
-                            updatedAtMs = now
+                    // One queue row per enabled channel, each with its own dedupe check so the
+                    // same message still reaches SMS and Telegram when the shop wants both.
+                    for (channel in config.channelSelection.enabledChannels()) {
+                        val recentDupes = dispatchDao.countRecentWithHash(dedupeHash, channel, now - 30_000L)
+                        if (recentDupes > 0) continue
+
+                        dispatchDao.insert(
+                            SmsDispatchEntity(
+                                originalSender = sender,
+                                matchedSection = sectionLabel,
+                                messageBody = fullBody,
+                                targetPhone = config.targetPhoneNumber,
+                                subscriptionId = subIdFromIntent,
+                                dedupeHash = dedupeHash,
+                                channel = channel,
+                                status = DispatchStatus.PENDING,
+                                createdAtMs = now,
+                                updatedAtMs = now
+                            )
                         )
-                    )
-                    enqueuedAny = true
+                        enqueuedAny = true
+                    }
                 }
 
                 if (enqueuedAny) {

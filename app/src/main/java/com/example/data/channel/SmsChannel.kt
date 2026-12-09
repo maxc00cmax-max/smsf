@@ -1,0 +1,106 @@
+// SmsManager throws several unchecked types depending on the carrier and the SIM state; the
+// dispatch loop turns all of them into a retry rather than crashing the foreground service.
+@file:Suppress("TooGenericExceptionCaught")
+
+package com.example.data.channel
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import com.example.R
+import com.example.data.SmsDispatchEntity
+import com.example.sms.SimSlotHelper
+import com.example.sms.SmsFailureNotifier
+import com.example.sms.SmsStatusReceiver
+
+/**
+ * The existing SMS send path, unchanged in behaviour, wrapped behind the channel interface so
+ * the queue treats SMS and Telegram the same way.
+ *
+ * Accepted means the carrier took the message: the sent/delivered callbacks still own the
+ * final status, exactly as before.
+ */
+class SmsChannel(
+    private val context: Context,
+    private val defaultSubscriptionId: Int,
+    private val includeSenderHeader: Boolean
+) : DispatchChannel {
+
+    override val name: String = DispatchChannelNames.SMS
+
+    override suspend fun send(item: SmsDispatchEntity): ChannelSendResult {
+        if (item.targetPhone.count { it.isDigit() } !in 8..16) {
+            return ChannelSendResult.Rejected("invalid_target_phone")
+        }
+        val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+        val subId = if (item.subscriptionId > 0) item.subscriptionId else defaultSubscriptionId
+        val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
+
+        val bodyToSend = when {
+            isSimTest -> item.messageBody
+            includeSenderHeader -> {
+                val sectionLabel = item.matchedSection.ifBlank { "SMS" }
+                context.getString(
+                    R.string.forwarded_prefix_section,
+                    sectionLabel,
+                    item.originalSender.ifBlank { "غير معروف" },
+                    item.messageBody
+                )
+            }
+            else -> item.messageBody
+        }
+
+        return try {
+            val parts = smsManager.divideMessage(bodyToSend)
+            val partCount = parts.size.coerceAtLeast(1)
+            val sentIntents = ArrayList<PendingIntent>(partCount)
+            val deliveredIntents = ArrayList<PendingIntent>(partCount)
+            val reqBase = ((item.id % 50_000L).toInt() * 400)
+
+            for (i in 0 until partCount) {
+                val isLastPart = i == partCount - 1
+                val sentIntent = Intent(context, SmsStatusReceiver::class.java).apply {
+                    action = SmsStatusReceiver.ACTION_SMS_SENT
+                    putExtra(SmsStatusReceiver.EXTRA_DISPATCH_ID, item.id)
+                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
+                }
+                val deliveredIntent = Intent(context, SmsStatusReceiver::class.java).apply {
+                    action = SmsStatusReceiver.ACTION_SMS_DELIVERED
+                    putExtra(SmsStatusReceiver.EXTRA_DISPATCH_ID, item.id)
+                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
+                }
+                val partOffset = (i.coerceAtMost(199) * 2)
+                sentIntents.add(
+                    PendingIntent.getBroadcast(
+                        context,
+                        reqBase + partOffset,
+                        sentIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+                deliveredIntents.add(
+                    PendingIntent.getBroadcast(
+                        context,
+                        reqBase + partOffset + 1,
+                        deliveredIntent,
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+            }
+
+            smsManager.sendMultipartTextMessage(
+                item.targetPhone,
+                null,
+                parts,
+                sentIntents,
+                deliveredIntents
+            )
+            ChannelSendResult.Accepted
+        } catch (e: Exception) {
+            val message = e.localizedMessage ?: "تعذر إرسال الرسالة: تحقق من الرصيد وصلاحية الشريحة"
+            ChannelSendResult.Retry(message, cause = e)
+        }
+    }
+}

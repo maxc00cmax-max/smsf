@@ -3,6 +3,7 @@ package com.example.data
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.data.channel.DispatchChannelNames
 
 object DispatchStatus {
     const val PENDING = "PENDING"
@@ -10,6 +11,9 @@ object DispatchStatus {
     const val SENT = "SENT"
     const val DELIVERED = "DELIVERED"
     const val RETRY_SCHEDULED = "RETRY_SCHEDULED"
+
+    /** Environment problem (no internet, Telegram down). Long horizon, no ladder burn. */
+    const val DEFERRED = "DEFERRED"
     const val FAILED = "FAILED"
 }
 
@@ -29,6 +33,7 @@ data class SmsDispatchEntity(
     val targetPhone: String,
     val subscriptionId: Int,
     val dedupeHash: String,
+    val channel: String = DispatchChannelNames.SMS,
     val status: String = DispatchStatus.PENDING,
     val retryCount: Int = 0,
     val nextRetryAtMs: Long = 0L,

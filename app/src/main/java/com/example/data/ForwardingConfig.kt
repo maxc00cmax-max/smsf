@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.data.channel.DispatchChannelNames
+
 enum class SectionMatchMode {
     SENDER_ONLY,
     SENDER_OR_BODY,
@@ -10,6 +12,28 @@ enum class NotificationFormatMode {
     ALL_FROM_APP,
     CONTAINS_KEYWORD,
     REGEX_PATTERN
+}
+
+/** Which delivery channels the shop wants. SMS and Telegram share the same queue. */
+enum class ChannelSelection {
+    SMS_ONLY,
+    TELEGRAM_ONLY,
+    BOTH;
+
+    val usesSms: Boolean get() = this != TELEGRAM_ONLY
+    val usesTelegram: Boolean get() = this != SMS_ONLY
+
+    fun enabledChannels(): List<String> {
+        val channels = ArrayList<String>(2)
+        if (usesSms) channels.add(DispatchChannelNames.SMS)
+        if (usesTelegram) channels.add(DispatchChannelNames.TELEGRAM)
+        return channels
+    }
+
+    companion object {
+        fun fromName(raw: String?): ChannelSelection =
+            entries.firstOrNull { it.name == raw } ?: SMS_ONLY
+    }
 }
 
 data class ForwardingConfig(
@@ -30,6 +54,10 @@ data class ForwardingConfig(
     val includeSenderHeader: Boolean = true,
     val targetVerified: Boolean = false,
 
+    val channelSelection: ChannelSelection = ChannelSelection.SMS_ONLY,
+    /** Cached mirror of the Telegram credential store, so the queue gates stay cheap. */
+    val telegramConnected: Boolean = false,
+
     val isForwardingEnabled: Boolean = false
 ) {
     val isSmsSourceReady: Boolean
@@ -43,10 +71,25 @@ data class ForwardingConfig(
             (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank()) &&
             notificationRuleVerified
 
+    val isSmsTargetReady: Boolean
+        get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified
+
+    val isTelegramReady: Boolean
+        get() = telegramConnected
+
+    /** True when every destination the selected channels need is configured. */
+    val isDestinationReady: Boolean
+        get() {
+            val selection = channelSelection
+            return when {
+                selection.usesSms && selection.usesTelegram -> isSmsTargetReady && isTelegramReady
+                selection.usesTelegram -> isTelegramReady
+                else -> isSmsTargetReady
+            }
+        }
+
     val isReadyToForward: Boolean
-        get() = targetPhoneNumber.count { it.isDigit() } >= 8 &&
-            targetVerified &&
-            (isSmsSourceReady || isNotificationSourceReady)
+        get() = (isSmsSourceReady || isNotificationSourceReady) && isDestinationReady
 }
 
 sealed interface LicenseSessionState {
