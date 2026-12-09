@@ -111,23 +111,25 @@ working for the owner. `enforce_admins` is false, so the owner can still bypass 
 red gate; set it to true once the pipeline is trusted. Run it without `--apply`
 to print the exact payload first.
 
-**It is not applied yet, and it cannot be applied as things stand.** The
-repository is private on the free GitHub plan, and the branch-protection API
-rejects every attempt with HTTP 403:
+**It is not applied, and that is a decision, not an oversight.** The repository
+is private on the free GitHub plan, and the branch-protection API rejects every
+attempt with HTTP 403:
 
 ```
 {"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}
 ```
 
-Until that changes, `ci-required` is advisory: a red run is visible, but nothing
-stops a push to `main`. The ways out, in order of preference:
+On 9 December 2026 the owner decided to keep the repository private on the
+current plan and leave `ci-required` advisory, instead of upgrading to GitHub Pro
+or making the repository public. Nothing here is waiting to be finished: the gate
+is a habit, not an enforcement. A red run is visible, but nothing blocks a push
+to `main`, so treat a green `ci-required` as the condition for merging and never
+merge a red one.
 
-1. Upgrade the account to GitHub Pro, which turns branch protection on for
-   private repositories. Then run the script once and the rule is in force.
-2. Make the repository public. Not advisable while it carries shop-facing logic
-   and release configuration.
-3. Leave it advisory and treat a green `ci-required` as a habit: look at the run
-   before merging, and never merge a red one.
+If the plan ever changes, the script is ready to run once and the rule is in
+force. A paid plan is the only route that keeps the repository private; making it
+public would also enable protection, which is not advisable while it carries
+shop-facing logic and release configuration.
 
 Once protection is in force, the next step is to require a pull request on
 `main` rather than only the status check. That matters the moment a second person
