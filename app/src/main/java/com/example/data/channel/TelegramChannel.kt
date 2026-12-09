@@ -78,23 +78,12 @@ class TelegramChannel(
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 val json = runCatching { JSONObject(raw) }.getOrNull()
-                val description = json?.optString("description").orEmpty().lowercase()
-                when {
-                    response.isSuccessful && json?.optBoolean("ok", false) == true -> ChannelSendResult.Accepted
-                    response.code == 429 -> {
-                        val retryAfter = json?.optJSONObject("parameters")?.optInt("retry_after", 5) ?: 5
-                        ChannelSendResult.Retry("rate_limited", retryAfter.coerceAtLeast(1) * 1000L)
-                    }
-                    response.code == 401 -> ChannelSendResult.CredentialInvalid("token_rejected")
-                    response.code == 403 -> ChannelSendResult.CredentialInvalid(
-                        if (description.contains("blocked")) "bot_blocked" else "bot_not_in_chat"
-                    )
-                    response.code == 400 -> ChannelSendResult.Rejected(
-                        if (description.contains("chat not found")) "chat_not_found" else "bad_request"
-                    )
-                    response.code >= 500 -> ChannelSendResult.Deferred("telegram_unavailable", 30_000L)
-                    else -> ChannelSendResult.Rejected("unexpected_status_${response.code}")
-                }
+                classifyResponse(
+                    code = response.code,
+                    ok = json?.optBoolean("ok", false) == true,
+                    description = json?.optString("description").orEmpty().lowercase(),
+                    retryAfterSeconds = json?.optJSONObject("parameters")?.optInt("retry_after", 5)
+                )
             }
         } catch (e: CancellationException) {
             throw e
@@ -107,6 +96,32 @@ class TelegramChannel(
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * The whole error policy in one pure function, so every branch can be checked without a
+         * network and without an Android runtime.
+         */
+        internal fun classifyResponse(
+            code: Int,
+            ok: Boolean,
+            description: String,
+            retryAfterSeconds: Int?
+        ): ChannelSendResult = when {
+            code in 200..299 && ok -> ChannelSendResult.Accepted
+            code == 429 -> ChannelSendResult.Retry(
+                "rate_limited",
+                (retryAfterSeconds ?: 5).coerceAtLeast(1) * 1000L
+            )
+            code == 401 -> ChannelSendResult.CredentialInvalid("token_rejected")
+            code == 403 -> ChannelSendResult.CredentialInvalid(
+                if (description.contains("blocked")) "bot_blocked" else "bot_not_in_chat"
+            )
+            code == 400 -> ChannelSendResult.Rejected(
+                if (description.contains("chat not found")) "chat_not_found" else "bad_request"
+            )
+            code >= 500 -> ChannelSendResult.Deferred("telegram_unavailable", 30_000L)
+            else -> ChannelSendResult.Rejected("unexpected_status_$code")
+        }
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
