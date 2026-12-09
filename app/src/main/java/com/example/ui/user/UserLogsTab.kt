@@ -1,0 +1,236 @@
+package com.example.ui.user
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.DispatchStatus
+import com.example.data.SmsDispatchEntity
+import com.example.sms.SmsFailureNotifier
+import com.example.ui.FormatUtils
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.userLogsSection(
+    dispatches: List<SmsDispatchEntity>,
+    filterIdx: Int,
+    showAllLogs: Boolean,
+    onFilterChange: (Int) -> Unit,
+    onToggleShowAll: () -> Unit,
+    onRetryDispatch: (Long) -> Unit,
+    onClearHistory: () -> Unit
+) {
+    val filtered = when (filterIdx) {
+        1 -> dispatches.filter { it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED }
+        2 -> dispatches.filter { it.status == DispatchStatus.FAILED }
+        else -> dispatches
+    }
+    val visibleItems = if (showAllLogs) filtered else filtered.take(5)
+
+    item(key = "logs_header") {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+            border = BorderStroke(1.dp, ObsidianBorder),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                        Text("٥. سجل التوجيه (${dispatches.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    }
+                    if (dispatches.isNotEmpty()) {
+                        Text(
+                            text = "مسح",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            modifier = Modifier
+                                .clickable(onClick = onClearHistory)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .testTag("clear_dispatch_history_button")
+                        )
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    LogFilterChip("الكل", filterIdx == 0) { onFilterChange(0) }
+                    LogFilterChip("ناجحة", filterIdx == 1) { onFilterChange(1) }
+                    LogFilterChip("فاشلة", filterIdx == 2, isAlert = true) { onFilterChange(2) }
+                }
+
+                if (visibleItems.isEmpty()) {
+                    Text(
+                        text = if (dispatches.isEmpty()) "لا توجد عمليات بعد" else "لا توجد نتائج",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
+                }
+            }
+        }
+    }
+
+    if (visibleItems.isNotEmpty()) {
+        items(visibleItems, key = { "log_${it.id}" }) { item ->
+            CompactDispatchCard(item = item, onRetry = { onRetryDispatch(item.id) })
+        }
+        if (filtered.size > 5) {
+            item(key = "logs_more") {
+                TextButton(onClick = onToggleShowAll, modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (showAllLogs) "إخفاء الزائد" else "عرض الكل (${filtered.size})",
+                        color = EmeraldBright,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LogFilterChip(
+    label: String,
+    selected: Boolean,
+    isAlert: Boolean = false,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = if (isAlert) CrimsonContainer else EmeraldContainer,
+            selectedLabelColor = if (isAlert) CrimsonAlert else EmeraldBright,
+            containerColor = ObsidianSurfaceElevated,
+            labelColor = TextSecondary
+        )
+    )
+}
+
+@Composable
+private fun CompactDispatchCard(
+    item: SmsDispatchEntity,
+    onRetry: () -> Unit
+) {
+    val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+    val (statusLabel, statusColor) = when (item.status) {
+        DispatchStatus.DELIVERED -> "مُسلّمة" to EmeraldBright
+        DispatchStatus.SENT -> "أُرسلت" to EmeraldPrimary
+        DispatchStatus.PENDING, DispatchStatus.SENDING -> "جاري..." to AmberAccent
+        DispatchStatus.RETRY_SCHEDULED -> "محاولة (${item.retryCount})" to AmberAccent
+        else -> "فشل" to CrimsonAlert
+    }
+
+    Surface(
+        color = ObsidianSurface,
+        border = BorderStroke(1.dp, if (item.status == DispatchStatus.FAILED) CrimsonAlert.copy(alpha = 0.6f) else ObsidianBorder),
+        shape = RoundedCornerShape(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = if (isSimTest) "اختبار ← ${item.targetPhone}" else "${item.originalSender} ← ${item.targetPhone}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Icon(
+                        imageVector = if (item.status == DispatchStatus.FAILED) Icons.Filled.Error else Icons.Filled.CheckCircle,
+                        contentDescription = null,
+                        tint = statusColor,
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(text = statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                }
+            }
+            Text(
+                text = item.messageBody,
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = FormatUtils.formatDateTime(item.createdAtMs),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextMuted
+                )
+                if (item.status == DispatchStatus.FAILED || item.status == DispatchStatus.RETRY_SCHEDULED) {
+                    Text(
+                        text = "إعادة",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldBright,
+                        modifier = Modifier
+                            .clickable(onClick = onRetry)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+            if (!item.errorReason.isNullOrBlank()) {
+                Text(text = item.errorReason, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
+            }
+        }
+    }
+}

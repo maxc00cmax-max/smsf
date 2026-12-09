@@ -1,0 +1,149 @@
+package com.example.sms
+
+import android.app.Notification
+import android.content.Intent
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import com.example.HisnApplication
+import com.example.data.DispatchStatus
+import com.example.data.LicenseSessionState
+import com.example.data.SmsDispatchEntity
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class CapturedNotificationPreview(
+    val packageName: String,
+    val appLabel: String,
+    val title: String,
+    val body: String,
+    val timestampMs: Long
+)
+
+class NotificationRelayService : NotificationListenerService() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        _isListenerConnected.value = true
+    }
+
+    override fun onListenerDisconnected() {
+        _isListenerConnected.value = false
+        super.onListenerDisconnected()
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val item = sbn ?: return
+        val pkg = item.packageName ?: return
+        if (pkg == packageName) return
+
+        val notification = item.notification ?: return
+        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        val extras = notification.extras ?: return
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty().trim()
+        val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
+        val body = bigText.ifBlank { plainText }
+        val combined = NotificationMatcher.extractNotificationText(title, body)
+        if (combined.isBlank()) return
+
+        serviceScope.launch {
+            val app = applicationContext as HisnApplication
+            val securityRepo = app.securityRepository
+            val dispatchDao = app.database.smsDispatchDao()
+
+            val license = securityRepo.evaluateActiveLicense()
+            if (license !is LicenseSessionState.ActiveUser) return@launch
+
+            val audit = securityRepo.runSecurityAudit()
+            if (audit.hasCriticalThreat) return@launch
+
+            val appLabel = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
+            recordRecentPreview(
+                CapturedNotificationPreview(
+                    packageName = pkg,
+                    appLabel = appLabel,
+                    title = title,
+                    body = body,
+                    timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            )
+
+            val config = securityRepo.getForwardingConfig()
+            if (!config.isForwardingEnabled ||
+                !config.notificationForwardingEnabled ||
+                !config.notificationRuleVerified ||
+                config.targetPhoneNumber.count { it.isDigit() } < 8
+            ) {
+                return@launch
+            }
+
+            val matched = NotificationMatcher.matches(
+                selectedPackages = config.notificationPackages,
+                mode = config.notificationFormatMode,
+                pattern = config.notificationPattern,
+                packageName = pkg,
+                title = title,
+                body = body
+            )
+            if (!matched) return@launch
+
+            val now = System.currentTimeMillis()
+            val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
+            if (dispatchDao.countRecentWithHash(dedupeHash, now - 30_000L) > 0) return@launch
+
+            dispatchDao.insert(
+                SmsDispatchEntity(
+                    originalSender = "إشعار: $appLabel",
+                    matchedSection = appLabel,
+                    messageBody = combined,
+                    targetPhone = config.targetPhoneNumber,
+                    subscriptionId = config.preferredSubscriptionId,
+                    dedupeHash = dedupeHash,
+                    status = DispatchStatus.PENDING,
+                    createdAtMs = now,
+                    updatedAtMs = now
+                )
+            )
+
+            val startedFgs = SmsForwardService.startOrKick(applicationContext)
+            if (!startedFgs) {
+                SmsDispatcher(applicationContext).drainQueue()
+            }
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    override fun onDestroy() {
+        _isListenerConnected.value = false
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private val _isListenerConnected = MutableStateFlow(false)
+        val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
+
+        private val _recentPreviews = MutableStateFlow<List<CapturedNotificationPreview>>(emptyList())
+        val recentPreviews: StateFlow<List<CapturedNotificationPreview>> = _recentPreviews.asStateFlow()
+
+        private fun recordRecentPreview(preview: CapturedNotificationPreview) {
+            val current = _recentPreviews.value
+            val updated = (listOf(preview) + current.filterNot {
+                it.packageName == preview.packageName && it.title == preview.title && it.body == preview.body
+            }).take(8)
+            _recentPreviews.value = updated
+        }
+    }
+}

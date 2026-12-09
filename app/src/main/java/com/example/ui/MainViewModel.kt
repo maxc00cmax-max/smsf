@@ -1,0 +1,874 @@
+package com.example.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.HisnApplication
+import com.example.data.ActivationOutcome
+import com.example.data.DispatchStatus
+import com.example.data.ForwardingConfig
+import com.example.data.LicenseSessionState
+import com.example.data.NotificationFormatMode
+import com.example.data.SectionMatchMode
+import com.example.data.SmsDispatchEntity
+import com.example.data.cloud.CloudLicenseModel
+import com.example.data.cloud.SupportConfigModel
+import com.example.security.DeviceFingerprintProvider
+import com.example.security.SecurityAuditReport
+import com.example.security.TokenInspection
+import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.CapturedNotificationPreview
+import com.example.sms.InstalledAppInfo
+import com.example.sms.InstalledAppsHelper
+import com.example.sms.NotificationRelayService
+import com.example.sms.OemBackgroundGuide
+import com.example.sms.PermissionsHelper
+import com.example.sms.PermissionsSnapshot
+import com.example.sms.SectionAnalysisResult
+import com.example.sms.SettingsAnalyzer
+import com.example.sms.SettingsChangeDiagnostic
+import com.example.sms.SimSlotHelper
+import com.example.sms.SimSlotInfo
+import com.example.sms.SimTestOutcome
+import com.example.sms.SimTestState
+import com.example.sms.SmsDispatcher
+import com.example.sms.SmsFailureNotifier
+import com.example.sms.SmsForwardService
+import com.example.sms.SmsInboxAnalyzer
+import com.example.sms.SmsWatchdogJobService
+import com.example.sms.UrgentFailureAlert
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+enum class AppScreen {
+    ACTIVATION,
+    USER_DASHBOARD,
+    ADMIN_DASHBOARD
+}
+
+data class MainUiState(
+    val currentScreen: AppScreen = AppScreen.ACTIVATION,
+    val deviceId: String = "",
+    val licenseState: LicenseSessionState = LicenseSessionState.Locked,
+    val securityAudit: SecurityAuditReport? = null,
+    val permissions: PermissionsSnapshot = PermissionsSnapshot(
+        readSms = false,
+        receiveSms = false,
+        sendSms = false,
+        readPhoneState = false,
+        postNotifications = false,
+        notificationAccessGranted = false,
+        batteryOptimizationIgnored = false,
+        autoRevokeWhitelisted = false
+    ),
+    val oemGuide: OemBackgroundGuide = OemBackgroundGuide("أندرويد", false, ""),
+    val activeSims: List<SimSlotInfo> = emptyList(),
+    val forwardingConfig: ForwardingConfig = ForwardingConfig(),
+    val installedApps: List<InstalledAppInfo> = emptyList(),
+    val isLoadingApps: Boolean = false,
+    val recentNotifications: List<CapturedNotificationPreview> = emptyList(),
+    val sectionAnalysis: SectionAnalysisResult? = null,
+    val isAnalyzingInbox: Boolean = false,
+    val settingsDiagnostic: SettingsChangeDiagnostic? = null,
+    val urgentFailureAlert: UrgentFailureAlert? = null,
+    val simTestOutcome: SimTestOutcome = SimTestOutcome(),
+    val supportConfig: SupportConfigModel = SupportConfigModel(),
+    val cloudBackendUrl: String = "",
+    val isServerConfigured: Boolean = false,
+    val isSavingSupportConfig: Boolean = false,
+    val isLoadingServerLicenses: Boolean = false,
+    val serverLicenses: List<CloudLicenseModel> = emptyList(),
+    val activationInput: String = "",
+    val activationError: String? = null,
+    val isActivating: Boolean = false,
+    val cooldownSeconds: Long = 0L,
+    val adminGeneratedToken: String? = null,
+    val adminTokenInspection: TokenInspection? = null,
+    val hasLocalAdminAlias: Boolean = false,
+    val screenCaptureProtectionEnabled: Boolean = false,
+    val statusBannerMessage: String? = null,
+    val adminSessionActive: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val app = application as HisnApplication
+    private val securityRepo = app.securityRepository
+    private val cloudRepo = app.cloudRepository
+    private val dispatchDao = app.database.smsDispatchDao()
+
+    private var adminPrivateKeyBytes: ByteArray? = null
+    private var refreshJob: Job? = null
+    private var cooldownJob: Job? = null
+
+    private val _uiState = MutableStateFlow(
+        MainUiState(
+            supportConfig = cloudRepo.getCachedSupportConfig(),
+            cloudBackendUrl = securityRepo.getCloudBackendUrl(),
+            isServerConfigured = cloudRepo.isServerConfigured()
+        )
+    )
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    val recentDispatches: StateFlow<List<SmsDispatchEntity>> = dispatchDao
+        .observeRecentDispatches()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val successCount: StateFlow<Int> = dispatchDao
+        .observeSuccessCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val pendingCount: StateFlow<Int> = dispatchDao
+        .observePendingCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    init {
+        SmsFailureNotifier.loadPersistedAlert(app)
+        observeLocalStreams()
+        refreshSystemState()
+        syncSupportAndLicenseWithServer()
+    }
+
+    private fun observeLocalStreams() {
+        viewModelScope.launch {
+            SmsFailureNotifier.urgentAlert.collectLatest { alert ->
+                _uiState.update { it.copy(urgentFailureAlert = alert) }
+            }
+        }
+        viewModelScope.launch {
+            SmsFailureNotifier.simTestOutcome.collectLatest { outcome ->
+                _uiState.update { it.copy(simTestOutcome = outcome) }
+            }
+        }
+        viewModelScope.launch {
+            NotificationRelayService.recentPreviews.collectLatest { previews ->
+                _uiState.update { it.copy(recentNotifications = previews) }
+            }
+        }
+    }
+
+    fun syncSupportAndLicenseWithServer() {
+        if (!cloudRepo.isServerConfigured()) return
+        viewModelScope.launch {
+            val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
+            if (active != null) {
+                cloudRepo.checkServerLicenseStatus(active.token, securityRepo.deviceId)
+                    .onSuccess { (status, support) ->
+                        _uiState.update { it.copy(supportConfig = support) }
+                        if (status == CloudLicenseModel.STATUS_REVOKED) {
+                            revokeDeviceLicenseAndLock("تم إلغاء التوكين من السيرفر")
+                        }
+                    }
+            } else {
+                cloudRepo.fetchSupportConfig().onSuccess { support ->
+                    _uiState.update { it.copy(supportConfig = support) }
+                }
+            }
+        }
+    }
+
+    fun refreshSystemState() {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
+            val snapshot = withContext(Dispatchers.IO) {
+                val devId = securityRepo.deviceId
+                val license = securityRepo.evaluateActiveLicense()
+                val audit = securityRepo.runSecurityAudit()
+                val perms = PermissionsHelper.getSnapshot(app)
+                val oemGuide = BackgroundImmunityHelper.getOemGuide(app)
+                val sims = SimSlotHelper.getActiveSims(app)
+                val cfg = securityRepo.getForwardingConfig()
+                val cooldown = securityRepo.getCooldownRemainingSeconds()
+                val hasAlias = securityRepo.hasLocalAdminAlias()
+                val flagSecure = securityRepo.isScreenCaptureProtectionEnabled()
+                val backendUrl = securityRepo.getCloudBackendUrl()
+
+                if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
+                    SmsWatchdogJobService.schedule(app)
+                } else {
+                    SmsWatchdogJobService.cancel(app)
+                }
+
+                SnapshotBundle(devId, license, audit, perms, oemGuide, sims, cfg, cooldown, hasAlias, flagSecure, backendUrl)
+            }
+
+            _uiState.update { cur ->
+                val nextScreen = when {
+                    cur.adminSessionActive && cur.currentScreen == AppScreen.ADMIN_DASHBOARD ->
+                        AppScreen.ADMIN_DASHBOARD
+                    cur.adminSessionActive && cur.currentScreen == AppScreen.USER_DASHBOARD && snapshot.license is LicenseSessionState.ActiveUser ->
+                        AppScreen.USER_DASHBOARD
+                    snapshot.license is LicenseSessionState.ActiveUser ->
+                        AppScreen.USER_DASHBOARD
+                    else ->
+                        AppScreen.ACTIVATION
+                }
+                cur.copy(
+                    currentScreen = nextScreen,
+                    deviceId = snapshot.deviceId,
+                    licenseState = snapshot.license,
+                    securityAudit = snapshot.audit,
+                    permissions = snapshot.perms,
+                    oemGuide = snapshot.oemGuide,
+                    activeSims = snapshot.sims,
+                    forwardingConfig = snapshot.cfg,
+                    cooldownSeconds = snapshot.cooldown,
+                    hasLocalAdminAlias = snapshot.hasAlias,
+                    screenCaptureProtectionEnabled = snapshot.flagSecure,
+                    cloudBackendUrl = snapshot.backendUrl,
+                    isServerConfigured = cloudRepo.isServerConfigured()
+                )
+            }
+            if (snapshot.cooldown > 0L) {
+                startCooldownTicker(snapshot.cooldown)
+            }
+        }
+    }
+
+    fun loadInstalledApps() {
+        if (_uiState.value.isLoadingApps) return
+        _uiState.update { it.copy(isLoadingApps = true) }
+        viewModelScope.launch {
+            val apps = withContext(Dispatchers.IO) {
+                InstalledAppsHelper.loadLaunchableApps(app)
+            }
+            _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
+        }
+    }
+
+    private fun startCooldownTicker(initialSeconds: Long) {
+        cooldownJob?.cancel()
+        cooldownJob = viewModelScope.launch {
+            var remaining = initialSeconds
+            while (remaining > 0L) {
+                delay(1000L)
+                remaining--
+                _uiState.update {
+                    it.copy(
+                        cooldownSeconds = remaining,
+                        activationError = if (remaining == 0L) null else it.activationError
+                    )
+                }
+            }
+        }
+    }
+
+    fun updateActivationInput(value: String) {
+        val sanitized = value.filterNot { Character.getType(it) == Character.FORMAT.toInt() }
+        _uiState.update { it.copy(activationInput = sanitized, activationError = null) }
+    }
+
+    fun submitActivation() {
+        if (_uiState.value.isActivating) return
+        val raw = _uiState.value.activationInput
+        _uiState.update { it.copy(isActivating = true, activationError = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                securityRepo.attemptActivation(raw)
+            }
+            when (outcome) {
+                is ActivationOutcome.AdminUnlocked -> {
+                    securityRepo.wipePrivateKey(adminPrivateKeyBytes)
+                    adminPrivateKeyBytes = outcome.privateKeyPkcs8
+                    val audit = withContext(Dispatchers.IO) { securityRepo.runSecurityAudit() }
+                    _uiState.update {
+                        it.copy(
+                            currentScreen = AppScreen.ADMIN_DASHBOARD,
+                            adminSessionActive = true,
+                            activationInput = "",
+                            activationError = null,
+                            isActivating = false,
+                            cooldownSeconds = 0L,
+                            securityAudit = audit,
+                            hasLocalAdminAlias = securityRepo.hasLocalAdminAlias(),
+                            statusBannerMessage = "تم فتح لوحة الأدمن"
+                        )
+                    }
+                    refreshServerLicensesAsAdmin()
+                }
+                is ActivationOutcome.UserActivated -> {
+                    if (cloudRepo.isServerConfigured()) {
+                        val serverRes = cloudRepo.verifyAndClaimLicenseOnServer(
+                            tokenString = outcome.state.token,
+                            deviceId = securityRepo.deviceId
+                        )
+                        serverRes.onSuccess { support ->
+                            _uiState.update { it.copy(supportConfig = support) }
+                        }.onFailure { err ->
+                            withContext(Dispatchers.IO) { securityRepo.revokeCurrentDeviceLicense() }
+                            _uiState.update {
+                                it.copy(
+                                    isActivating = false,
+                                    activationError = err.message ?: "التوكين مرفوض من السيرفر"
+                                )
+                            }
+                            return@launch
+                        }
+                    }
+                    cooldownJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            currentScreen = AppScreen.USER_DASHBOARD,
+                            licenseState = outcome.state,
+                            activationInput = "",
+                            activationError = null,
+                            isActivating = false,
+                            cooldownSeconds = 0L,
+                            statusBannerMessage = "تم التفعيل بنجاح"
+                        )
+                    }
+                    refreshSystemState()
+                }
+                is ActivationOutcome.RateLimited -> {
+                    _uiState.update {
+                        it.copy(
+                            isActivating = false,
+                            cooldownSeconds = outcome.remainingSeconds,
+                            activationError = "انتظر ${outcome.remainingSeconds} ث"
+                        )
+                    }
+                    startCooldownTicker(outcome.remainingSeconds)
+                }
+                is ActivationOutcome.Rejected -> {
+                    val cooldown = withContext(Dispatchers.IO) {
+                        securityRepo.getCooldownRemainingSeconds()
+                    }
+                    _uiState.update {
+                        it.copy(
+                            isActivating = false,
+                            cooldownSeconds = cooldown,
+                            activationError = outcome.reasonArabic
+                        )
+                    }
+                    if (cooldown > 0L) {
+                        startCooldownTicker(cooldown)
+                    }
+                }
+            }
+        }
+    }
+
+    fun analyzeSectionInInbox(query: String, mode: SectionMatchMode) {
+        _uiState.update { it.copy(isAnalyzingInbox = true, statusBannerMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                SmsInboxAnalyzer.analyzeInboxForSection(app, query, mode)
+            }
+            _uiState.update {
+                it.copy(
+                    isAnalyzingInbox = false,
+                    sectionAnalysis = result
+                )
+            }
+        }
+    }
+
+    fun saveAndTestSmsRule(
+        smsEnabled: Boolean,
+        sectionName: String,
+        mode: SectionMatchMode,
+        sampleSender: String,
+        sampleBody: String
+    ) {
+        viewModelScope.launch {
+            val (persisted, perms, analysis, diagnostic) = withContext(Dispatchers.IO) {
+                val curPerms = PermissionsHelper.getSnapshot(app)
+                val inboxResult = if (smsEnabled && curPerms.readSms && mode != SectionMatchMode.ALL_SMS && sectionName.isNotBlank()) {
+                    SmsInboxAnalyzer.analyzeInboxForSection(app, sectionName, mode)
+                } else {
+                    null
+                }
+                val matchCount = inboxResult?.matchedCount ?: 0
+                val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeSmsSave(
+                    smsEnabled = smsEnabled,
+                    requestedSection = sectionName,
+                    requestedMode = mode,
+                    inboxMatchCount = matchCount,
+                    sampleSender = sampleSender,
+                    sampleBody = sampleBody,
+                    permissions = curPerms
+                )
+                val updated = securityRepo.getForwardingConfig().copy(
+                    smsForwardingEnabled = smsEnabled,
+                    sectionName = if (mode == SectionMatchMode.ALL_SMS) "" else sectionName.trim(),
+                    matchMode = mode,
+                    verifiedSectionMatchesCount = matchCount,
+                    smsRuleVerified = verified
+                )
+                securityRepo.saveForwardingConfig(updated)
+                QuadSave(securityRepo.getForwardingConfig(), curPerms, inboxResult, diag)
+            }
+            _uiState.update {
+                it.copy(
+                    forwardingConfig = persisted,
+                    permissions = perms,
+                    sectionAnalysis = analysis ?: it.sectionAnalysis,
+                    settingsDiagnostic = diagnostic,
+                    statusBannerMessage = diagnostic.summaryArabic
+                )
+            }
+        }
+    }
+
+    fun saveAndTestNotificationRule(
+        notifEnabled: Boolean,
+        selectedPackages: Set<String>,
+        mode: NotificationFormatMode,
+        pattern: String,
+        sampleTitle: String,
+        sampleBody: String
+    ) {
+        viewModelScope.launch {
+            val (persisted, perms, diagnostic) = withContext(Dispatchers.IO) {
+                val curPerms = PermissionsHelper.getSnapshot(app)
+                val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
+                    enabled = notifEnabled,
+                    selectedPackages = selectedPackages,
+                    mode = mode,
+                    pattern = pattern,
+                    sampleTitle = sampleTitle,
+                    sampleBody = sampleBody,
+                    permissions = curPerms
+                )
+                val updated = securityRepo.getForwardingConfig().copy(
+                    notificationForwardingEnabled = notifEnabled,
+                    notificationPackages = selectedPackages,
+                    notificationFormatMode = mode,
+                    notificationPattern = pattern.trim(),
+                    notificationRuleVerified = verified
+                )
+                securityRepo.saveForwardingConfig(updated)
+                Triple(securityRepo.getForwardingConfig(), curPerms, diag)
+            }
+            _uiState.update {
+                it.copy(
+                    forwardingConfig = persisted,
+                    permissions = perms,
+                    settingsDiagnostic = diagnostic,
+                    statusBannerMessage = diagnostic.summaryArabic
+                )
+            }
+        }
+    }
+
+    fun saveTargetPhoneAndSim(
+        targetPhone: String,
+        subscriptionId: Int,
+        includeHeader: Boolean
+    ) {
+        viewModelScope.launch {
+            val cleanPhone = targetPhone.trim()
+            val (persisted, perms, sims, diagnostic) = withContext(Dispatchers.IO) {
+                val curPerms = PermissionsHelper.getSnapshot(app)
+                val curSims = SimSlotHelper.getActiveSims(app)
+                val candidate = securityRepo.getForwardingConfig().copy(
+                    targetPhoneNumber = cleanPhone,
+                    preferredSubscriptionId = subscriptionId,
+                    includeSenderHeader = includeHeader
+                )
+                val (verified, diag) = SettingsAnalyzer.analyzeTargetPhoneAndSimSave(
+                    requestedPhone = targetPhone,
+                    requestedSubId = subscriptionId,
+                    includeHeader = includeHeader,
+                    persisted = candidate,
+                    permissions = curPerms,
+                    activeSims = curSims
+                )
+                securityRepo.saveForwardingConfig(candidate.copy(targetVerified = verified))
+                QuadSave(securityRepo.getForwardingConfig(), curPerms, curSims, diag)
+            }
+            _uiState.update {
+                it.copy(
+                    forwardingConfig = persisted,
+                    permissions = perms,
+                    activeSims = sims,
+                    settingsDiagnostic = diagnostic,
+                    statusBannerMessage = diagnostic.summaryArabic
+                )
+            }
+        }
+    }
+
+    fun toggleForwardingService(enable: Boolean) {
+        viewModelScope.launch {
+            val (persisted, perms) = withContext(Dispatchers.IO) {
+                val curCfg = securityRepo.getForwardingConfig()
+                val curPerms = PermissionsHelper.getSnapshot(app)
+                val hasActiveSourcePerm = (!curCfg.smsForwardingEnabled || curPerms.allSmsCoreGranted) &&
+                    (!curCfg.notificationForwardingEnabled || curPerms.notificationAccessGranted)
+
+                if (enable && (!curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
+                    curCfg to curPerms
+                } else {
+                    val updated = curCfg.copy(isForwardingEnabled = enable)
+                    securityRepo.saveForwardingConfig(updated)
+                    securityRepo.getForwardingConfig() to curPerms
+                }
+            }
+            if (persisted.isForwardingEnabled && enable) {
+                SmsForwardService.startOrKick(app)
+                SmsWatchdogJobService.schedule(app)
+            } else if (!enable) {
+                SmsForwardService.stop(app)
+                SmsWatchdogJobService.cancel(app)
+            }
+            val diagnostic = SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)
+            _uiState.update {
+                it.copy(
+                    forwardingConfig = persisted,
+                    permissions = perms,
+                    settingsDiagnostic = diagnostic,
+                    statusBannerMessage = diagnostic.summaryArabic
+                )
+            }
+        }
+    }
+
+    fun runLiveSimTest(testPhoneOverride: String? = null, subIdOverride: Int? = null) {
+        val cfg = _uiState.value.forwardingConfig
+        val phone = testPhoneOverride?.trim()?.takeIf { it.isNotBlank() } ?: cfg.targetPhoneNumber
+        if (phone.count { it.isDigit() } < 8) {
+            SmsFailureNotifier.updateSimTestState(
+                SimTestOutcome(
+                    state = SimTestState.FAILED,
+                    targetPhone = phone,
+                    messageArabic = "أدخل رقماً صحيحاً (8+ أرقام).",
+                    timestampMs = System.currentTimeMillis()
+                )
+            )
+            return
+        }
+        val subId = subIdOverride ?: cfg.preferredSubscriptionId
+        val now = System.currentTimeMillis()
+        SmsFailureNotifier.updateSimTestState(
+            SimTestOutcome(
+                state = SimTestState.SENDING,
+                targetPhone = phone,
+                messageArabic = "جاري الإرسال...",
+                timestampMs = now
+            )
+        )
+        viewModelScope.launch {
+            val dispatchId = withContext(Dispatchers.IO) {
+                val id = dispatchDao.insert(
+                    SmsDispatchEntity(
+                        originalSender = "اختبار الشريحة",
+                        matchedSection = SmsFailureNotifier.SECTION_SIM_TEST,
+                        messageBody = "اختبار رصيد وشبكة - حصن الرسائل",
+                        targetPhone = phone,
+                        subscriptionId = subId,
+                        dedupeHash = "SIM_TEST_$now",
+                        status = DispatchStatus.PENDING,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+                SmsDispatcher(app).sendSingleDispatchNow(id)
+                id
+            }
+            _uiState.update {
+                it.copy(simTestOutcome = it.simTestOutcome.copy(dispatchId = dispatchId))
+            }
+        }
+    }
+
+    fun dismissUrgentAlert() {
+        SmsFailureNotifier.dismissAlert(app)
+    }
+
+    fun clearSettingsDiagnostic() {
+        _uiState.update { it.copy(settingsDiagnostic = null) }
+    }
+
+    fun retryDispatch(id: Long) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                dispatchDao.resetForManualRetry(id, System.currentTimeMillis())
+                val started = SmsForwardService.startOrKick(app)
+                if (!started) SmsDispatcher(app).drainQueue()
+            }
+        }
+    }
+
+    fun clearDispatchHistory() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { dispatchDao.clearAll() }
+            _uiState.update { it.copy(statusBannerMessage = "تم مسح السجل") }
+        }
+    }
+
+    fun saveCloudBackendUrlAsAdmin(rawUrl: String) {
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { securityRepo.saveCloudBackendUrl(rawUrl) }
+            if (ok) {
+                _uiState.update {
+                    it.copy(
+                        cloudBackendUrl = securityRepo.getCloudBackendUrl(),
+                        isServerConfigured = cloudRepo.isServerConfigured(),
+                        statusBannerMessage = if (cloudRepo.isServerConfigured()) "تم ربط سيرفر Firebase" else "تم مسح رابط السيرفر"
+                    )
+                }
+                refreshServerLicensesAsAdmin()
+            } else {
+                _uiState.update { it.copy(statusBannerMessage = "الرابط يجب أن يبدأ بـ https://") }
+            }
+        }
+    }
+
+    fun refreshServerLicensesAsAdmin() {
+        val privKey = adminPrivateKeyBytes ?: return
+        if (!cloudRepo.isServerConfigured()) {
+            _uiState.update { it.copy(serverLicenses = emptyList()) }
+            return
+        }
+        _uiState.update { it.copy(isLoadingServerLicenses = true) }
+        viewModelScope.launch {
+            cloudRepo.fetchServerLicensesAsAdmin(privKey)
+                .onSuccess { list ->
+                    _uiState.update { it.copy(isLoadingServerLicenses = false, serverLicenses = list) }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isLoadingServerLicenses = false) }
+                }
+        }
+    }
+
+    fun generateTokenAsAdmin(
+        targetDeviceIdInput: String,
+        labelInput: String,
+        deviceBound: Boolean,
+        durationMillis: Long,
+        durationLabel: String
+    ) {
+        val privKey = adminPrivateKeyBytes
+        if (privKey == null) {
+            _uiState.update { it.copy(statusBannerMessage = "أعد الدخول كأدمن") }
+            return
+        }
+        val cleanDevice = DeviceFingerprintProvider.normalizeDeviceId(targetDeviceIdInput)
+        if (deviceBound && !DeviceFingerprintProvider.isValidDeviceIdFormat(cleanDevice)) {
+            _uiState.update { it.copy(statusBannerMessage = "معرف الجهاز غير صحيح") }
+            return
+        }
+
+        viewModelScope.launch {
+            val now = System.currentTimeMillis()
+            val signed = withContext(Dispatchers.IO) {
+                securityRepo.generateUserToken(
+                    adminPrivateKeyPkcs8 = privKey,
+                    targetDeviceId = cleanDevice,
+                    deviceBound = deviceBound,
+                    durationMillis = durationMillis
+                )
+            }
+            val serverMsg = if (cloudRepo.isServerConfigured()) {
+                val res = cloudRepo.publishIssuedLicenseAsAdmin(
+                    adminPrivateKeyPkcs8 = privKey,
+                    tokenString = signed,
+                    label = labelInput,
+                    targetDeviceId = cleanDevice,
+                    deviceBound = deviceBound,
+                    durationLabel = durationLabel,
+                    expiresAtMs = now + durationMillis
+                )
+                if (res.isSuccess) {
+                    refreshServerLicensesAsAdmin()
+                    "تم التوليد والحفظ على السيرفر ✓"
+                } else {
+                    res.exceptionOrNull()?.message ?: "تم التوليد (تعذر الحفظ بالسيرفر)"
+                }
+            } else {
+                "تم توليد التوكين (انسخه الآن — لا يُحفظ بالهاتف)"
+            }
+            _uiState.update {
+                it.copy(
+                    adminGeneratedToken = signed,
+                    statusBannerMessage = serverMsg
+                )
+            }
+        }
+    }
+
+    fun saveSupportConfigAsAdmin(
+        rawTelegramUrl: String,
+        buttonTitle: String,
+        helperMessage: String,
+        enabled: Boolean
+    ) {
+        val privKey = adminPrivateKeyBytes ?: return
+        _uiState.update { it.copy(isSavingSupportConfig = true) }
+        viewModelScope.launch {
+            val result = cloudRepo.saveSupportConfigAsAdmin(
+                adminPrivateKeyPkcs8 = privKey,
+                rawTelegramInput = rawTelegramUrl,
+                buttonTitleInput = buttonTitle,
+                helperMessageInput = helperMessage,
+                enabled = enabled
+            )
+            result.onSuccess { saved ->
+                _uiState.update {
+                    it.copy(
+                        isSavingSupportConfig = false,
+                        supportConfig = saved,
+                        statusBannerMessage = "تم حفظ زر تليجرام على السيرفر ✓"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isSavingSupportConfig = false,
+                        supportConfig = cloudRepo.getCachedSupportConfig(),
+                        statusBannerMessage = err.message ?: "تعذر الاتصال بالسيرفر"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setServerLicenseStatusAsAdmin(tokenHash: String, newStatus: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        viewModelScope.launch {
+            val res = cloudRepo.setLicenseStatusAsAdmin(privKey, tokenHash, newStatus)
+            if (res.isSuccess) refreshServerLicensesAsAdmin()
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (res.isSuccess) "تم تحديث الترخيص بالسيرفر ✓" else res.exceptionOrNull()?.message ?: "خطأ"
+                )
+            }
+        }
+    }
+
+    fun inspectTokenAsAdmin(rawToken: String, checkDeviceId: String) {
+        viewModelScope.launch {
+            val inspection = withContext(Dispatchers.IO) {
+                securityRepo.inspectToken(rawToken, checkDeviceId)
+            }
+            _uiState.update {
+                it.copy(
+                    adminTokenInspection = inspection,
+                    statusBannerMessage = if (inspection == null) "صيغة التوكين غير صالحة" else null
+                )
+            }
+        }
+    }
+
+    fun saveLocalAdminAlias(customPin: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { securityRepo.saveLocalAdminAlias(customPin, privKey) }
+            _uiState.update {
+                it.copy(
+                    hasLocalAdminAlias = securityRepo.hasLocalAdminAlias(),
+                    statusBannerMessage = if (ok) "تم حفظ الرمز السريع" else "6 أحرف على الأقل"
+                )
+            }
+        }
+    }
+
+    fun clearLocalAdminAlias() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { securityRepo.clearLocalAdminAlias() }
+            _uiState.update { it.copy(hasLocalAdminAlias = false, statusBannerMessage = "تم الحذف") }
+        }
+    }
+
+    fun setScreenCaptureProtection(enabled: Boolean) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { securityRepo.setScreenCaptureProtectionOverride(enabled) }
+            _uiState.update {
+                it.copy(
+                    screenCaptureProtectionEnabled = enabled,
+                    statusBannerMessage = if (enabled) "تم تفعيل حماية الشاشة" else "تم التعطيل"
+                )
+            }
+        }
+    }
+
+    fun navigateToUserPreviewFromAdmin() {
+        if (_uiState.value.licenseState is LicenseSessionState.ActiveUser) {
+            _uiState.update { it.copy(currentScreen = AppScreen.USER_DASHBOARD) }
+            refreshSystemState()
+        } else {
+            _uiState.update { it.copy(statusBannerMessage = "فعّل توكين لهذا الجهاز أولاً") }
+        }
+    }
+
+    fun returnToAdminFromUserPreview() {
+        if (_uiState.value.adminSessionActive) {
+            _uiState.update { it.copy(currentScreen = AppScreen.ADMIN_DASHBOARD) }
+        }
+    }
+
+    fun lockAndLogout() {
+        securityRepo.wipePrivateKey(adminPrivateKeyBytes)
+        adminPrivateKeyBytes = null
+        _uiState.update {
+            it.copy(
+                adminSessionActive = false,
+                adminGeneratedToken = null,
+                adminTokenInspection = null,
+                serverLicenses = emptyList(),
+                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
+                    AppScreen.USER_DASHBOARD
+                } else {
+                    AppScreen.ACTIVATION
+                }
+            )
+        }
+    }
+
+    fun revokeDeviceLicenseAndLock(customMessage: String = "تم القفل") {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                val cfg = securityRepo.getForwardingConfig().copy(isForwardingEnabled = false)
+                securityRepo.saveForwardingConfig(cfg)
+                securityRepo.revokeCurrentDeviceLicense()
+            }
+            SmsForwardService.stop(app)
+            SmsWatchdogJobService.cancel(app)
+            _uiState.update {
+                it.copy(
+                    licenseState = LicenseSessionState.Locked,
+                    currentScreen = AppScreen.ACTIVATION,
+                    statusBannerMessage = customMessage
+                )
+            }
+        }
+    }
+
+    fun clearBanner() {
+        _uiState.update { it.copy(statusBannerMessage = null) }
+    }
+
+    override fun onCleared() {
+        securityRepo.wipePrivateKey(adminPrivateKeyBytes)
+        adminPrivateKeyBytes = null
+        super.onCleared()
+    }
+
+    private data class SnapshotBundle(
+        val deviceId: String,
+        val license: LicenseSessionState,
+        val audit: SecurityAuditReport,
+        val perms: PermissionsSnapshot,
+        val oemGuide: OemBackgroundGuide,
+        val sims: List<SimSlotInfo>,
+        val cfg: ForwardingConfig,
+        val cooldown: Long,
+        val hasAlias: Boolean,
+        val flagSecure: Boolean,
+        val backendUrl: String
+    )
+
+    private data class QuadSave<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+}

@@ -1,0 +1,82 @@
+package com.example.sms
+
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import com.example.HisnApplication
+import com.example.data.LicenseSessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Periodic 15-minute OS-persisted watchdog that ensures SmsForwardService stays alive
+ * and drains any queued/retry-scheduled SMS dispatches if the OS terminated the process.
+ */
+class SmsWatchdogJobService : JobService() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onStartJob(params: JobParameters?): Boolean {
+        scope.launch {
+            try {
+                val app = applicationContext as HisnApplication
+                val repo = app.securityRepository
+                val license = repo.evaluateActiveLicense()
+                val config = repo.getForwardingConfig()
+
+                if (license is LicenseSessionState.ActiveUser &&
+                    config.isForwardingEnabled &&
+                    config.isReadyToForward
+                ) {
+                    val started = SmsForwardService.startOrKick(applicationContext)
+                    if (!started) {
+                        SmsDispatcher(applicationContext).drainQueue()
+                    }
+                }
+            } finally {
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
+    override fun onStopJob(params: JobParameters?): Boolean {
+        return true
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val WATCHDOG_JOB_ID = 7741
+
+        fun schedule(context: Context) {
+            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            val existing = scheduler.allPendingJobs.any { it.id == WATCHDOG_JOB_ID }
+            if (existing) return
+
+            val job = JobInfo.Builder(
+                WATCHDOG_JOB_ID,
+                ComponentName(context, SmsWatchdogJobService::class.java)
+            )
+                .setPeriodic(15 * 60 * 1000L)
+                .setPersisted(true)
+                .build()
+
+            runCatching { scheduler.schedule(job) }
+        }
+
+        fun cancel(context: Context) {
+            val scheduler = context.getSystemService(Context.JOB_SCHEDULER_SERVICE) as? JobScheduler ?: return
+            runCatching { scheduler.cancel(WATCHDOG_JOB_ID) }
+        }
+    }
+}

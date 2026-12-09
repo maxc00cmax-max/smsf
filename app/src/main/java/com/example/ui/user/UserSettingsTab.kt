@@ -1,0 +1,1062 @@
+package com.example.ui.user
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.BatteryChargingFull
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.NetworkCheck
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.data.NotificationFormatMode
+import com.example.data.SectionMatchMode
+import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.DiagnosticLevel
+import com.example.sms.InstalledAppInfo
+import com.example.sms.PermissionsHelper
+import com.example.sms.SettingsChangeDiagnostic
+import com.example.sms.SimTestState
+import com.example.ui.MainUiState
+import com.example.ui.components.HisnSwitch
+import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.AmberContainer
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.CrimsonContainer
+import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldContainer
+import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianBorder
+import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.TextMuted
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
+
+@OptIn(ExperimentalLayoutApi::class)
+fun LazyListScope.userSettingsSections(
+    state: MainUiState,
+    onRefreshPermissions: () -> Unit,
+    onLoadInstalledApps: () -> Unit,
+    onAnalyzeSection: (String, SectionMatchMode) -> Unit,
+    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
+    onRunLiveSimTest: (String?, Int?) -> Unit,
+    onDismissDiagnostic: () -> Unit
+) {
+    val diag = state.settingsDiagnostic
+    if (diag != null) {
+        item(key = "settings_diag") {
+            SettingsDiagnosticBanner(diagnostic = diag, onDismiss = onDismissDiagnostic)
+        }
+    }
+
+    item(key = "permissions_section") {
+        CompactPermissionsCard(state = state, onRefreshPermissions = onRefreshPermissions)
+    }
+
+    item(key = "sms_rule_section") {
+        CompactSmsRuleCard(
+            state = state,
+            onAnalyzeSection = onAnalyzeSection,
+            onSaveAndTestSmsRule = onSaveAndTestSmsRule
+        )
+    }
+
+    item(key = "notif_rule_section") {
+        CompactNotificationRuleCard(
+            state = state,
+            onLoadInstalledApps = onLoadInstalledApps,
+            onSaveAndTestNotificationRule = onSaveAndTestNotificationRule
+        )
+    }
+
+    item(key = "target_sim_section") {
+        CompactTargetAndBalanceCard(
+            state = state,
+            onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
+            onRunLiveSimTest = onRunLiveSimTest
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactPermissionsCard(
+    state: MainUiState,
+    onRefreshPermissions: () -> Unit
+) {
+    val context = LocalContext.current
+    val perms = state.permissions
+    val oem = state.oemGuide
+    var expanded by rememberSaveable(perms.allSystemImmunityGranted) {
+        mutableStateOf(!perms.allSystemImmunityGranted)
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onRefreshPermissions()
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(
+            1.dp,
+            if (perms.allSystemImmunityGranted) EmeraldPrimary.copy(alpha = 0.45f) else AmberAccent.copy(alpha = 0.65f)
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(
+                        Icons.Filled.Security,
+                        null,
+                        tint = if (perms.allSystemImmunityGranted) EmeraldPrimary else AmberAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("١. الصلاحيات والخلفية", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "${perms.readinessPercent}%",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = if (perms.allSystemImmunityGranted) EmeraldBright else AmberAccent
+                    )
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { perms.readinessPercent / 100f },
+                color = if (perms.allSystemImmunityGranted) EmeraldPrimary else AmberAccent,
+                trackColor = ObsidianSurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+            )
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        CompactPermChip("قراءة SMS", perms.readSms)
+                        CompactPermChip("استقبال SMS", perms.receiveSms)
+                        CompactPermChip("إرسال SMS", perms.sendSms)
+                        CompactPermChip("الشرائح", perms.readPhoneState)
+                        CompactPermChip("التنبيهات", perms.postNotifications)
+                        CompactPermChip("الستارة", perms.notificationAccessGranted)
+                        CompactPermChip("البطارية", perms.batteryOptimizationIgnored)
+                        CompactPermChip("منع السحب", perms.autoRevokeWhitelisted)
+                    }
+
+                    if (!perms.allSmsCoreGranted || !perms.readPhoneState || !perms.postNotifications) {
+                        Button(
+                            onClick = { permissionLauncher.launch(PermissionsHelper.requiredRuntimePermissions()) },
+                            colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 38.dp)
+                                .testTag("request_all_permissions_button")
+                        ) {
+                            Text("منح صلاحيات الهاتف و SMS", style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+
+                    if (!perms.notificationAccessGranted) {
+                        OutlinedButton(
+                            onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
+                            border = BorderStroke(1.dp, AmberAccent),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 38.dp)
+                                .testTag("grant_notification_access_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text("تفعيل إذن إشعارات الستارة", color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+
+                    if (!perms.batteryOptimizationIgnored || !perms.autoRevokeWhitelisted) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!perms.batteryOptimizationIgnored) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val primary = BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context)
+                                        val ok = runCatching { context.startActivity(primary); true }.getOrDefault(false)
+                                        if (!ok) {
+                                            val fallback = BackgroundImmunityHelper.buildBatteryOptimizationListIntent()
+                                            val ok2 = runCatching { context.startActivity(fallback); true }.getOrDefault(false)
+                                            if (!ok2) runCatching { context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context)) }
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .testTag("battery_exempt_button")
+                                ) {
+                                    Icon(Icons.Filled.BatteryChargingFull, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("قيود البطارية", color = AmberAccent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            }
+                            if (!perms.autoRevokeWhitelisted) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = BackgroundImmunityHelper.buildAutoRevokeWhitelistIntent(context)
+                                        val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+                                        if (!ok) runCatching { context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context)) }
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 38.dp)
+                                        .testTag("auto_revoke_whitelist_button")
+                                ) {
+                                    Icon(Icons.Filled.VerifiedUser, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("منع السحب", color = AmberAccent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedButton(
+                            onClick = { BackgroundImmunityHelper.openOemBackgroundSettings(context) },
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 36.dp)
+                                .testTag("oem_background_settings_button")
+                        ) {
+                            Text("تشغيل تلقائي (${oem.manufacturerDisplay})", color = EmeraldBright, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        OutlinedButton(
+                            onClick = { runCatching { context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context)) } },
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 36.dp)
+                                .testTag("open_app_settings_button")
+                        ) {
+                            Icon(Icons.Filled.Settings, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("إعدادات النظام", color = TextSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactSmsRuleCard(
+    state: MainUiState,
+    onAnalyzeSection: (String, SectionMatchMode) -> Unit,
+    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit
+) {
+    val cfg = state.forwardingConfig
+    var smsEnabled by rememberSaveable(cfg.smsForwardingEnabled) { mutableStateOf(cfg.smsForwardingEnabled) }
+    var sectionInput by rememberSaveable(cfg.sectionName) { mutableStateOf(cfg.sectionName) }
+    var selectedMode by rememberSaveable(cfg.matchMode) { mutableStateOf(cfg.matchMode) }
+    var smsSampleSender by rememberSaveable { mutableStateOf("") }
+    var smsSampleBody by rememberSaveable { mutableStateOf("") }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, if (cfg.isSmsSourceReady) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.FilterAlt, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Text("٢. رسائل SMS", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    VerifiedPill(verified = !cfg.smsForwardingEnabled || cfg.smsRuleVerified)
+                }
+                HisnSwitch(
+                    checked = smsEnabled,
+                    onCheckedChange = { smsEnabled = it },
+                    modifier = Modifier.testTag("sms_source_switch")
+                )
+            }
+
+            if (smsEnabled) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    CompactModeChip("المرسل", selectedMode == SectionMatchMode.SENDER_ONLY) { selectedMode = SectionMatchMode.SENDER_ONLY }
+                    CompactModeChip("المرسل/النص", selectedMode == SectionMatchMode.SENDER_OR_BODY) { selectedMode = SectionMatchMode.SENDER_OR_BODY }
+                    CompactModeChip("كل SMS", selectedMode == SectionMatchMode.ALL_SMS) { selectedMode = SectionMatchMode.ALL_SMS }
+                }
+
+                if (selectedMode != SectionMatchMode.ALL_SMS) {
+                    OutlinedTextField(
+                        value = sectionInput,
+                        onValueChange = { sectionInput = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("section_name_input"),
+                        label = { Text("القسم (VF-Cash)", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { onAnalyzeSection(sectionInput, selectedMode) },
+                                enabled = !state.isAnalyzingInbox && sectionInput.isNotBlank(),
+                                modifier = Modifier.testTag("analyze_section_button")
+                            ) {
+                                if (state.isAnalyzingInbox) {
+                                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = EmeraldBright)
+                                } else {
+                                    Icon(Icons.Filled.Search, "تحليل الصندوق", tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    val analysis = state.sectionAnalysis
+                    AnimatedVisibility(visible = analysis != null) {
+                        if (analysis != null) {
+                            Surface(
+                                color = when {
+                                    analysis.permissionError -> CrimsonContainer
+                                    analysis.found -> EmeraldContainer
+                                    else -> AmberContainer
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("section_analysis_result")
+                            ) {
+                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    when {
+                                        analysis.permissionError ->
+                                            Text("امنح صلاحية SMS أولاً.", color = CrimsonAlert, style = MaterialTheme.typography.bodySmall)
+                                        analysis.found ->
+                                            Text(
+                                                text = "مطابق بالصندوق: ${analysis.matchedCount} (${analysis.primaryMatchedSender ?: sectionInput})",
+                                                color = EmeraldBright,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        else -> {
+                                            Text("لا توجد رسائل لـ (${analysis.query}).", color = AmberAccent, style = MaterialTheme.typography.bodySmall)
+                                            if (analysis.suggestions.isNotEmpty()) {
+                                                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                                                    analysis.suggestions.forEach { sug ->
+                                                        AssistChip(
+                                                            onClick = {
+                                                                sectionInput = sug.senderAddress
+                                                                onAnalyzeSection(sug.senderAddress, selectedMode)
+                                                            },
+                                                            label = { Text("${sug.senderAddress} (${sug.messageCount})", style = MaterialTheme.typography.labelMedium) },
+                                                            colors = AssistChipDefaults.assistChipColors(labelColor = TextPrimary)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = smsSampleSender,
+                            onValueChange = { smsSampleSender = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("مرسل تجريبي", style = MaterialTheme.typography.labelMedium) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = ObsidianBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+                        OutlinedTextField(
+                            value = smsSampleBody,
+                            onValueChange = { smsSampleBody = it },
+                            modifier = Modifier.weight(1f),
+                            label = { Text("نص تجريبي", style = MaterialTheme.typography.labelMedium) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = ObsidianBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { onSaveAndTestSmsRule(smsEnabled, sectionInput, selectedMode, smsSampleSender, smsSampleBody) },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 38.dp)
+                    .testTag("save_section_button")
+            ) {
+                Text(if (smsEnabled) "اختبار وحفظ SMS" else "حفظ إيقاف SMS", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactNotificationRuleCard(
+    state: MainUiState,
+    onLoadInstalledApps: () -> Unit,
+    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit
+) {
+    val context = LocalContext.current
+    val cfg = state.forwardingConfig
+    var notifEnabled by rememberSaveable(cfg.notificationForwardingEnabled) { mutableStateOf(cfg.notificationForwardingEnabled) }
+    var selectedPackages by remember(cfg.notificationPackages) { mutableStateOf(cfg.notificationPackages) }
+    var notifMode by rememberSaveable(cfg.notificationFormatMode) { mutableStateOf(cfg.notificationFormatMode) }
+    var notifPattern by rememberSaveable(cfg.notificationPattern) { mutableStateOf(cfg.notificationPattern) }
+    var notifSampleTitle by rememberSaveable { mutableStateOf("") }
+    var notifSampleBody by rememberSaveable { mutableStateOf("") }
+    var showAppsPicker by remember { mutableStateOf(false) }
+
+    if (showAppsPicker) {
+        InstalledAppsPickerDialog(
+            apps = state.installedApps,
+            isLoading = state.isLoadingApps,
+            initialSelected = selectedPackages,
+            onDismiss = { showAppsPicker = false },
+            onConfirm = { picked ->
+                selectedPackages = picked
+                showAppsPicker = false
+            }
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, if (cfg.isNotificationSourceReady) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Filled.NotificationsActive, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Text("٣. إشعارات التطبيقات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified)
+                }
+                HisnSwitch(
+                    checked = notifEnabled,
+                    onCheckedChange = { notifEnabled = it },
+                    modifier = Modifier.testTag("notif_source_switch")
+                )
+            }
+
+            if (notifEnabled) {
+                if (!state.permissions.notificationAccessGranted) {
+                    OutlinedButton(
+                        onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
+                        border = BorderStroke(1.dp, AmberAccent),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 36.dp)
+                    ) {
+                        Text("منح إذن قراءة إشعارات الستارة", color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onLoadInstalledApps()
+                        showAppsPicker = true
+                    },
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 38.dp)
+                        .testTag("pick_apps_button")
+                ) {
+                    Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = if (selectedPackages.isEmpty()) "اختيار التطبيقات" else "التطبيقات (${selectedPackages.size})",
+                        color = EmeraldBright,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+
+                if (selectedPackages.isNotEmpty()) {
+                    val labelByPkg = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.appLabel } }
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        selectedPackages.forEach { pkg ->
+                            AssistChip(
+                                onClick = { selectedPackages = selectedPackages - pkg },
+                                label = { Text("${labelByPkg[pkg] ?: pkg.substringAfterLast('.')} ✕", style = MaterialTheme.typography.labelMedium) },
+                                colors = AssistChipDefaults.assistChipColors(containerColor = EmeraldContainer, labelColor = EmeraldBright)
+                            )
+                        }
+                    }
+                }
+
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    CompactModeChip("الكل", notifMode == NotificationFormatMode.ALL_FROM_APP) { notifMode = NotificationFormatMode.ALL_FROM_APP }
+                    CompactModeChip("كلمات", notifMode == NotificationFormatMode.CONTAINS_KEYWORD) { notifMode = NotificationFormatMode.CONTAINS_KEYWORD }
+                    CompactModeChip("Regex", notifMode == NotificationFormatMode.REGEX_PATTERN) { notifMode = NotificationFormatMode.REGEX_PATTERN }
+                }
+
+                if (notifMode != NotificationFormatMode.ALL_FROM_APP) {
+                    OutlinedTextField(
+                        value = notifPattern,
+                        onValueChange = { notifPattern = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("notif_pattern_input"),
+                        label = {
+                            Text(
+                                text = if (notifMode == NotificationFormatMode.REGEX_PATTERN) "Regex (\\d{4,6}|تحويل)" else "كلمات الصيغة (افصل بـ | )",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = EmeraldPrimary,
+                            unfocusedBorderColor = ObsidianBorder,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        )
+                    )
+
+                    if (state.recentNotifications.isNotEmpty()) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            state.recentNotifications.take(3).forEach { prev ->
+                                AssistChip(
+                                    onClick = {
+                                        notifSampleTitle = prev.title
+                                        notifSampleBody = prev.body
+                                        if (prev.packageName !in selectedPackages) selectedPackages = selectedPackages + prev.packageName
+                                    },
+                                    label = {
+                                        Text(
+                                            text = "${prev.appLabel}: ${prev.title.ifBlank { prev.body }}",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = AssistChipDefaults.assistChipColors(containerColor = ObsidianSurfaceElevated, labelColor = TextPrimary)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = notifSampleTitle,
+                            onValueChange = { notifSampleTitle = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("notif_sample_title_input"),
+                            label = { Text("عنوان اختباري", style = MaterialTheme.typography.labelMedium) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = ObsidianBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+                        OutlinedTextField(
+                            value = notifSampleBody,
+                            onValueChange = { notifSampleBody = it },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("notif_sample_body_input"),
+                            label = { Text("نص اختباري", style = MaterialTheme.typography.labelMedium) },
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodySmall,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = EmeraldPrimary,
+                                unfocusedBorderColor = ObsidianBorder,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary
+                            )
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = {
+                    onSaveAndTestNotificationRule(notifEnabled, selectedPackages, notifMode, notifPattern, notifSampleTitle, notifSampleBody)
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 38.dp)
+                    .testTag("save_notif_rule_button")
+            ) {
+                Text(if (notifEnabled) "اختبار وحفظ الإشعارات" else "حفظ إيقاف الإشعارات", style = MaterialTheme.typography.labelLarge)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactTargetAndBalanceCard(
+    state: MainUiState,
+    onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
+    onRunLiveSimTest: (String?, Int?) -> Unit
+) {
+    val cfg = state.forwardingConfig
+    val simTest = state.simTestOutcome
+    var targetPhoneInput by rememberSaveable(cfg.targetPhoneNumber) { mutableStateOf(cfg.targetPhoneNumber) }
+    var selectedSubId by rememberSaveable(cfg.preferredSubscriptionId) { mutableIntStateOf(cfg.preferredSubscriptionId) }
+    var includeHeader by rememberSaveable(cfg.includeSenderHeader) { mutableStateOf(cfg.includeSenderHeader) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, if (cfg.targetVerified) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.PhoneAndroid, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Text("٤. الرقم والشريحة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                VerifiedPill(verified = cfg.targetVerified)
+            }
+
+            OutlinedTextField(
+                value = targetPhoneInput,
+                onValueChange = { targetPhoneInput = it },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("target_phone_input"),
+                label = { Text("رقم الاستلام", style = MaterialTheme.typography.bodySmall) },
+                placeholder = { Text("01012345678", style = MaterialTheme.typography.bodySmall) },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyMedium,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EmeraldPrimary,
+                    unfocusedBorderColor = ObsidianBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            if (state.activeSims.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    CompactModeChip("تلقائي", selectedSubId == -1) { selectedSubId = -1 }
+                    state.activeSims.forEach { sim ->
+                        CompactModeChip("SIM ${sim.slotIndex}: ${sim.displayName}", selectedSubId == sim.subscriptionId) {
+                            selectedSubId = sim.subscriptionId
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("إرفاق اسم المصدر", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                HisnSwitch(checked = includeHeader, onCheckedChange = { includeHeader = it })
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = { onSaveTargetPhoneAndSim(targetPhoneInput, selectedSubId, includeHeader) },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("save_target_phone_button")
+                ) {
+                    Text("اختبار وحفظ", style = MaterialTheme.typography.labelLarge)
+                }
+
+                OutlinedButton(
+                    onClick = { onRunLiveSimTest(targetPhoneInput, selectedSubId) },
+                    enabled = simTest.state != SimTestState.SENDING,
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 38.dp)
+                        .testTag("run_sim_test_button")
+                ) {
+                    if (simTest.state == SimTestState.SENDING) {
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = EmeraldBright)
+                        Spacer(Modifier.width(4.dp))
+                        Text("جاري الفحص", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                    } else {
+                        Icon(Icons.Filled.Send, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("فحص الرصيد", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = simTest.state != SimTestState.IDLE) {
+                val (bg, border, iconColor, icon) = when (simTest.state) {
+                    SimTestState.SENT_OK, SimTestState.DELIVERED_OK ->
+                        QuadResult(EmeraldContainer, EmeraldPrimary, EmeraldBright, Icons.Filled.CheckCircle)
+                    SimTestState.FAILED ->
+                        QuadResult(CrimsonContainer, CrimsonAlert, CrimsonAlert, Icons.Filled.Error)
+                    else ->
+                        QuadResult(AmberContainer, AmberAccent, AmberAccent, Icons.Filled.NetworkCheck)
+                }
+                Surface(
+                    color = bg,
+                    border = BorderStroke(1.dp, border.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sim_test_result_card")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(icon, null, tint = iconColor, modifier = Modifier.size(15.dp))
+                        Text(text = simTest.messageArabic, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InstalledAppsPickerDialog(
+    apps: List<InstalledAppInfo>,
+    isLoading: Boolean,
+    initialSelected: Set<String>,
+    onDismiss: () -> Unit,
+    onConfirm: (Set<String>) -> Unit
+) {
+    var query by remember { mutableStateOf("") }
+    var tempSelected by remember(initialSelected) { mutableStateOf(initialSelected) }
+    val filtered = remember(apps, query) {
+        if (query.isBlank()) apps
+        else {
+            val q = query.trim().lowercase()
+            apps.filter { it.appLabel.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        title = { Text("اختر التطبيقات", style = MaterialTheme.typography.titleMedium, color = TextPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = { Text("بحث...", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EmeraldPrimary,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+                if (isLoading) {
+                    Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), color = EmeraldPrimary)
+                    }
+                } else {
+                    LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
+                        items(filtered, key = { it.packageName }) { app ->
+                            val checked = app.packageName in tempSelected
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        tempSelected = if (checked) tempSelected - app.packageName else tempSelected + app.packageName
+                                    }
+                                    .padding(vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(
+                                    checked = checked,
+                                    onCheckedChange = {
+                                        tempSelected = if (checked) tempSelected - app.packageName else tempSelected + app.packageName
+                                    },
+                                    colors = CheckboxDefaults.colors(checkedColor = EmeraldPrimary)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(app.appLabel, style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(app.packageName, style = MaterialTheme.typography.labelMedium, color = TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(tempSelected) },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg)
+            ) {
+                Text("اعتماد (${tempSelected.size})", style = MaterialTheme.typography.labelLarge)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("إلغاء", color = TextSecondary)
+            }
+        }
+    )
+}
+
+@Composable
+private fun VerifiedPill(verified: Boolean) {
+    Surface(
+        color = if (verified) EmeraldContainer else AmberContainer,
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Text(
+            text = if (verified) "مُختبر ✓" else "يحتاج اختبار",
+            style = MaterialTheme.typography.labelMedium,
+            color = if (verified) EmeraldBright else AmberAccent,
+            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+        )
+    }
+}
+
+@Composable
+private fun SettingsDiagnosticBanner(
+    diagnostic: SettingsChangeDiagnostic,
+    onDismiss: () -> Unit
+) {
+    val (bg, border, accent, icon) = when (diagnostic.level) {
+        DiagnosticLevel.SUCCESS -> DiagnosticStyle(EmeraldContainer, EmeraldPrimary, EmeraldBright, Icons.Filled.CheckCircle)
+        DiagnosticLevel.WARNING -> DiagnosticStyle(AmberContainer, AmberAccent, AmberAccent, Icons.Filled.Warning)
+        DiagnosticLevel.FAILED -> DiagnosticStyle(CrimsonContainer, CrimsonAlert, CrimsonAlert, Icons.Filled.Error)
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = bg),
+        border = BorderStroke(1.dp, border),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_diagnostic_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(icon, null, tint = accent, modifier = Modifier.size(16.dp))
+                    Text(diagnostic.actionTitle, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(14.dp))
+                }
+            }
+            Text(diagnostic.summaryArabic, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+            diagnostic.details.forEach { detail ->
+                Text("• $detail", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactPermChip(label: String, granted: Boolean) {
+    Surface(
+        color = if (granted) EmeraldContainer else CrimsonContainer,
+        border = BorderStroke(1.dp, if (granted) EmeraldPrimary.copy(alpha = 0.65f) else CrimsonAlert.copy(alpha = 0.65f)),
+        shape = RoundedCornerShape(6.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Icon(
+                imageVector = if (granted) Icons.Filled.CheckCircle else Icons.Filled.Warning,
+                contentDescription = null,
+                tint = if (granted) EmeraldBright else CrimsonAlert,
+                modifier = Modifier.size(11.dp)
+            )
+            Text(text = label, style = MaterialTheme.typography.labelMedium, color = TextPrimary)
+        }
+    }
+}
+
+@Composable
+private fun CompactModeChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+        colors = FilterChipDefaults.filterChipColors(
+            selectedContainerColor = EmeraldContainer,
+            selectedLabelColor = EmeraldBright,
+            containerColor = ObsidianSurfaceElevated,
+            labelColor = TextSecondary
+        )
+    )
+}
+
+private data class DiagnosticStyle(
+    val bg: androidx.compose.ui.graphics.Color,
+    val border: androidx.compose.ui.graphics.Color,
+    val accent: androidx.compose.ui.graphics.Color,
+    val icon: androidx.compose.ui.graphics.vector.ImageVector
+)
+
+private data class QuadResult<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)

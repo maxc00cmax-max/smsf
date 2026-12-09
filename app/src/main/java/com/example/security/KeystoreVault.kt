@@ -1,0 +1,150 @@
+package com.example.security
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Build
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyStore
+import java.security.MessageDigest
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+interface VaultStore {
+    fun putString(key: String, value: String)
+    fun getString(key: String): String?
+    fun putLong(key: String, value: Long)
+    fun getLong(key: String, defaultValue: Long = 0L): Long
+    fun putInt(key: String, value: Int)
+    fun getInt(key: String, defaultValue: Int = 0): Int
+    fun putBoolean(key: String, value: Boolean)
+    fun getBoolean(key: String, defaultValue: Boolean = false): Boolean
+    fun remove(key: String)
+}
+
+class KeystoreVault(context: Context) : VaultStore {
+
+    private val prefs: SharedPreferences =
+        context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val lock = Any()
+
+    fun isHardwareKeystoreAvailable(): Boolean {
+        return runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+            ks.load(null)
+            getOrCreateSecretKey(ks) != null
+        }.getOrDefault(false)
+    }
+
+    override fun putString(key: String, value: String) {
+        synchronized(lock) {
+            runCatching {
+                val encrypted = encryptBytes(value.toByteArray(Charsets.UTF_8), key)
+                prefs.edit().putString(obfuscateKey(key), encrypted).apply()
+            }
+        }
+    }
+
+    override fun getString(key: String): String? {
+        synchronized(lock) {
+            val stored = prefs.getString(obfuscateKey(key), null) ?: return null
+            return runCatching {
+                String(decryptBytes(stored, key), Charsets.UTF_8)
+            }.getOrNull()
+        }
+    }
+
+    override fun putLong(key: String, value: Long) = putString(key, value.toString())
+
+    override fun getLong(key: String, defaultValue: Long): Long =
+        getString(key)?.toLongOrNull() ?: defaultValue
+
+    override fun putInt(key: String, value: Int) = putString(key, value.toString())
+
+    override fun getInt(key: String, defaultValue: Int): Int =
+        getString(key)?.toIntOrNull() ?: defaultValue
+
+    override fun putBoolean(key: String, value: Boolean) = putString(key, if (value) "1" else "0")
+
+    override fun getBoolean(key: String, defaultValue: Boolean): Boolean {
+        val v = getString(key) ?: return defaultValue
+        return v == "1"
+    }
+
+    override fun remove(key: String) {
+        synchronized(lock) {
+            prefs.edit().remove(obfuscateKey(key)).apply()
+        }
+    }
+
+    private fun obfuscateKey(key: String): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(("vault_k_$key").toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(hash.copyOf(16), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+    }
+
+    private fun resolveSecretKey(): SecretKey {
+        runCatching {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+            ks.load(null)
+            getOrCreateSecretKey(ks)?.let { return it }
+        }
+        // Device-bound AES fallback strictly when AndroidKeyStore daemon is unavailable
+        val raw = MessageDigest.getInstance("SHA-256")
+            .digest(("hisn_vault_fallback_${Build.MODEL}_${Build.BOARD}").toByteArray(Charsets.UTF_8))
+        return SecretKeySpec(raw, "AES")
+    }
+
+    private fun getOrCreateSecretKey(keyStore: KeyStore): SecretKey? {
+        val existing = runCatching { keyStore.getKey(KEY_ALIAS, null) as? SecretKey }.getOrNull()
+        if (existing != null) return existing
+        val keyGenerator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        val spec = KeyGenParameterSpec.Builder(
+            KEY_ALIAS,
+            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+        )
+            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+            .setKeySize(256)
+            .setRandomizedEncryptionRequired(true)
+            .build()
+        keyGenerator.init(spec)
+        return keyGenerator.generateKey()
+    }
+
+    private fun encryptBytes(plain: ByteArray, aadKey: String): String {
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, resolveSecretKey())
+        cipher.updateAAD(aadKey.toByteArray(Charsets.UTF_8))
+        val iv = cipher.iv
+        val ct = cipher.doFinal(plain)
+        val packed = ByteArray(1 + iv.size + ct.size)
+        packed[0] = iv.size.toByte()
+        System.arraycopy(iv, 0, packed, 1, iv.size)
+        System.arraycopy(ct, 0, packed, 1 + iv.size, ct.size)
+        return Base64.encodeToString(packed, Base64.NO_WRAP)
+    }
+
+    private fun decryptBytes(encoded: String, aadKey: String): ByteArray {
+        val packed = Base64.decode(encoded, Base64.NO_WRAP)
+        val ivLen = packed[0].toInt() and 0xFF
+        val iv = packed.copyOfRange(1, 1 + ivLen)
+        val ct = packed.copyOfRange(1 + ivLen, packed.size)
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.DECRYPT_MODE, resolveSecretKey(), GCMParameterSpec(128, iv))
+        cipher.updateAAD(aadKey.toByteArray(Charsets.UTF_8))
+        return cipher.doFinal(ct)
+    }
+
+    companion object {
+        private const val PREFS_NAME = "hisn_secure_vault_v1"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val KEY_ALIAS = "hisn_master_aes_v1"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+    }
+}

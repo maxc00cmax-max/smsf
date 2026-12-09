@@ -1,0 +1,59 @@
+{
+  "entities": {
+    "SupportConfig": {
+      "title": "SupportConfig",
+      "description": "Server-managed Telegram support button configuration delivered via Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "telegramUrl": { "type": "string" },
+        "buttonTitle": { "type": "string" },
+        "helperMessage": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["telegramUrl", "buttonTitle", "enabled", "updatedAtMs"]
+    },
+    "ServerLicense": {
+      "title": "ServerLicense",
+      "description": "Server-only license record keyed by SHA-256 token hash.",
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "targetDeviceId": { "type": "string" },
+        "deviceBound": { "type": "boolean" },
+        "tokenHash": { "type": "string" },
+        "tokenPreview": { "type": "string" },
+        "durationLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "expiresAtMs": { "type": "integer" },
+        "boundDeviceId": { "type": "string" },
+        "createdAtMs": { "type": "integer" },
+        "updatedAtMs": { "type": "integer" }
+      },
+      "required": ["label", "targetDeviceId", "deviceBound", "tokenHash", "durationLabel", "status", "expiresAtMs", "createdAtMs", "updatedAtMs"]
+    },
+    "ReplayNonce": {
+      "title": "ReplayNonce",
+      "description": "Anti-replay nonce record preventing admin signed-request replay attacks.",
+      "type": "object",
+      "properties": {
+        "expiresAtMs": { "type": "integer" }
+      },
+      "required": ["expiresAtMs"]
+    }
+  },
+  "firestore": {
+    "/app_config/{docId}": {
+      "schema": { "$ref": "#/entities/SupportConfig" },
+      "description": "Server-only singleton support config under 'support'."
+    },
+    "/licenses/{licenseHash}": {
+      "schema": { "$ref": "#/entities/ServerLicense" },
+      "description": "Server-only licenses keyed by SHA-256 hash."
+    },
+    "/replay_nonces/{nonce}": {
+      "schema": { "$ref": "#/entities/ReplayNonce" },
+      "description": "Server-only anti-replay nonces."
+    }
+  }
+}

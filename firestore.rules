@@ -1,0 +1,11 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Zero-Trust Lockdown: Direct client Firestore SDK reads/writes are 100% disabled.
+    // All server operations go strictly through the Firebase Cloud Functions Admin SDK
+    // authenticated via ECDSA P-256 signatures (no Gmail required).
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

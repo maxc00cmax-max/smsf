@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">حصن الرسائل</string>
+    <string name="notification_channel_id">hisn_sms_forwarder_channel</string>
+    <string name="notification_channel_name">خدمة التوجيه 24/7</string>
+    <string name="notification_channel_desc">تشغيل مستمر بالخلفية</string>
+    <string name="service_notification_title">حصن الرسائل نشط</string>
+    <string name="service_notification_text_section">مراقبة (%1$s) ← %2$s</string>
+    <string name="service_notification_text_all">تحويل كل SMS ← %1$s</string>
+    <string name="service_notification_text_notif">إشعارات (%1$d تطبيق) ← %2$s</string>
+    <string name="service_notification_text_paused">الخدمة متوقفة</string>
+    <string name="service_notification_locked">الترخيص متوقف</string>
+    <string name="forwarded_prefix_section">[%1$s | %2$s]\n%3$s</string>
+    <string name="forwarded_prefix_sim">[%1$s | %2$s | %3$s]\n%4$s</string>
+    <string name="alert_channel_id">hisn_sms_alerts_channel</string>
+    <string name="alert_channel_name">تنبيهات فشل الإرسال</string>
+    <string name="alert_channel_desc">تنبيه فوري بالصوت والاهتزاز</string>
+    <string name="notif_listener_label">حصن الرسائل - قراءة الإشعارات</string>
+</resources>

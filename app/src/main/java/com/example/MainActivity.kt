@@ -1,0 +1,91 @@
+package com.example
+
+import android.graphics.Color
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.ui.AppScreen
+import com.example.ui.MainViewModel
+import com.example.ui.activation.ActivationScreen
+import com.example.ui.admin.AdminDashboardScreen
+import com.example.ui.theme.HisnSmsTheme
+import com.example.ui.user.UserDashboardScreen
+
+class MainActivity : ComponentActivity() {
+
+    private val viewModel: MainViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
+        setContent {
+            HisnSmsTheme {
+                val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                val dispatches by viewModel.recentDispatches.collectAsStateWithLifecycle()
+                val successCount by viewModel.successCount.collectAsStateWithLifecycle()
+                val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
+
+                when (uiState.currentScreen) {
+                    AppScreen.ACTIVATION -> ActivationScreen(
+                        state = uiState,
+                        onInputChange = viewModel::updateActivationInput,
+                        onSubmit = viewModel::submitActivation
+                    )
+
+                    AppScreen.USER_DASHBOARD -> UserDashboardScreen(
+                        state = uiState,
+                        dispatches = dispatches,
+                        successCount = successCount,
+                        pendingCount = pendingCount,
+                        onRefreshPermissions = viewModel::refreshSystemState,
+                        onLoadInstalledApps = viewModel::loadInstalledApps,
+                        onAnalyzeSection = viewModel::analyzeSectionInInbox,
+                        onSaveAndTestSmsRule = viewModel::saveAndTestSmsRule,
+                        onSaveAndTestNotificationRule = viewModel::saveAndTestNotificationRule,
+                        onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
+                        onToggleForwarding = viewModel::toggleForwardingService,
+                        onRunLiveSimTest = viewModel::runLiveSimTest,
+                        onDismissUrgentAlert = viewModel::dismissUrgentAlert,
+                        onDismissSettingsDiagnostic = viewModel::clearSettingsDiagnostic,
+                        onRetryDispatch = viewModel::retryDispatch,
+                        onClearHistory = viewModel::clearDispatchHistory,
+                        onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
+                        onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
+                        onBannerShown = viewModel::clearBanner
+                    )
+
+                    AppScreen.ADMIN_DASHBOARD -> AdminDashboardScreen(
+                        state = uiState,
+                        onGenerateToken = viewModel::generateTokenAsAdmin,
+                        onInspectToken = viewModel::inspectTokenAsAdmin,
+                        onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
+                        onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,
+                        onSaveCloudBackendUrl = viewModel::saveCloudBackendUrlAsAdmin,
+                        onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
+                        onSaveAdminAlias = viewModel::saveLocalAdminAlias,
+                        onClearAdminAlias = viewModel::clearLocalAdminAlias,
+                        onToggleScreenProtection = viewModel::setScreenCaptureProtection,
+                        onRefreshAudit = viewModel::refreshSystemState,
+                        onOpenUserPreview = viewModel::navigateToUserPreviewFromAdmin,
+                        onLogout = viewModel::lockAndLogout,
+                        onBannerShown = viewModel::clearBanner
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        viewModel.refreshSystemState()
+        viewModel.syncSupportAndLicenseWithServer()
+    }
+}
