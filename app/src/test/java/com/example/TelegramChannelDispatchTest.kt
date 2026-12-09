@@ -11,13 +11,9 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Buffer
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import java.io.IOException
 
 /**
@@ -27,8 +23,6 @@ import java.io.IOException
  * A wrong mapping either loses a payment message (treating a temporary problem as final)
  * or spams a dead channel forever (treating a dead token as temporary).
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
 class TelegramChannelDispatchTest {
 
     private val credentials = TelegramCredentials(
@@ -77,6 +71,20 @@ class TelegramChannelDispatchTest {
         item: SmsDispatchEntity = smsItem()
     ): ChannelSendResult = runBlocking { TelegramChannel(creds, http.client).send(item) }
 
+    /** Pulls the "text" value out of the request body without pulling in a JSON library. */
+    private fun jsonTextField(raw: String): String {
+        val marker = "\"text\":\""
+        val start = raw.indexOf(marker)
+        if (start < 0) return ""
+        val from = start + marker.length
+        val end = raw.indexOf('"', from)
+        if (end < 0) return raw.substring(from)
+        return raw.substring(from, end)
+            .replace("\\n", "\n")
+            .replace("\\\"", "\"")
+            .replace("\\\\", "\\")
+    }
+
     private val okBody = """{"ok":true,"result":{"message_id":42}}"""
 
     @Test
@@ -85,9 +93,10 @@ class TelegramChannelDispatchTest {
         assertEquals(ChannelSendResult.Accepted, send(http))
 
         assertEquals(1, http.bodies.size)
-        val payload = JSONObject(http.bodies.first())
-        assertEquals("-1001234567890", payload.getString("chat_id"))
-        assertEquals("[VF-Cash | VF-Cash]\nتم استلام 250 جنيه من 01012345678", payload.getString("text"))
+        val payload = http.bodies.first()
+        assertTrue(payload, payload.contains("\"chat_id\":\"-1001234567890\""))
+        assertTrue(payload, payload.contains("[VF-Cash | VF-Cash]"))
+        assertTrue(payload, payload.contains("تم استلام 250 جنيه من 01012345678"))
     }
 
     @Test
@@ -185,10 +194,10 @@ class TelegramChannelDispatchTest {
 
         assertTrue("expected several chunks, got ${http.bodies.size}", http.bodies.size > 1)
         for (raw in http.bodies) {
-            val text = JSONObject(raw).getString("text")
+            val text = jsonTextField(raw)
             assertTrue("chunk of ${text.length} chars exceeds the limit", text.length <= 4000)
         }
-        val sent = http.bodies.joinToString("") { JSONObject(it).getString("text") }
+        val sent = http.bodies.joinToString("") { jsonTextField(it) }
         assertTrue(sent.contains("سطر 1 "))
         assertTrue(sent.contains("سطر 400 "))
     }

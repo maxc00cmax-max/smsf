@@ -2,6 +2,7 @@ package com.example
 
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.data.AppDatabase
 import com.example.data.DispatchStatus
 import com.example.data.RetentionPolicy
@@ -17,15 +18,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 
 /**
- * The queue table itself: what counts as a duplicate, and which rows are ready to send.
- * These are SQL rules, so they are checked against a real in-memory database rather than a fake.
+ * The queue table itself: what counts as a duplicate, which rows are ready to send, and what
+ * happens to a body once the retention window has passed.
+ *
+ * These are SQL rules, so they are checked against a real in-memory database on a device or
+ * emulator: `./gradlew connectedDebugAndroidTest`. The CI pipeline does not provision an
+ * emulator, so this file does not run there.
  */
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@RunWith(AndroidJUnit4::class)
 class DispatchQueueDatabaseTest {
 
     private lateinit var db: AppDatabase

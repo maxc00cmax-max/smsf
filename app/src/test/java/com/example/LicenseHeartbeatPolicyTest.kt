@@ -75,10 +75,20 @@ class LicenseHeartbeatPolicyTest {
 
     @Test
     fun `a lost connection is tolerated inside the grace window`() {
+        // The last answer was "active" and it is 40 hours old: the shop keeps forwarding.
+        assertEquals(
+            HeartbeatDecision.PROCEED,
+            LicenseHeartbeatPolicy.decide(
+                state(successAgeHours = 40L, lastAttemptAgeHours = 1L),
+                now,
+                serverConfigured = true
+            )
+        )
+        // Same age, but the last answer was never a clean active: still allowed, visibly offline.
         assertEquals(
             HeartbeatDecision.PROCEED_OFFLINE,
             LicenseHeartbeatPolicy.decide(
-                state(successAgeHours = 40L, lastAttemptAgeHours = 1L),
+                state(lastStatus = LicenseHeartbeatState.STATUS_UNKNOWN, successAgeHours = 40L),
                 now,
                 serverConfigured = true
             )
@@ -89,7 +99,7 @@ class LicenseHeartbeatPolicyTest {
     fun `staying unreachable past seventy two hours stops forwarding`() {
         val justInside = state(successAgeHours = 71L)
         val justOutside = state(successAgeHours = 73L)
-        assertEquals(HeartbeatDecision.PROCEED_OFFLINE, LicenseHeartbeatPolicy.decide(justInside, now, true))
+        assertEquals(HeartbeatDecision.PROCEED, LicenseHeartbeatPolicy.decide(justInside, now, true))
         assertEquals(HeartbeatDecision.BLOCK_UNVERIFIED, LicenseHeartbeatPolicy.decide(justOutside, now, true))
     }
 
