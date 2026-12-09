@@ -105,5 +105,7 @@ to print the exact payload first.
   `@firebase/rules-unit-testing` package, which the repo does not install yet.
   Until that is wired up, run the rules tests by hand:
   `firebase emulators:exec --only firestore "node --test firestore.test.js"`.
-- The release build (`assembleRelease`) is not built in CI because it needs the
-  upload keystore and its passwords.
+- The release build (`assembleRelease`) is not part of this pipeline. It needs
+  the upload keystore, so it runs from the separate manual `Release build`
+  workflow, which signs with the repository secrets and verifies the certificate
+  fingerprint before uploading the APK. See `docs/release-signing.md`.

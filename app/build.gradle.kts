@@ -29,10 +29,12 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
+      // Real release builds take the keystore and its passwords from the environment
+      // (locally) or from repository secrets (CI). See docs/release-signing.md.
       val keystorePath = System.getenv("KEYSTORE_PATH") ?: "$rootDir/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
