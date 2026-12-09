@@ -15,18 +15,18 @@ abstract class AppDatabase : RoomDatabase() {
 
     companion object {
         @Volatile
-        private var INSTANCE: AppDatabase? = null
+        private var instance: AppDatabase? = null
 
         fun getInstance(context: Context): AppDatabase {
-            return INSTANCE ?: synchronized(this) {
-                INSTANCE ?: Room.databaseBuilder(
+            return instance ?: synchronized(this) {
+                instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
                     "hisn_sms_vault.db"
                 )
                     .fallbackToDestructiveMigration(true)
                     .build()
-                    .also { INSTANCE = it }
+                    .also { instance = it }
             }
         }
     }

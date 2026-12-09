@@ -1,0 +1,23 @@
+# Secret scanning configuration (gitleaks 8.21).
+#
+# The default ruleset is kept as-is: no custom rules and no disabled rules. The
+# two exemptions below cover things that are provably not secrets. Anything else
+# that looks like a credential still fails the scan.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Unit and function tests use intentionally fake tokens and keys."
+paths = [
+  '''functions/(telegram|channelApi)\.test\.js''',
+  '''app/src/test/.*\.kt''',
+]
+
+# The generic-api-key heuristic fires on any "name = value" pair whose name
+# contains key/secret/token, so it needs one project-specific exemption: the
+# byte-length constant minPrivateKeyBytes. Every other rule keeps running.
+[[rules]]
+id = "generic-api-key"
+[rules.allowlist]
+regexTarget = "match"
+regexes = ['''minPrivateKeyBytes''']

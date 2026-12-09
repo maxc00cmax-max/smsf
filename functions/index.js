@@ -100,7 +100,7 @@ function isValidTelegramUrl(url) {
   if (url.length > 200 || url.includes("..") || url.slice(8).includes("//")) {
     return false;
   }
-  return /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_/+\-]{2,120}$/.test(url);
+  return /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_/+-]{2,120}$/.test(url);
 }
 
 async function readSupportConfig() {

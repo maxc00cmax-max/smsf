@@ -1,0 +1,47 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{kt,kts}]
+ktlint_code_style = intellij_idea
+max_line_length = 160
+ij_kotlin_allow_trailing_comma = true
+ij_kotlin_allow_trailing_comma_on_call_site = true
+# Compose UI entry points are PascalCase by convention.
+ktlint_function_naming_ignore_when_annotated_with = Composable
+# Rules that only re-wrap code the project already writes this way. They add churn
+# without catching defects, so they stay off until the codebase is formatted in one pass.
+ktlint_standard_trailing-comma-on-call-site = disabled
+ktlint_standard_trailing-comma-on-declaration-site = disabled
+ktlint_standard_multiline-expression-wrapping = disabled
+ktlint_standard_function-signature = disabled
+ktlint_standard_argument-list-wrapping = disabled
+ktlint_standard_chain-method-continuation = disabled
+ktlint_standard_class-signature = disabled
+ktlint_standard_no-empty-first-line-in-class-body = disabled
+ktlint_standard_blank-line-before-declaration = disabled
+ktlint_standard_function-expression-body = disabled
+ktlint_standard_function-literal = disabled
+ktlint_standard_statement-wrapping = disabled
+ktlint_standard_condition-wrapping = disabled
+ktlint_standard_multiline-if-else = disabled
+ktlint_standard_if-else-wrapping = disabled
+ktlint_standard_binary-expression-wrapping = disabled
+ktlint_standard_parameter-list-wrapping = disabled
+ktlint_standard_parameter-wrapping = disabled
+ktlint_standard_wrapping = disabled
+ktlint_standard_annotation = disabled
+ktlint_standard_comment-wrapping = disabled
+ktlint_standard_property-wrapping = disabled
+ktlint_standard_enum-wrapping = disabled
+ktlint_standard_string-template-indent = disabled
+
+# Gradle Kotlin DSL files follow the Gradle convention of 2-space indentation.
+[*.kts]
+indent_size = 2

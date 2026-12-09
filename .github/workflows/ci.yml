@@ -1,0 +1,159 @@
+name: CI
+
+# Every branch is checked, so a feature branch is verified before anyone merges it.
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+jobs:
+  static-analysis:
+    name: static analysis (ktlint, detekt)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: quality-tools-${{ hashFiles('scripts/quality.sh') }}
+      - name: ktlint and detekt
+        run: ./scripts/quality.sh ktlint detekt
+      - name: Upload detekt SARIF
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: detekt-sarif
+          path: build/detekt.sarif
+          if-no-files-found: ignore
+
+  secret-scan:
+    name: secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/cache@v4
+        with:
+          path: .tools
+          key: quality-tools-${{ hashFiles('scripts/quality.sh') }}
+      - name: gitleaks
+        run: ./scripts/quality.sh secrets
+
+  functions:
+    name: cloud functions (lint, tests, audit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: functions
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - name: Dependency audit
+        run: npm audit --audit-level=high --omit=dev
+
+  android:
+    name: android build, unit tests, coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Create debug keystore
+        # The repository does not commit a keystore, and the debug build type
+        # points at ./debug.keystore, so CI generates a throwaway one.
+        run: |
+          keytool -genkeypair -v -keystore debug.keystore \
+            -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+      - name: Unit tests with coverage
+        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest jacocoTestReport
+      - name: Where the compiled classes landed
+        if: always()
+        run: find app/build -name '*.class' | sed 's|/[^/]*\.class$||' | sort -u | head -20
+      - name: Enforce coverage floor
+        run: node scripts/check-coverage.mjs
+      - name: Assemble debug APK
+        run: ./gradlew --no-daemon --stacktrace assembleDebug
+      - name: Upload test and coverage reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-reports
+          path: |
+            app/build/reports/tests/
+            app/build/reports/jacoco/
+          if-no-files-found: ignore
+
+  android-lint:
+    name: android lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: lintDebug
+        run: ./gradlew --no-daemon --stacktrace lintDebug
+      - name: Upload lint report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-report
+          path: |
+            app/build/reports/lint-results-debug.html
+            app/build/reports/lint-results-debug.sarif
+            app/build/reports/lint-results-debug.xml
+          if-no-files-found: ignore
+
+  # One required check for branch protection: it fails unless every gate above passed.
+  ci-required:
+    name: ci-required
+    if: always()
+    needs: [static-analysis, secret-scan, functions, android, android-lint]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check every gate
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          echo "gate results: $RESULTS"
+          if echo "$RESULTS" | grep -Eq 'failure|cancelled'; then
+            echo "::error::At least one required gate failed."
+            exit 1
+          fi
+          echo "All required gates passed."

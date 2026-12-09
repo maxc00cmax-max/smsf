@@ -6,6 +6,7 @@ plugins {
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
   alias(libs.plugins.google.services)
+  jacoco
 }
 
 android {
@@ -28,14 +29,16 @@ android {
   // and updating Android apps in AI Studio.
   signingConfigs {
     create("release") {
-      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+      // Real release builds take the keystore and its passwords from the environment
+      // (locally) or from repository secrets (CI). See docs/release-signing.md.
+      val keystorePath = System.getenv("KEYSTORE_PATH") ?: "$rootDir/my-upload-key.jks"
       storeFile = file(keystorePath)
       storePassword = System.getenv("STORE_PASSWORD")
-      keyAlias = "upload"
+      keyAlias = System.getenv("KEY_ALIAS") ?: "upload"
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
-      storeFile = file("${rootDir}/debug.keystore")
+      storeFile = file("$rootDir/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"
@@ -141,4 +144,45 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
+}
+
+// Unit-test coverage. CI runs `testDebugUnitTest jacocoTestReport` and then
+// scripts/check-coverage.mjs enforces the floor; see docs/quality-gates.md.
+jacoco {
+  toolVersion = "0.8.13"
+}
+
+tasks.withType<Test>().configureEach {
+  extensions.configure<org.gradle.testing.jacoco.plugins.JacocoTaskExtension> {
+    isEnabled = true
+    includes = listOf("com.example.*")
+  }
+}
+
+tasks.register<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport") {
+  group = "verification"
+  description = "Writes the unit-test coverage report the CI gate reads."
+  dependsOn("testDebugUnitTest")
+  reports {
+    xml.required.set(true)
+    html.required.set(true)
+    csv.required.set(false)
+  }
+  // Class output paths move between Android Gradle Plugin versions (AGP 9 compiles Kotlin
+  // itself instead of through the Kotlin plugin), so take every classes directory the build
+  // produces for this variant rather than hardcoding one layout.
+  val classTrees =
+    fileTree(layout.buildDirectory) {
+      include("tmp/kotlin-classes/debug/**")
+      include("intermediates/**/classes/**")
+      include("intermediates/**/compileDebugKotlin/**")
+      // Only app code counts: test classes are always fully covered and would inflate this.
+      exclude("**/debugUnitTest/**", "**/debugAndroidTest/**", "**/test*/**")
+    }.matching {
+      // Generated code carries no behaviour worth measuring.
+      exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/*_Factory*", "**/*_Impl*")
+    }
+  classDirectories.setFrom(classTrees)
+  sourceDirectories.setFrom(files("src/main/java"))
+  executionData.setFrom(fileTree(layout.buildDirectory) { include("**/*.exec") })
 }

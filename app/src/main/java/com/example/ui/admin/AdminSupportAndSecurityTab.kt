@@ -62,7 +62,6 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
-import com.example.ui.theme.TextSecondary
 
 @Composable
 fun AdminSupportAndSecurityTab(
@@ -312,7 +311,12 @@ fun AdminSupportAndSecurityTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("منع لقطات الشاشة (FLAG_SECURE)", style = MaterialTheme.typography.bodySmall, color = TextPrimary, modifier = Modifier.weight(1f))
+                            Text(
+                                "منع لقطات الشاشة (FLAG_SECURE)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
                             HisnSwitch(checked = state.screenCaptureProtectionEnabled, onCheckedChange = onToggleScreenProtection)
                         }
                         Text("SHA-256: ${audit.apkSignatureSha256}", style = MaterialTheme.typography.labelMedium, color = TextMuted)

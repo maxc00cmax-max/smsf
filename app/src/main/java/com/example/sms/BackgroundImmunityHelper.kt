@@ -62,7 +62,8 @@ object BackgroundImmunityHelper {
             brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") -> OemBackgroundGuide(
                 manufacturerDisplay = "شاومي / ريدمي / بوكو",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "فعّل (التشغيل التلقائي AutoStart) واختر (بلا قيود No restrictions) في توفير البطارية، وثبّت التطبيق بالقفل في قائمة التطبيقات الأخيرة."
+                instructionArabic = "فعّل (التشغيل التلقائي AutoStart) واختر (بلا قيود No restrictions) " +
+                    "في توفير البطارية، وثبّت التطبيق بالقفل في قائمة التطبيقات الأخيرة."
             )
             brand.contains("samsung") -> OemBackgroundGuide(
                 manufacturerDisplay = "سامسونج",
