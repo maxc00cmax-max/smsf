@@ -95,7 +95,7 @@ class TelegramChannelDispatchTest {
         val http = StubHttp(listOf(429 to """{"ok":false,"parameters":{"retry_after":7}}"""))
         val retry = send(http) as ChannelSendResult.Retry
         assertEquals("rate_limited", retry.reason)
-        assertEquals(7_000L, result.delayMs)
+        assertEquals(7_000L, retry.delayMs)
     }
 
     @Test

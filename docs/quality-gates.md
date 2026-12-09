@@ -2,8 +2,8 @@
 
 Every push to any branch and every pull request runs `.github/workflows/ci.yml`.
 A change is mergeable only when the single check **`ci-required`** is green; it
-fails if any gate below fails. No gate needs a paid service, a Firebase project
-or an emulator.
+fails if any gate below fails. No gate needs a paid service or a Firebase
+project: the Firestore rules job starts a local emulator on the runner.
 
 ## What runs
 
@@ -13,6 +13,7 @@ or an emulator.
 | `static-analysis` | detekt 1.23.8, `config/detekt/detekt.yml` | a rule in that config reports an issue |
 | `secret-scan` | gitleaks 8.21.2 over the full git history | a credential appears in any commit |
 | `functions` | `npm ci`, `npm run lint`, `npm test`, `npm audit --audit-level=high --omit=dev` | an ESLint error, a failing `node --test` test, or a high/critical advisory in production dependencies |
+| `firestore-rules` | `npm run test:rules`: `firestore.test.js` against the Firestore emulator (`firebase-tools` 15 on JDK 21) | a rules test fails, or the emulator cannot start |
 | `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
 | `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 10%) |
 | `android` | `./gradlew assembleDebug` | the debug APK does not build |
@@ -36,7 +37,13 @@ node scripts/check-coverage.mjs   # coverage floor, reads the Jacoco XML
 ./gradlew lintDebug assembleDebug
 
 cd functions && npm ci && npm run lint && npm test && npm audit --audit-level=high --omit=dev
+
+npm ci && npm run test:rules      # Firestore rules; needs JDK 21 on PATH
 ```
+
+The rules tests need `firebase-tools`, which refuses to start the Firestore
+emulator on a JDK below 21. On a machine with an older JDK, point `JAVA_HOME` at
+a 21 install for that one command.
 
 `scripts/quality.sh` downloads ktlint, detekt and gitleaks into `.tools/`
 (git-ignored) and verifies each download against a pinned SHA-256, so a local run
@@ -97,14 +104,37 @@ working for the owner. `enforce_admins` is false, so the owner can still bypass 
 red gate; set it to true once the pipeline is trusted. Run it without `--apply`
 to print the exact payload first.
 
+**It is not applied yet, and it cannot be applied as things stand.** The
+repository is private on the free GitHub plan, and the branch-protection API
+rejects every attempt with HTTP 403:
+
+```
+{"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}
+```
+
+Until that changes, `ci-required` is advisory: a red run is visible, but nothing
+stops a push to `main`. The ways out, in order of preference:
+
+1. Upgrade the account to GitHub Pro, which turns branch protection on for
+   private repositories. Then run the script once and the rule is in force.
+2. Make the repository public. Not advisable while it carries shop-facing logic
+   and release configuration.
+3. Leave it advisory and treat a green `ci-required` as a habit: look at the run
+   before merging, and never merge a red one.
+
+Once protection is in force, the next step is to require a pull request on
+`main` rather than only the status check. That matters the moment a second person
+can push: it turns "the tests passed" into "someone else read the change and the
+tests passed". A single owner pushing directly does not need it yet.
+
 ## Known gaps
 
 - Instrumented tests (`app/src/androidTest`) are not run: they need a device or
   emulator, which the pipeline deliberately does not provision.
-- `firestore.test.js` needs the Firestore emulator and the
-  `@firebase/rules-unit-testing` package, which the repo does not install yet.
-  Until that is wired up, run the rules tests by hand:
-  `firebase emulators:exec --only firestore "node --test firestore.test.js"`.
+- The Firestore rules tests run in CI against the emulator, but only on the
+  rules: they prove a client cannot read or write any collection. They do not
+  exercise the Cloud Functions that hold the admin credentials, which are covered
+  by the `functions` job instead.
 - The release build (`assembleRelease`) is not part of this pipeline. It needs
   the upload keystore, so it runs from the separate manual `Release build`
   workflow, which signs with the repository secrets and verifies the certificate
