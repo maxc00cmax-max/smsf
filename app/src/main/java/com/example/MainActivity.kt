@@ -74,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         onInspectToken = viewModel::inspectTokenAsAdmin,
                         onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
                         onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,
+                        onAttachBotToLicense = viewModel::attachTelegramBotToLicenseAsAdmin,
                         onSaveCloudBackendUrl = viewModel::saveCloudBackendUrlAsAdmin,
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onSaveAdminAlias = viewModel::saveLocalAdminAlias,

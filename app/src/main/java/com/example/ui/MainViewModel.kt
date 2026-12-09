@@ -1174,6 +1174,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Attaches or replaces the bot for a licence that already exists on the server, without
+     * issuing a new one. Used when a shop changes phones or its bot is deleted in Telegram.
+     */
+    fun attachTelegramBotToLicenseAsAdmin(tokenHash: String, botToken: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        if (tokenHash.isBlank() || botToken.isBlank()) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(adminTelegramStatus = "جاري التحقق من البوت...") }
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.setTelegramBotAsAdmin(privKey, tokenHash, botToken)
+            }
+            result.onSuccess { link ->
+                _uiState.update {
+                    it.copy(
+                        adminTelegramLink = link.startLink,
+                        adminTelegramStatus = "تم ربط البوت @${link.botUsername} بهذا الترخيص. أرسل رابط البدء للعميل ليضغط Start"
+                    )
+                }
+                refreshServerLicensesAsAdmin()
+            }.onFailure { error ->
+                _uiState.update { it.copy(adminTelegramStatus = error.message ?: "تعذر ربط البوت") }
+            }
+        }
+    }
+
     fun captureTelegramChatAsAdmin(tokenHash: String) {
         val privKey = adminPrivateKeyBytes ?: return
         viewModelScope.launch {

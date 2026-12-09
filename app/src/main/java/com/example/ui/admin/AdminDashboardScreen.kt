@@ -122,6 +122,7 @@ fun AdminDashboardScreen(
     onInspectToken: (String, String) -> Unit,
     onRefreshServerLicenses: () -> Unit,
     onSetServerLicenseStatus: (String, String) -> Unit,
+    onAttachBotToLicense: (String, String) -> Unit,
     onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onSaveAdminAlias: (String) -> Unit,
@@ -823,6 +824,8 @@ private fun ServerLicensesTab(
             }
         } else {
             items(state.serverLicenses, key = { it.tokenHash }) { lic ->
+                var botEditing by remember { mutableStateOf(false) }
+                var botTokenInput by remember { mutableStateOf("") }
                 val isRevoked = lic.revokedRemotely
                 val expired = lic.expiresAtMs > 0L && System.currentTimeMillis() >= lic.expiresAtMs
                 Card(
@@ -886,6 +889,57 @@ private fun ServerLicensesTab(
                                 color = if (isRevoked) EmeraldBright else CrimsonAlert,
                                 style = MaterialTheme.typography.labelMedium
                             )
+                        }
+
+                        // Attaching or replacing the bot on an existing licence: a shop that changes
+                        // phones or loses its bot does not need a brand new licence for it.
+                        OutlinedButton(
+                            onClick = { botEditing = !botEditing },
+                            border = BorderStroke(1.dp, EmeraldBright),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(
+                                text = if (botEditing) "إلغاء" else "ربط / تغيير بوت تليجرام",
+                                color = EmeraldBright,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        if (botEditing) {
+                            OutlinedTextField(
+                                value = botTokenInput,
+                                onValueChange = { botTokenInput = it },
+                                label = { Text("توكين البوت من BotFather") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth(),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = EmeraldBright,
+                                    unfocusedBorderColor = ObsidianBorder
+                                )
+                            )
+                            Button(
+                                onClick = {
+                                    onAttachBotToLicense(lic.tokenHash, botTokenInput.trim())
+                                    botTokenInput = ""
+                                    botEditing = false
+                                },
+                                enabled = botTokenInput.isNotBlank(),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EmeraldPrimary,
+                                    contentColor = ObsidianBg
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                            ) {
+                                Text("حفظ البوت على هذا الترخيص", style = MaterialTheme.typography.labelMedium)
+                            }
+                            state.adminTelegramStatus?.let { message ->
+                                Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            }
                         }
                     }
                 }
