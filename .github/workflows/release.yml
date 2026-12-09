@@ -13,6 +13,9 @@ on:
         description: Why this build is being made (appears in the run list only)
         required: false
         default: ""
+  # Pushing a version tag (v1.0.0) builds and signs a release for it.
+  push:
+    tags: ['v*']
 
 permissions:
   contents: read
