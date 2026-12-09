@@ -166,11 +166,15 @@ tasks.register<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport")
     html.required.set(true)
     csv.required.set(false)
   }
+  // Class output paths move between Android Gradle Plugin versions (AGP 9 compiles Kotlin
+  // itself instead of through the Kotlin plugin), so take every classes directory the build
+  // produces for this variant rather than hardcoding one layout.
   val classTrees =
-    files(
-      layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
-      layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
-    ).asFileTree.matching {
+    fileTree(layout.buildDirectory) {
+      include("tmp/kotlin-classes/debug/**")
+      include("intermediates/**/classes/**")
+      include("intermediates/**/compileDebugKotlin/**")
+    }.matching {
       // Generated code carries no behaviour worth measuring.
       exclude("**/R.class", "**/R\$*.class", "**/BuildConfig.*", "**/*_Factory*", "**/*_Impl*")
     }

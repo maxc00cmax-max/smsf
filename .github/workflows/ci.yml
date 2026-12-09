@@ -99,6 +99,9 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US"
       - name: Unit tests with coverage
         run: ./gradlew --no-daemon --stacktrace testDebugUnitTest jacocoTestReport
+      - name: Where the compiled classes landed
+        if: always()
+        run: find app/build -name '*.class' | sed 's|/[^/]*\.class$||' | sort -u | head -20
       - name: Enforce coverage floor
         run: node scripts/check-coverage.mjs
       - name: Assemble debug APK
