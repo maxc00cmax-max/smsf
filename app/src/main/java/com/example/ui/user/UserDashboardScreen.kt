@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.example.data.LicenseSessionState
+import com.example.data.ChannelSelection
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
@@ -70,6 +71,8 @@ fun UserDashboardScreen(
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
     onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
+    onSetChannelSelection: (ChannelSelection) -> Unit,
+    onConnectTelegram: (String?) -> Unit,
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
@@ -206,6 +209,8 @@ fun UserDashboardScreen(
                         onSaveAndTestSmsRule = onSaveAndTestSmsRule,
                         onSaveAndTestNotificationRule = onSaveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
+                        onSetChannelSelection = onSetChannelSelection,
+                        onConnectTelegram = onConnectTelegram,
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissDiagnostic = onDismissSettingsDiagnostic
                     )

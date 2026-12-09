@@ -1,5 +1,8 @@
 package com.example.ui.user
 
+import android.content.Intent
+import android.net.Uri
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -78,6 +81,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.ChannelSelection
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.sms.BackgroundImmunityHelper
@@ -112,6 +116,8 @@ fun LazyListScope.userSettingsSections(
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
     onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
+    onSetChannelSelection: (ChannelSelection) -> Unit,
+    onConnectTelegram: (String?) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
 ) {
@@ -147,6 +153,14 @@ fun LazyListScope.userSettingsSections(
             state = state,
             onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
             onRunLiveSimTest = onRunLiveSimTest
+        )
+    }
+
+    item(key = "telegram_channel_section") {
+        CompactTelegramChannelCard(
+            state = state,
+            onSetChannelSelection = onSetChannelSelection,
+            onConnectTelegram = onConnectTelegram
         )
     }
 }
@@ -1099,3 +1113,142 @@ private data class DiagnosticStyle(
 )
 
 private data class QuadResult<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+@Composable
+private fun ChannelOption(label: String, selected: Boolean, onClick: () -> Unit) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+    )
+}
+
+private fun openTelegramLink(context: android.content.Context, url: String) {
+    if (url.isBlank()) return
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
+}
+
+/**
+ * Section 5: where the matched messages are delivered. SMS, Telegram, or both, from the same
+ * queue. The Telegram destination is attached by support, so this card only shows the state
+ * and runs the connect step.
+ */
+@Composable
+private fun CompactTelegramChannelCard(
+    state: MainUiState,
+    onSetChannelSelection: (ChannelSelection) -> Unit,
+    onConnectTelegram: (String?) -> Unit
+) {
+    val context = LocalContext.current
+    val cfg = state.forwardingConfig
+    val connected = state.telegramConnected
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, if (connected) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Text("٥. قناة تليجرام للتوجيه", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+
+            Text(
+                "اختر أين تصل الرسائل المطابقة. الرسائل نفسها تُسجَّل مرة واحدة في السجل.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                ChannelOption("SMS فقط", cfg.channelSelection == ChannelSelection.SMS_ONLY) {
+                    onSetChannelSelection(ChannelSelection.SMS_ONLY)
+                }
+                ChannelOption("تليجرام فقط", cfg.channelSelection == ChannelSelection.TELEGRAM_ONLY) {
+                    onSetChannelSelection(ChannelSelection.TELEGRAM_ONLY)
+                }
+                ChannelOption("الاثنان", cfg.channelSelection == ChannelSelection.BOTH) {
+                    onSetChannelSelection(ChannelSelection.BOTH)
+                }
+            }
+
+            if (cfg.channelSelection.usesTelegram) {
+                val statusText = when {
+                    connected && state.telegramBotUsername.isNotBlank() ->
+                        "مربوط: ${state.telegramDestinationLabel} عبر @${state.telegramBotUsername}"
+                    connected -> "مربوط: ${state.telegramDestinationLabel}"
+                    else -> "غير مربوط بعد"
+                }
+                Text(
+                    text = statusText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (connected) EmeraldBright else AmberAccent
+                )
+
+                state.telegramStatusMessage?.let { message ->
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+
+                if (!connected) {
+                    Text(
+                        "١) افتح البوت واضغط Start  ٢) ارجع هنا واضغط «تحققت، اربط المحادثة»",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    if (state.telegramStartLink.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { openTelegramLink(context, state.telegramStartLink) },
+                            border = BorderStroke(1.dp, EmeraldBright),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text("افتح البوت واضغط Start", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                    Button(
+                        onClick = { onConnectTelegram(null) },
+                        enabled = !state.telegramBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        if (state.telegramBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = ObsidianBg,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("تحققت، اربط المحادثة", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+
+                if (state.telegramCandidates.isNotEmpty()) {
+                    Text(
+                        "أكثر من محادثة استخدمت البوت. اختر الوجهة:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent
+                    )
+                    state.telegramCandidates.forEach { candidate ->
+                        OutlinedButton(
+                            onClick = { onConnectTelegram(candidate.chatId) },
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                        ) {
+                            Text(candidate.label(), color = TextPrimary, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

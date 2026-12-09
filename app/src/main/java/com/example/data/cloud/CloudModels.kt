@@ -1,6 +1,7 @@
 package com.example.data.cloud
 
 import androidx.annotation.Keep
+import com.example.data.channel.TelegramCredentials
 
 @Keep
 data class SupportConfigModel(
@@ -59,3 +60,53 @@ data class CloudLicenseModel(
         const val STATUS_EXPIRED = "expired"
     }
 }
+
+/** Result of attaching a bot to a licence on the server. */
+@Keep
+data class TelegramBotLink(
+    val botUsername: String = "",
+    val botId: String = "",
+    val chatId: String = "",
+    val startLink: String = ""
+)
+
+/** One chat the bot has already talked to, offered to the admin as a destination. */
+@Keep
+data class TelegramChatCandidate(
+    val chatId: String = "",
+    val type: String = "",
+    val title: String = "",
+    val lastText: String = ""
+) {
+    fun label(): String {
+        val kind = when (type) {
+            "private" -> "محادثة خاصة"
+            "group", "supergroup" -> "مجموعة"
+            "channel" -> "قناة"
+            else -> type
+        }
+        val name = title.ifBlank { chatId }
+        return "$name ($kind)"
+    }
+}
+
+/** Outcome of a capture attempt: either a verified destination or a list to pick from. */
+@Keep
+data class TelegramCaptureResult(
+    val ok: Boolean = false,
+    val needsSelection: Boolean = false,
+    val verified: Boolean = false,
+    val error: String = "",
+    val candidates: List<TelegramChatCandidate> = emptyList(),
+    val selected: TelegramChatCandidate? = null
+)
+
+/** Carries the server's machine reason alongside a human message. */
+class TelegramChannelException(val reason: String, message: String) : IllegalStateException(message)
+
+/** Connect response: what the server decided plus the credentials the app should cache. */
+@Keep
+data class TelegramConnectOutcome(
+    val result: TelegramCaptureResult = TelegramCaptureResult(),
+    val credentials: TelegramCredentials? = null
+)

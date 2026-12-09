@@ -8,12 +8,16 @@ import android.media.RingtoneManager
 import android.os.Build
 import com.example.data.AppDatabase
 import com.example.data.SecurityRepository
+import com.example.data.channel.TelegramCredentialStore
 import com.example.data.cloud.CloudRepository
+import com.example.security.KeystoreVault
 
 class HisnApplication : Application() {
 
     val database: AppDatabase by lazy { AppDatabase.getInstance(this) }
+    val vault: KeystoreVault by lazy { KeystoreVault(this) }
     val securityRepository: SecurityRepository by lazy { SecurityRepository(this) }
+    val telegramCredentials: TelegramCredentialStore by lazy { TelegramCredentialStore(vault) }
     val cloudRepository: CloudRepository by lazy { CloudRepository(this, securityRepository) }
 
     override fun onCreate() {

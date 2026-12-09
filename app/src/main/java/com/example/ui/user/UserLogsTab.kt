@@ -81,7 +81,7 @@ fun LazyListScope.userLogsSection(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                        Text("٥. سجل التوجيه (${dispatches.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text("٦. سجل التوجيه (${dispatches.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
                     if (dispatches.isNotEmpty()) {
                         TextButton(

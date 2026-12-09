@@ -5,13 +5,17 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
+import com.example.data.ChannelSelection
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.TelegramChatCandidate
+import com.example.data.channel.TelegramCredentials
 import com.example.data.cloud.CloudLicenseModel
+import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.SecurityAuditReport
@@ -97,7 +101,16 @@ data class MainUiState(
     val hasLocalAdminAlias: Boolean = false,
     val screenCaptureProtectionEnabled: Boolean = false,
     val statusBannerMessage: String? = null,
-    val adminSessionActive: Boolean = false
+    val adminSessionActive: Boolean = false,
+    val telegramConnected: Boolean = false,
+    val telegramDestinationLabel: String = "",
+    val telegramBotUsername: String = "",
+    val telegramStartLink: String = "",
+    val telegramBusy: Boolean = false,
+    val telegramStatusMessage: String? = null,
+    val telegramCandidates: List<TelegramChatCandidate> = emptyList(),
+    val adminTelegramLink: String = "",
+    val adminTelegramStatus: String? = null
 )
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
@@ -115,7 +128,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainUiState(
             supportConfig = cloudRepo.getCachedSupportConfig(),
             cloudBackendUrl = securityRepo.getCloudBackendUrl(),
-            isServerConfigured = cloudRepo.isServerConfigured()
+            isServerConfigured = cloudRepo.isServerConfigured(),
+            telegramConnected = app.telegramCredentials.isConnected(),
+            telegramDestinationLabel = app.telegramCredentials.destinationLabel(),
+            telegramBotUsername = app.telegramCredentials.botUsername(),
+            telegramStartLink = app.telegramCredentials.botUsername()
+                .takeIf { it.isNotBlank() }
+                ?.let { "https://t.me/${it.removePrefix("@")}" }
+                .orEmpty()
         )
     )
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -234,6 +254,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (snapshot.cooldown > 0L) {
                 startCooldownTicker(snapshot.cooldown)
+            }
+            if (snapshot.license is LicenseSessionState.ActiveUser && cloudRepo.isServerConfigured()) {
+                refreshTelegramCredentials()
             }
         }
     }
@@ -895,6 +918,281 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
         }
+    }
+
+    // ------------------------------------------------------------------ telegram channel
+
+    /** Which channels the shop wants. SMS and Telegram share the same queue. */
+    fun setChannelSelection(selection: ChannelSelection) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val current = securityRepo.getForwardingConfig()
+                val candidate = current.copy(channelSelection = selection)
+                val saved = if (!candidate.isReadyToForward && candidate.isForwardingEnabled) {
+                    candidate.copy(isForwardingEnabled = false)
+                } else {
+                    candidate
+                }
+                securityRepo.saveForwardingConfig(saved)
+                saved
+            }
+            if (!updated.isForwardingEnabled) {
+                SmsForwardService.stop(app)
+                SmsWatchdogJobService.cancel(app)
+            }
+            _uiState.update {
+                it.copy(
+                    forwardingConfig = updated,
+                    telegramStatusMessage = if (selection.usesTelegram && !updated.telegramConnected) {
+                        "اخترت تليجرام: اربط المحادثة أولاً ثم شغّل التوجيه"
+                    } else {
+                        it.telegramStatusMessage
+                    }
+                )
+            }
+            refreshSystemState()
+        }
+    }
+
+    /**
+     * Pulls the bot token and destination chat for this licence.
+     * A network failure keeps the cached credential: an offline moment must not disconnect a
+     * channel that is already working. Only an explicit "no bot attached" clears it.
+     */
+    fun refreshTelegramCredentials() {
+        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.fetchTelegramCredentials(active.token, securityRepo.deviceId)
+            }
+            result.onSuccess { credentials ->
+                if (credentials != null) {
+                    app.telegramCredentials.save(credentials)
+                    applyTelegramState(
+                        connected = true,
+                        label = credentials.destinationLabel(),
+                        botUsername = credentials.botUsername,
+                        startLink = buildStartLink(credentials.botUsername),
+                        message = null
+                    )
+                } else {
+                    app.telegramCredentials.clear()
+                    applyTelegramState(false, "", "", "", "لم يربط الدعم بوت تليجرام لهذا الترخيص بعد")
+                }
+            }.onFailure { error ->
+                val reason = (error as? com.example.data.cloud.TelegramChannelException)?.reason.orEmpty()
+                if (reason == "not_configured") {
+                    app.telegramCredentials.clear()
+                    applyTelegramState(false, "", "", "", "لم يربط الدعم بوت تليجرام لهذا الترخيص بعد")
+                } else {
+                    val cached = app.telegramCredentials.load()
+                    applyTelegramState(
+                        connected = cached?.isComplete == true,
+                        label = cached?.destinationLabel().orEmpty(),
+                        botUsername = cached?.botUsername().orEmpty(),
+                        startLink = buildStartLink(cached?.botUsername().orEmpty()),
+                        message = error.message
+                    )
+                }
+            }
+        }
+    }
+
+    /** Shop-side connect: open the bot, press Start, then this records the chat. */
+    fun connectTelegram(chatId: String? = null) {
+        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser ?: return
+        if (_uiState.value.telegramBusy) return
+        _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.connectTelegramChannel(active.token, securityRepo.deviceId, chatId.orEmpty())
+            }
+            _uiState.update { it.copy(telegramBusy = false) }
+            result.onSuccess { outcome ->
+                val credentials = outcome.credentials
+                when {
+                    outcome.result.needsSelection -> {
+                        _uiState.update {
+                            it.copy(
+                                telegramCandidates = outcome.result.candidates,
+                                telegramStatusMessage = "وجدنا أكثر من محادثة. اختر المحادثة الصحيحة"
+                            )
+                        }
+                    }
+
+                    outcome.result.ok && credentials != null -> {
+                        app.telegramCredentials.save(credentials)
+                        applyTelegramState(
+                            connected = true,
+                            label = credentials.destinationLabel(),
+                            botUsername = credentials.botUsername,
+                            startLink = buildStartLink(credentials.botUsername),
+                            message = if (outcome.result.verified) {
+                                "تم ربط المحادثة وإرسال رسالة تأكيد"
+                            } else {
+                                "تم حفظ المحادثة لكن رسالة التأكيد لم تصل (${outcome.result.error})"
+                            }
+                        )
+                        _uiState.update { it.copy(telegramCandidates = emptyList()) }
+                    }
+
+                    else -> _uiState.update {
+                        it.copy(telegramStatusMessage = outcome.result.error.ifBlank { "تعذر ربط المحادثة" })
+                    }
+                }
+            }.onFailure { error ->
+                val message = when ((error as? com.example.data.cloud.TelegramChannelException)?.reason) {
+                    "no_chats" -> "افتح البوت واضغط Start ثم أعد المحاولة"
+                    "not_configured" -> "لم يربط الدعم بوتاً لهذا الترخيص بعد"
+                    "webhook_active" -> "البوت مرتبط بـ webhook، تواصل مع الدعم"
+                    else -> error.message ?: "تعذر ربط المحادثة"
+                }
+                _uiState.update { it.copy(telegramStatusMessage = message) }
+            }
+        }
+    }
+
+    private fun buildStartLink(botUsername: String): String {
+        if (botUsername.isBlank()) return ""
+        return "https://t.me/${botUsername.removePrefix("@")}"
+    }
+
+    private fun applyTelegramState(
+        connected: Boolean,
+        label: String,
+        botUsername: String,
+        startLink: String,
+        message: String?
+    ) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val current = securityRepo.getForwardingConfig()
+                if (current.telegramConnected == connected) {
+                    current
+                } else {
+                    val candidate = current.copy(telegramConnected = connected)
+                    val saved = if (!candidate.isReadyToForward && candidate.isForwardingEnabled) {
+                        candidate.copy(isForwardingEnabled = false)
+                    } else {
+                        candidate
+                    }
+                    securityRepo.saveForwardingConfig(saved)
+                    saved
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    telegramConnected = connected,
+                    telegramDestinationLabel = label,
+                    telegramBotUsername = botUsername,
+                    telegramStartLink = startLink,
+                    telegramStatusMessage = message ?: it.telegramStatusMessage,
+                    forwardingConfig = updated
+                )
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ telegram channel (admin)
+
+    fun attachTelegramBotAsAdmin(botToken: String, chatId: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        val issuedToken = _uiState.value.adminGeneratedToken
+        if (issuedToken.isNullOrBlank()) {
+            _uiState.update { it.copy(adminTelegramStatus = "أنشئ توكين العميل أولاً ثم اربط البوت") }
+            return
+        }
+        viewModelScope.launch {
+            _uiState.update { it.copy(adminTelegramStatus = "جاري التحقق من البوت...") }
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.setTelegramBotAsAdmin(privKey, CloudRepository.tokenSha256(issuedToken), botToken, chatId)
+            }
+            result.onSuccess { link ->
+                _uiState.update {
+                    it.copy(
+                        adminTelegramLink = link.startLink,
+                        adminTelegramStatus = "تم ربط البوت @${link.botUsername}. أرسل رابط البدء للعميل ليضغط Start"
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update { it.copy(adminTelegramStatus = error.message ?: "تعذر ربط البوت") }
+            }
+        }
+    }
+
+    fun captureTelegramChatAsAdmin(tokenHash: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.captureTelegramChatAsAdmin(privKey, tokenHash)
+            }
+            result.onSuccess { capture ->
+                _uiState.update {
+                    it.copy(
+                        adminTelegramStatus = when {
+                            capture.needsSelection -> "أكثر من محادثة: ${capture.candidates.joinToString("، ") { c -> c.label() }}"
+                            capture.ok -> "تم تسجيل المحادثة: ${capture.selected?.label().orEmpty()}"
+                            else -> capture.error.ifBlank { "تعذر تسجيل المحادثة" }
+                        }
+                    )
+                }
+            }.onFailure { error ->
+                _uiState.update { it.copy(adminTelegramStatus = error.message ?: "تعذر تسجيل المحادثة") }
+            }
+        }
+    }
+
+    fun verifyTelegramAsAdmin(tokenHash: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.verifyTelegramAsAdmin(privKey, tokenHash)
+            }
+            _uiState.update {
+                it.copy(
+                    adminTelegramStatus = result.fold(
+                        onSuccess = { "وصلت رسالة الاختبار" },
+                        onFailure = { error -> error.message ?: "فشلت رسالة الاختبار" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun clearTelegramAsAdmin(tokenHash: String) {
+        val privKey = adminPrivateKeyBytes ?: return
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                cloudRepo.clearTelegramAsAdmin(privKey, tokenHash)
+            }
+            _uiState.update {
+                it.copy(
+                    adminTelegramStatus = result.fold(
+                        onSuccess = { "تم فصل البوت عن الترخيص" },
+                        onFailure = { error -> error.message ?: "تعذر فصل البوت" }
+                    )
+                )
+            }
+        }
+    }
+
+    fun captureTelegramChatForGeneratedToken() {
+        val issued = _uiState.value.adminGeneratedToken ?: return
+        captureTelegramChatAsAdmin(CloudRepository.tokenSha256(issued))
+    }
+
+    fun verifyTelegramForGeneratedToken() {
+        val issued = _uiState.value.adminGeneratedToken ?: return
+        verifyTelegramAsAdmin(CloudRepository.tokenSha256(issued))
+    }
+
+    fun clearTelegramForGeneratedToken() {
+        val issued = _uiState.value.adminGeneratedToken ?: return
+        clearTelegramAsAdmin(CloudRepository.tokenSha256(issued))
+    }
+
+    fun clearTelegramStatus() {
+        _uiState.update { it.copy(telegramStatusMessage = null, adminTelegramStatus = null) }
     }
 
     fun clearBanner() {

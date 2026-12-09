@@ -1,0 +1,114 @@
+package com.example.data.channel
+
+import com.example.data.SmsDispatchEntity
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+
+/**
+ * Sends one queued message to the customer's own Telegram bot.
+ *
+ * Error mapping is the whole point of this class: a wrong token must stop the channel and
+ * tell the shop, a blocked bot must stop it too, a rate limit must wait exactly as long as
+ * Telegram asks, and a dead network must not burn a retry.
+ */
+class TelegramChannel(
+    private val credentials: TelegramCredentials,
+    private val httpClient: OkHttpClient = defaultClient()
+) : DispatchChannel {
+
+    override val name: String = DispatchChannelNames.TELEGRAM
+
+    override suspend fun send(item: SmsDispatchEntity): ChannelSendResult = withContext(Dispatchers.IO) {
+        if (!credentials.isComplete) return@withContext ChannelSendResult.CredentialInvalid("not_connected")
+
+        val text = formatMessage(item)
+        if (text.isBlank()) return@withContext ChannelSendResult.Rejected("empty_text")
+
+        val chunks = MessageChunker.split(text)
+        var sent = 0
+        for (chunk in chunks) {
+            val result = sendChunk(chunk)
+            if (result !is ChannelSendResult.Accepted) {
+                // A partially delivered multi-part message is reported as rejected on purpose:
+                // retrying it would duplicate the chunks that already landed.
+                return@withContext if (sent > 0) {
+                    ChannelSendResult.Rejected("partial_delivery")
+                } else {
+                    result
+                }
+            }
+            sent++
+        }
+        ChannelSendResult.Accepted
+    }
+
+    private fun formatMessage(item: SmsDispatchEntity): String {
+        val body = item.messageBody.trim()
+        if (body.isEmpty()) return ""
+        val section = item.matchedSection.ifBlank { "SMS" }
+        val sender = item.originalSender.ifBlank { "غير معروف" }
+        return "[$section | $sender]\n$body"
+    }
+
+    private fun sendChunk(chunk: String): ChannelSendResult {
+        val payload = JSONObject()
+            .put("chat_id", credentials.chatId)
+            .put("text", chunk)
+            .put("disable_web_page_preview", true)
+            .toString()
+        val request = Request.Builder()
+            .url("https://api.telegram.org/bot${credentials.botToken}/sendMessage")
+            .post(payload.toRequestBody(JSON_MEDIA))
+            .build()
+
+        return try {
+            httpClient.newCall(request).execute().use { response ->
+                val raw = response.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull()
+                val description = json?.optString("description").orEmpty().lowercase()
+                when {
+                    response.isSuccessful && json?.optBoolean("ok", false) == true -> ChannelSendResult.Accepted
+                    response.code == 429 -> {
+                        val retryAfter = json?.optJSONObject("parameters")?.optInt("retry_after", 5) ?: 5
+                        ChannelSendResult.Retry("rate_limited", retryAfter.coerceAtLeast(1) * 1000L)
+                    }
+                    response.code == 401 -> ChannelSendResult.CredentialInvalid("token_rejected")
+                    response.code == 403 -> ChannelSendResult.CredentialInvalid(
+                        if (description.contains("blocked")) "bot_blocked" else "bot_not_in_chat"
+                    )
+                    response.code == 400 -> ChannelSendResult.Rejected(
+                        if (description.contains("chat not found")) "chat_not_found" else "bad_request"
+                    )
+                    response.code >= 500 -> ChannelSendResult.Deferred("telegram_unavailable", 30_000L)
+                    else -> ChannelSendResult.Rejected("unexpected_status_${response.code}")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: IOException) {
+            ChannelSendResult.Deferred("no_network", 60_000L)
+        } catch (e: Exception) {
+            ChannelSendResult.Deferred("send_failed", 60_000L)
+        }
+    }
+
+    companion object {
+        private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
+}

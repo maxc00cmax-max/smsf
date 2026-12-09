@@ -264,9 +264,15 @@ object SettingsAnalyzer {
         }
 
         val failures = mutableListOf<String>()
-        if (!permissions.sendSms) failures += "صلاحية إرسال SMS"
-        if (!persisted.targetVerified || persisted.targetPhoneNumber.count { it.isDigit() } < 8) {
+        // Destination requirements follow the selected channels; source requirements do not.
+        if (persisted.channelSelection.usesSms && !permissions.sendSms) failures += "صلاحية إرسال SMS"
+        if (persisted.channelSelection.usesSms &&
+            (!persisted.targetVerified || persisted.targetPhoneNumber.count { it.isDigit() } !in 8..16)
+        ) {
             failures += "حفظ واختبار رقم الهاتف"
+        }
+        if (persisted.channelSelection.usesTelegram && !persisted.telegramConnected) {
+            failures += "ربط محادثة تليجرام"
         }
         if (!persisted.smsForwardingEnabled && !persisted.notificationForwardingEnabled) {
             failures += "تفعيل مصدر واحد (SMS أو الإشعارات)"

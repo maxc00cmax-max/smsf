@@ -116,6 +116,9 @@ private val DURATION_PRESETS = listOf(
 fun AdminDashboardScreen(
     state: MainUiState,
     onGenerateToken: (String, String, Boolean, Long, String) -> Unit,
+    onAttachTelegramBot: (String, String) -> Unit,
+    onCaptureTelegramChat: () -> Unit,
+    onVerifyTelegramBot: () -> Unit,
     onInspectToken: (String, String) -> Unit,
     onRefreshServerLicenses: () -> Unit,
     onSetServerLicenseStatus: (String, String) -> Unit,
@@ -269,6 +272,9 @@ fun AdminDashboardScreen(
                     0 -> GeneratorTab(
                         state = state,
                         onGenerateToken = onGenerateToken,
+                        onAttachTelegramBot = onAttachTelegramBot,
+                        onCaptureTelegramChat = onCaptureTelegramChat,
+                        onVerifyTelegramBot = onVerifyTelegramBot,
                         onCopy = { copyText(context, it) },
                         onShare = { shareText(context, it) }
                     )
@@ -301,6 +307,9 @@ fun AdminDashboardScreen(
 private fun GeneratorTab(
     state: MainUiState,
     onGenerateToken: (String, String, Boolean, Long, String) -> Unit,
+    onAttachTelegramBot: (String, String) -> Unit,
+    onCaptureTelegramChat: () -> Unit,
+    onVerifyTelegramBot: () -> Unit,
     onCopy: (String) -> Unit,
     onShare: (String) -> Unit
 ) {
@@ -515,6 +524,129 @@ private fun GeneratorTab(
                     }
                 }
             }
+        }
+
+        item {
+            if (!state.adminGeneratedToken.isNullOrBlank()) {
+                TelegramBotAdminCard(
+                    state = state,
+                    onAttachBot = onAttachTelegramBot,
+                    onCaptureChat = onCaptureTelegramChat,
+                    onVerifyBot = onVerifyTelegramBot
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Attach the customer's own bot to the licence that was just generated, then record the
+ * destination chat. The bot token never leaves the server after this step.
+ */
+@Composable
+private fun TelegramBotAdminCard(
+    state: MainUiState,
+    onAttachBot: (String, String) -> Unit,
+    onCaptureChat: () -> Unit,
+    onVerifyBot: () -> Unit
+) {
+    var botTokenInput by remember { mutableStateOf("") }
+    var chatIdInput by remember { mutableStateOf("") }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Cloud, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Text("بوت تليجرام لهذا الترخيص", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+
+            OutlinedTextField(
+                value = botTokenInput,
+                onValueChange = { botTokenInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("توكين البوت من BotFather", style = MaterialTheme.typography.bodySmall) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EmeraldPrimary,
+                    unfocusedBorderColor = ObsidianBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            OutlinedTextField(
+                value = chatIdInput,
+                onValueChange = { chatIdInput = it },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("معرف المحادثة (اختياري)", style = MaterialTheme.typography.bodySmall) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = EmeraldPrimary,
+                    unfocusedBorderColor = ObsidianBorder,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary
+                )
+            )
+
+            Button(
+                onClick = { onAttachBot(botTokenInput, chatIdInput) },
+                enabled = botTokenInput.isNotBlank(),
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+            ) {
+                Text("تحقق من البوت واربطه", style = MaterialTheme.typography.labelLarge)
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                OutlinedButton(
+                    onClick = onCaptureChat,
+                    border = BorderStroke(1.dp, EmeraldBright),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("سجّل المحادثة", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                }
+                OutlinedButton(
+                    onClick = onVerifyBot,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                ) {
+                    Text("رسالة اختبار", color = TextPrimary, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            if (state.adminTelegramLink.isNotBlank()) {
+                Text(
+                    text = "رابط البدء للعميل: ${state.adminTelegramLink}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EmeraldBright
+                )
+            }
+
+            state.adminTelegramStatus?.let { status ->
+                Text(status, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+
+            Text(
+                "المحادثة الخاصة: العميل يفتح الرابط ويضغط Start. المجموعة أو القناة: يضيف البوت ثم يرسل أي رسالة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextMuted
+            )
         }
     }
 }
