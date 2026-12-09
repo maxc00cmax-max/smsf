@@ -12,10 +12,10 @@ import com.example.data.LicenseSessionState
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
-import com.example.data.channel.TelegramChatCandidate
 import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
+import com.example.data.cloud.TelegramChatCandidate
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
@@ -992,8 +992,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     applyTelegramState(
                         connected = cached?.isComplete == true,
                         label = cached?.destinationLabel().orEmpty(),
-                        botUsername = cached?.botUsername().orEmpty(),
-                        startLink = buildStartLink(cached?.botUsername().orEmpty()),
+                        botUsername = cached?.botUsername.orEmpty(),
+                        startLink = buildStartLink(cached?.botUsername.orEmpty()),
                         message = error.message
                     )
                 }
