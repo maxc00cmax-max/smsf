@@ -4,6 +4,7 @@
 
 package com.example.data.channel
 
+import com.example.data.ForwardedText
 import com.example.data.SmsDispatchEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -59,7 +60,7 @@ class TelegramChannel(
         if (body.isEmpty()) return ""
         val section = item.matchedSection.ifBlank { "SMS" }
         val sender = item.originalSender.ifBlank { "غير معروف" }
-        return "[$section | $sender]\n$body"
+        return ForwardedText.append("[$section | $sender]\n$body", item.id, item.createdAtMs)
     }
 
     private fun sendChunk(chunk: String): ChannelSendResult {

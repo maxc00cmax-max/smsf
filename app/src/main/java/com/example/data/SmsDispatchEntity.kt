@@ -14,6 +14,13 @@ object DispatchStatus {
 
     /** Environment problem (no internet, Telegram down). Long horizon, no ladder burn. */
     const val DEFERRED = "DEFERRED"
+
+    /**
+     * The carrier took the message but its sent callback never arrived. Terminal on purpose:
+     * resending a message that may already have reached the customer is worse than leaving it
+     * unconfirmed and visible in the log.
+     */
+    const val SENT_UNCONFIRMED = "SENT_UNCONFIRMED"
     const val FAILED = "FAILED"
 }
 

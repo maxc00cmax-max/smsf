@@ -4,12 +4,15 @@ import android.content.Context
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
+import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.ChannelSendResult
 import com.example.data.channel.DispatchChannelNames
 import com.example.data.channel.SmsChannel
 import com.example.data.channel.TelegramChannel
+import com.example.security.HeartbeatDecision
+import com.example.security.LicenseHeartbeatPolicy
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +48,23 @@ class SmsDispatcher(private val context: Context) {
                     audit.hasCriticalThreat -> "موقوف: تهديد أمني على بيئة التطبيق"
                     else -> "موقوف: الترخيص منتهي أو غير مفعل"
                 }
+                batch.forEach { entity ->
+                    dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
+                }
+                return@withLock 0
+            }
+
+            // The licence heartbeat is the only thing that can stop a paying shop's queue on the
+            // server's word. Revoked and expired are terminal for the rows; an unreachable backend
+            // only pauses the drain, so nothing is lost while the phone has no signal.
+            val decision = LicenseHeartbeatPolicy.decide(
+                securityRepo.getHeartbeatState(),
+                now,
+                securityRepo.isCloudBackendConfigured()
+            )
+            if (LicenseHeartbeatPolicy.stopsForwarding(decision)) {
+                if (decision == HeartbeatDecision.BLOCK_UNVERIFIED) return@withLock 0
+                val reason = LicenseHeartbeatPolicy.reasonArabic(decision)
                 batch.forEach { entity ->
                     dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
                 }
@@ -105,6 +125,28 @@ class SmsDispatcher(private val context: Context) {
             dispatchOne(entity, config.preferredSubscriptionId, config.includeSenderHeader)
         }
     }
+
+    /**
+     * Rows the carrier took whose sent callback never arrived. Marking them terminal is the
+     * duplicate guard: a message that may already have reached the customer is never resent.
+     */
+    suspend fun recoverStaleSending(nowMs: Long = System.currentTimeMillis()): Int {
+        val stale = dispatchDao.getStaleSending(nowMs - SENT_CALLBACK_WINDOW_MS)
+        if (stale.isEmpty()) return 0
+        val reason = "لم يصل تأكيد الشبكة بعد الإرسال — لم تُعد المحاولة تجنباً لتكرار الرسالة"
+        stale.forEach { entity ->
+            dispatchDao.updateStatus(entity.id, DispatchStatus.SENT_UNCONFIRMED, reason, nowMs)
+        }
+        return stale.size
+    }
+
+    /** Drops stored message bodies older than the retention window and keeps the metadata. */
+    suspend fun pruneRetainedBodies(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int =
+        dispatchDao.pruneBodiesBefore(
+            cutoffMs = RetentionPolicy.cutoffMs(nowMs, retentionDays),
+            placeholder = RetentionPolicy.REDACTED_BODY,
+            nowMs = nowMs
+        )
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,
@@ -225,6 +267,9 @@ class SmsDispatcher(private val context: Context) {
         }
 
         private val RETRY_DELAYS_MS = longArrayOf(30_000L, 120_000L, 300_000L, 600_000L)
+
+        /** How long the carrier's sent callback may take before a row counts as unconfirmed. */
+        internal const val SENT_CALLBACK_WINDOW_MS = 5L * 60L * 1000L
         private const val DEFER_HORIZON_MS = 24L * 60L * 60L * 1000L
 
         suspend fun scheduleRetryOrFail(

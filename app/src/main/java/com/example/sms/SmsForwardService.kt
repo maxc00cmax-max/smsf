@@ -15,8 +15,10 @@ import androidx.core.content.ContextCompat
 import com.example.HisnApplication
 import com.example.MainActivity
 import com.example.R
+import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.SectionMatchMode
+import com.example.data.SecurityRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +32,7 @@ class SmsForwardService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var retryLoopJob: Job? = null
+    private var lastPruneAtMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -69,12 +72,13 @@ class SmsForwardService : Service() {
         retryLoopJob?.cancel()
         retryLoopJob = serviceScope.launch {
             while (isActive) {
-                delay(45_000L)
+                delay(LOOP_INTERVAL_MS)
                 val app = applicationContext as? HisnApplication ?: break
                 val repo = app.securityRepository
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()
                 val config = repo.getForwardingConfig()
+                val now = System.currentTimeMillis()
 
                 if (license !is LicenseSessionState.ActiveUser ||
                     audit.hasCriticalThreat ||
@@ -83,10 +87,77 @@ class SmsForwardService : Service() {
                     stopSelfCleanly()
                     break
                 }
+
+                runHeartbeatIfDue(app, repo, license, now)
+                val decision = LicenseHeartbeatPolicy.decide(
+                    repo.getHeartbeatState(),
+                    now,
+                    repo.isCloudBackendConfigured()
+                )
+
+                // A revoked or expired licence ends the service: the rows are marked failed with
+                // the reason the shop sees in the log, then the foreground notification goes away.
+                if (decision == HeartbeatDecision.BLOCK_REVOKED || decision == HeartbeatDecision.BLOCK_EXPIRED) {
+                    drainWithWakeLock()
+                    refreshNotificationAsync()
+                    stopSelfCleanly()
+                    break
+                }
+
+                SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
+                pruneRetainedBodiesIfDue(config, now)
+
+                // No backend, or one we cannot reach inside the grace window: keep running, keep
+                // the queue intact, and let the notification say why nothing is going out.
+                if (!LicenseHeartbeatPolicy.stopsForwarding(decision)) {
+                    drainWithWakeLock()
+                }
                 refreshNotificationAsync()
-                drainWithWakeLock()
             }
         }
+    }
+
+    /**
+     * Re-checks the licence against the backend when the interval is due. The interval carries a
+     * jitter derived from the last successful check, so shops activated together do not all call
+     * the server in the same minute, and the value stays stable across loop iterations.
+     */
+    private suspend fun runHeartbeatIfDue(
+        app: HisnApplication,
+        repo: SecurityRepository,
+        license: LicenseSessionState.ActiveUser,
+        nowMs: Long
+    ) {
+        if (!repo.isCloudBackendConfigured()) return
+        val state = repo.getHeartbeatState()
+        if (!LicenseHeartbeatPolicy.isDue(state, nowMs, jitteredIntervalMs(state))) return
+
+        val result = app.cloudRepository.checkServerLicenseStatus(license.token, repo.deviceId)
+        val next = result.fold(
+            onSuccess = { (status, _) ->
+                state.copy(
+                    lastAttemptAtMs = nowMs,
+                    lastSuccessAtMs = nowMs,
+                    lastStatus = status,
+                    consecutiveFailures = 0
+                )
+            },
+            onFailure = {
+                state.copy(lastAttemptAtMs = nowMs, consecutiveFailures = state.consecutiveFailures + 1)
+            }
+        )
+        repo.saveHeartbeatState(next)
+    }
+
+    private fun jitteredIntervalMs(state: LicenseHeartbeatState): Long {
+        val seed = ((state.lastSuccessAtMs ushr 20) and 0xFFFF).toInt()
+        return LicenseHeartbeatPolicy.nextDelayMs(seed / 65536.0)
+    }
+
+    private suspend fun pruneRetainedBodiesIfDue(config: ForwardingConfig, nowMs: Long) {
+        if (nowMs - lastPruneAtMs < PRUNE_INTERVAL_MS) return
+        lastPruneAtMs = nowMs
+        runCatching { SmsDispatcher(this).pruneRetainedBodies(config.bodyRetentionDays, nowMs) }
     }
 
     private suspend fun drainWithWakeLock() {
@@ -107,25 +178,42 @@ class SmsForwardService : Service() {
         val repo = app.securityRepository
         val license = repo.evaluateActiveLicense()
         val config = repo.getForwardingConfig()
+        val decision = LicenseHeartbeatPolicy.decide(
+            repo.getHeartbeatState(),
+            System.currentTimeMillis(),
+            repo.isCloudBackendConfigured()
+        )
+        val destination = destinationLabel(config)
 
         val text = when {
             license !is LicenseSessionState.ActiveUser ->
                 getString(R.string.service_notification_locked)
+            LicenseHeartbeatPolicy.stopsForwarding(decision) ->
+                LicenseHeartbeatPolicy.reasonArabic(decision)
             !config.isForwardingEnabled || !config.isReadyToForward ->
                 getString(R.string.service_notification_text_paused)
             config.isNotificationSourceReady && !config.isSmsSourceReady ->
-                getString(R.string.service_notification_text_notif, config.notificationPackages.size, config.targetPhoneNumber)
+                getString(R.string.service_notification_text_notif, config.notificationPackages.size, destination)
             config.matchMode == SectionMatchMode.ALL_SMS ->
-                getString(R.string.service_notification_text_all, config.targetPhoneNumber)
+                getString(R.string.service_notification_text_all, destination)
             else ->
                 getString(
                     R.string.service_notification_text_section,
                     config.sectionName,
-                    config.targetPhoneNumber
+                    destination
                 )
         }
         val mgr = getSystemService(NotificationManager::class.java)
         mgr?.notify(NOTIFICATION_ID, buildNotification(getString(R.string.service_notification_title), text))
+    }
+
+    /**
+     * Where a message actually goes. A shop that only uses Telegram has no phone destination,
+     * so it must never be shown an empty or foreign number.
+     */
+    private fun destinationLabel(config: ForwardingConfig): String = when {
+        config.channelSelection.usesSms -> config.targetPhoneNumber
+        else -> "محادثة تليجرام"
     }
 
     private fun buildNotification(title: String, text: String): Notification {
@@ -169,6 +257,8 @@ class SmsForwardService : Service() {
     companion object {
         const val ACTION_STOP = "com.example.action.HISN_STOP_SERVICE"
         private const val NOTIFICATION_ID = 4401
+        private const val LOOP_INTERVAL_MS = 45_000L
+        private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
 
         fun startOrKick(context: Context): Boolean {
             val intent = Intent(context, SmsForwardService::class.java)

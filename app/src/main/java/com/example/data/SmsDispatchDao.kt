@@ -76,6 +76,23 @@ interface SmsDispatchDao {
     @Query("UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun resetForManualRetry(id: Long, nowMs: Long)
 
+    /**
+     * Rows the carrier took but whose sent callback never arrived. They are marked terminal,
+     * never resent, so a lost callback cannot turn into a duplicate message for the customer.
+     */
+    @Query("SELECT * FROM sms_dispatches WHERE status = 'SENDING' AND updatedAtMs <= :staleBeforeMs")
+    suspend fun getStaleSending(staleBeforeMs: Long): List<SmsDispatchEntity>
+
+    /** Drops the message body of old rows and keeps everything the delivery log needs. */
+    @Query(
+        """
+        UPDATE sms_dispatches 
+        SET messageBody = :placeholder, updatedAtMs = :nowMs 
+        WHERE createdAtMs < :cutoffMs AND messageBody != :placeholder
+        """
+    )
+    suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int
+
     @Query("DELETE FROM sms_dispatches")
     suspend fun clearAll()
 }

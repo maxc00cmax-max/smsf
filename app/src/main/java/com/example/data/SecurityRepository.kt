@@ -9,6 +9,7 @@ import com.example.security.ClockGuard
 import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
+import com.example.security.LicenseHeartbeatState
 import com.example.security.OfflineTokenEngine
 import com.example.security.Pbkdf2Helper
 import com.example.security.SecurityAuditReport
@@ -337,6 +338,9 @@ class SecurityRepository(
             targetVerified = targetVerified,
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
             telegramConnected = vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
+            bodyRetentionDays = RetentionPolicy.normalizedDays(
+                vault.getInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.DEFAULT_RETENTION_DAYS)
+            ),
             isForwardingEnabled = enabled
         )
     }
@@ -360,7 +364,27 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TARGET_VERIFIED, config.targetVerified)
         vault.putString(KEY_CFG_CHANNEL_SELECTION, config.channelSelection.name)
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
+        vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
+    }
+
+    /** True when a backend URL is saved and it passes the public-HTTPS check. */
+    fun isCloudBackendConfigured(): Boolean =
+        isSafePublicHttpsBaseUrl(getCloudBackendUrl().trim().trimEnd('/'))
+
+    fun getHeartbeatState(): LicenseHeartbeatState = LicenseHeartbeatState(
+        lastAttemptAtMs = vault.getLong(KEY_HB_LAST_ATTEMPT_MS, 0L),
+        lastSuccessAtMs = vault.getLong(KEY_HB_LAST_SUCCESS_MS, 0L),
+        lastStatus = vault.getString(KEY_HB_LAST_STATUS).orEmpty()
+            .ifBlank { LicenseHeartbeatState.STATUS_UNKNOWN },
+        consecutiveFailures = vault.getInt(KEY_HB_FAILURES, 0)
+    )
+
+    fun saveHeartbeatState(state: LicenseHeartbeatState) {
+        vault.putLong(KEY_HB_LAST_ATTEMPT_MS, state.lastAttemptAtMs)
+        vault.putLong(KEY_HB_LAST_SUCCESS_MS, state.lastSuccessAtMs)
+        vault.putString(KEY_HB_LAST_STATUS, state.lastStatus)
+        vault.putInt(KEY_HB_FAILURES, state.consecutiveFailures)
     }
 
     fun onSystemTimeChanged() {
@@ -446,5 +470,10 @@ class SecurityRepository(
         private const val KEY_CFG_CHANNEL_SELECTION = "cfg_channel_selection"
         private const val KEY_CFG_TELEGRAM_CONNECTED = "cfg_telegram_connected"
         private const val KEY_SCREEN_SECURE_OVERRIDE = "sec_flag_secure_override"
+        private const val KEY_CFG_RETENTION_DAYS = "cfg_body_retention_days"
+        private const val KEY_HB_LAST_ATTEMPT_MS = "hb_last_attempt_ms"
+        private const val KEY_HB_LAST_SUCCESS_MS = "hb_last_success_ms"
+        private const val KEY_HB_LAST_STATUS = "hb_last_status"
+        private const val KEY_HB_FAILURES = "hb_failures"
     }
 }

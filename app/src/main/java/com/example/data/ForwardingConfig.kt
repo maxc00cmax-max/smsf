@@ -58,6 +58,9 @@ data class ForwardingConfig(
     /** Cached mirror of the Telegram credential store, so the queue gates stay cheap. */
     val telegramConnected: Boolean = false,
 
+    /** How many days a stored message body is kept before only its metadata remains. */
+    val bodyRetentionDays: Int = RetentionPolicy.DEFAULT_RETENTION_DAYS,
+
     val isForwardingEnabled: Boolean = false
 ) {
     val isSmsSourceReady: Boolean

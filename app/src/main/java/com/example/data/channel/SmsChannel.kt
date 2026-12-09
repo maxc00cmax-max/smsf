@@ -8,6 +8,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import com.example.R
+import com.example.data.ForwardedText
 import com.example.data.SmsDispatchEntity
 import com.example.sms.SimSlotHelper
 import com.example.sms.SmsFailureNotifier
@@ -40,14 +41,18 @@ class SmsChannel(
             isSimTest -> item.messageBody
             includeSenderHeader -> {
                 val sectionLabel = item.matchedSection.ifBlank { "SMS" }
-                context.getString(
-                    R.string.forwarded_prefix_section,
-                    sectionLabel,
-                    item.originalSender.ifBlank { "غير معروف" },
-                    item.messageBody
+                ForwardedText.append(
+                    context.getString(
+                        R.string.forwarded_prefix_section,
+                        sectionLabel,
+                        item.originalSender.ifBlank { "غير معروف" },
+                        item.messageBody
+                    ),
+                    item.id,
+                    item.createdAtMs
                 )
             }
-            else -> item.messageBody
+            else -> ForwardedText.append(item.messageBody, item.id, item.createdAtMs)
         }
 
         return try {

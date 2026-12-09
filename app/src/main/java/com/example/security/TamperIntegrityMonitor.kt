@@ -7,6 +7,7 @@ import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Debug
 import android.os.Process
+import com.example.BuildConfig
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -33,14 +34,12 @@ data class SecurityAuditReport(
 
 object TamperIntegrityMonitor {
 
-    private const val VAULT_PINNED_SIG_KEY = "pinned_apk_sig_sha256"
-
     fun audit(context: Context, vault: KeystoreVault, clockTampered: Boolean): SecurityAuditReport {
         val debugger = checkDebugger()
         val root = checkRoot()
         val hook = checkHookFrameworks() || checkFridaPort()
         val sigHash = readApkSignatureSha256(context)
-        val sigMismatch = checkSignaturePinning(vault, sigHash)
+        val sigMismatch = ApkSignaturePins.isMismatch(ApkSignaturePins.expectedHashes(BuildConfig.DEBUG), sigHash)
         val proxyOrVpn = checkProxyOrVpn(context)
         val cloneEnv = checkCloneEnvironment(context)
         val keystoreOk = vault.isHardwareKeystoreAvailable()
@@ -155,23 +154,12 @@ object TamperIntegrityMonitor {
                 info.signatures?.firstOrNull()?.toByteArray()
             }
             if (rawBytes == null) {
-                "UNAVAILABLE"
+                ApkSignaturePins.UNAVAILABLE
             } else {
                 MessageDigest.getInstance("SHA-256")
                     .digest(rawBytes)
                     .joinToString(":") { "%02X".format(it) }
             }
-        }.getOrDefault("UNAVAILABLE")
-    }
-
-    private fun checkSignaturePinning(vault: KeystoreVault, currentHash: String): Boolean {
-        if (currentHash == "UNAVAILABLE") return false
-        val pinned = vault.getString(VAULT_PINNED_SIG_KEY)
-        return if (pinned.isNullOrBlank()) {
-            vault.putString(VAULT_PINNED_SIG_KEY, currentHash)
-            false
-        } else {
-            pinned != currentHash
-        }
+        }.getOrDefault(ApkSignaturePins.UNAVAILABLE)
     }
 }
