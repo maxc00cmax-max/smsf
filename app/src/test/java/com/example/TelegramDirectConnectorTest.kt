@@ -8,14 +8,20 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The shapes Telegram returns, pinned without a network.
  *
  * Robolectric is used here only because the parsers read org.json, which the plain JVM stub does
  * not implement; the code under test is the same code the app runs.
+ *
+ * The SDK is pinned to 34 on purpose. Robolectric would otherwise pick the app's target SDK, and
+ * Android SDK 36 needs Java 21 to build its sandbox, while the CI unit-test job runs Java 17. What
+ * is under test is JSON parsing, which does not differ between 34 and 36.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class TelegramDirectConnectorTest {
 
     @Test
