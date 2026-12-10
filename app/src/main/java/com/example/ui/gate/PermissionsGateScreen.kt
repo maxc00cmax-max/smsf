@@ -59,8 +59,7 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun PermissionsGateScreen(
     rows: List<GateRow>,
-    onRecheck: () -> Unit,
-    onContinueAnyway: () -> Unit
+    onRecheck: () -> Unit
 ) {
     val context = LocalContext.current
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -135,22 +134,6 @@ fun PermissionsGateScreen(
                 color = TextMuted
             )
         }
-
-        TextButton(
-            onClick = onContinueAnyway,
-            modifier = Modifier.testTag("gate_continue_anyway_button")
-        ) {
-            Text(
-                "متابعة مؤقتاً بدون الصلاحيات الناقصة",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextMuted
-            )
-        }
-        Text(
-            "لن يعمل الالتقاط والتوجيه قبل منحها، وسيظهر نقصها في شاشة الحالة.",
-            style = MaterialTheme.typography.labelMedium,
-            color = TextMuted
-        )
     }
 }
 

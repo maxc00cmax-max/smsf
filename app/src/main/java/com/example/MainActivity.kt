@@ -38,14 +38,12 @@ class MainActivity : ComponentActivity() {
 
                 val gateRows = PermissionGatePolicy.rows(uiState.permissions, Build.VERSION.SDK_INT)
                 val gateOpen = uiState.currentScreen == AppScreen.USER_DASHBOARD &&
-                    !uiState.permissionGateBypassed &&
                     !PermissionGatePolicy.isComplete(gateRows)
 
                 if (gateOpen) {
                     PermissionsGateScreen(
                         rows = gateRows,
-                        onRecheck = viewModel::refreshSystemState,
-                        onContinueAnyway = viewModel::bypassPermissionGate
+                        onRecheck = viewModel::refreshSystemState
                     )
                 } else when (uiState.currentScreen) {
                     AppScreen.ACTIVATION -> ActivationScreen(
