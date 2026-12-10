@@ -75,7 +75,8 @@ class NotificationRelayService : NotificationListenerService() {
             return
         }
 
-        val groupKey = item.group ?: pkg
+        // The notification carries the group key; StatusBarNotification has no Kotlin property for it.
+        val groupKey = notification.group ?: pkg
         if (isGroupSummary) {
             if (NotificationGroupTracker.shouldSkipSummary(groupKey, now)) {
                 recordDecision(item, pkg, title, CaptureOutcome.GROUP_SUMMARY_SKIPPED, "وصل محتوى المجموعة قبله")
