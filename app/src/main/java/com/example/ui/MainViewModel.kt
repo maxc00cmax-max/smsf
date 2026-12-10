@@ -637,11 +637,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sends one real message through the Telegram channel, so a shop can re-check the connection
-     * months after setup. It goes through the same queue as a forwarded message: same credential
-     * store, same error mapping, same log row.
-     */
-    /**
      * Connects a bot with no backend at all: the ungated build has no licence token, so the
      * server-mediated path cannot identify the shop. The token is proved with getMe, the chat is
      * found from getUpdates, and nothing is saved until a real test message arrives.
@@ -685,6 +680,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Sends one real message through the Telegram channel, so a shop can re-check the connection
+     * months after setup. It goes through the same queue as a forwarded message: same credential
+     * store, same error mapping, same log row.
+     */
     fun testTelegramChannelNow() {
         if (_uiState.value.isTestingTelegram) return
         viewModelScope.launch {

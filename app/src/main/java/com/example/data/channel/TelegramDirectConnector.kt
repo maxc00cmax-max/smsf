@@ -1,5 +1,6 @@
 package com.example.data.channel
 
+import com.example.data.cloud.TelegramChatCandidate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
