@@ -36,7 +36,9 @@ class MainActivity : ComponentActivity() {
                 val successCount by viewModel.successCount.collectAsStateWithLifecycle()
                 val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
 
-                val gateRows = PermissionGatePolicy.rows(uiState.permissions, Build.VERSION.SDK_INT)
+                val gateRows = PermissionGatePolicy.startupRows(
+                    uiState.permissions, Build.VERSION.SDK_INT, uiState.forwardingConfig
+                )
                 val gateOpen = uiState.currentScreen == AppScreen.USER_DASHBOARD &&
                     !PermissionGatePolicy.isComplete(gateRows)
 

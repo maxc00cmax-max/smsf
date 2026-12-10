@@ -69,7 +69,7 @@ object InboundQueueWriter {
             val sender = message.sender
             val fullBody = message.body
             if (fullBody.isBlank()) continue
-            val sourceSubId = message.sourceSubscriptionId.takeIf { it > 0 } ?: subId
+            val sourceSubId = message.sourceSubscriptionId.takeIf { it >= 0 } ?: subId
 
             if (SectionMatcher.isSamePhoneNumber(sender, config.targetPhoneNumber)) {
                 recordSkipped(missedDao, sender, MissedReason.OWN_NUMBER, sourceSubId, nowMs)

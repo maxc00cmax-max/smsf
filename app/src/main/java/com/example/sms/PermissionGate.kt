@@ -1,5 +1,7 @@
 package com.example.sms
 
+import com.example.data.ForwardingConfig
+
 /**
  * The permissions the app actually needs, and why, in the order a shop owner should grant them.
  *
@@ -33,6 +35,21 @@ object PermissionGatePolicy {
      * @param sdkInt the phone's API level, so POST_NOTIFICATIONS only appears where it exists. On
      * older phones the permission does not exist and asking for it would be a lie.
      */
+    /** The first screen leaves optional source and outbound permissions to their settings. */
+    fun startupRows(permissions: PermissionsSnapshot, sdkInt: Int, config: ForwardingConfig): List<GateRow> =
+        rows(permissions, sdkInt).filter { row ->
+            when (row.item) {
+                GateItem.READ_SMS, GateItem.RECEIVE_SMS -> config.smsForwardingEnabled
+                GateItem.NOTIFICATION_ACCESS, GateItem.SEND_SMS, GateItem.PHONE_STATE -> false
+                GateItem.POST_NOTIFICATIONS, GateItem.BATTERY_EXEMPT -> true
+            }
+        }
+
+    fun allowsForwarding(config: ForwardingConfig, permissions: PermissionsSnapshot): Boolean =
+        (!config.smsForwardingEnabled || (permissions.readSms && permissions.receiveSms)) &&
+            (!config.notificationForwardingEnabled || permissions.notificationAccessGranted) &&
+            (!config.needsSmsSendPermission || (permissions.sendSms && permissions.readPhoneState))
+
     fun rows(permissions: PermissionsSnapshot, sdkInt: Int): List<GateRow> {
         val rows = ArrayList<GateRow>(7)
         rows.add(

@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.example.data.ForwardingConfig
 
 data class PermissionsSnapshot(
     val readSms: Boolean,
@@ -81,18 +82,16 @@ object PermissionsHelper {
         )
     }
 
-    fun requiredRuntimePermissions(): Array<String> {
-        val list = mutableListOf(
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.READ_SMS,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_PHONE_STATE
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        return list.toTypedArray()
-    }
+    fun missingRuntimePermissions(config: ForwardingConfig, permissions: PermissionsSnapshot): Array<String> =
+        buildList {
+            if (config.smsForwardingEnabled && !permissions.receiveSms) add(Manifest.permission.RECEIVE_SMS)
+            if (config.smsForwardingEnabled && !permissions.readSms) add(Manifest.permission.READ_SMS)
+            if (config.channelSelection.usesSms && !permissions.sendSms) add(Manifest.permission.SEND_SMS)
+            if (config.channelSelection.usesSms && !permissions.readPhoneState) add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.postNotifications) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
 
     fun buildAppDetailsSettingsIntent(context: Context): Intent {
         return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {

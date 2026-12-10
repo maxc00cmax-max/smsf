@@ -195,7 +195,9 @@ jobs:
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -no-snapshot
-          script: ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+          script: |
+            ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
+            ./scripts/sms-ingress-smoke.sh
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4

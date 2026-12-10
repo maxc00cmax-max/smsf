@@ -36,6 +36,7 @@ import com.example.sms.InstalledAppsHelper
 import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
 import com.example.sms.OemBackgroundGuide
+import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
 import com.example.sms.PermissionsSnapshot
 import com.example.sms.SectionAnalysisResult
@@ -616,10 +617,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val curCfg = securityRepo.getForwardingConfig()
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val curAudit = securityRepo.runSecurityAudit()
-                val hasActiveSourcePerm = (!curCfg.smsForwardingEnabled || curPerms.allSmsCoreGranted) &&
-                    (!curCfg.notificationForwardingEnabled || curPerms.notificationAccessGranted)
+                val allowed = PermissionGatePolicy.allowsForwarding(curCfg, curPerms)
 
-                if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
+                if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !allowed)) {
                     Triple(curCfg, curPerms, curAudit)
                 } else {
                     if (enable && (!curCfg.isForwardingEnabled || securityRepo.inboxWatermarkMs() <= 0L)) {

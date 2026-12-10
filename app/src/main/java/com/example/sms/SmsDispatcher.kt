@@ -1,6 +1,7 @@
 package com.example.sms
 
 import android.content.Context
+import android.net.ConnectivityManager
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -180,7 +181,12 @@ class SmsDispatcher(private val context: Context) {
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
         val result = when (item.channel) {
             DispatchChannelNames.TELEGRAM -> TelegramDestinationDispatch.send(item, config) { credentials ->
-                TelegramChannel(credentials).send(item)
+                val connectivity = context.getSystemService(ConnectivityManager::class.java)
+                if (connectivity != null && connectivity.activeNetwork == null) {
+                    ChannelSendResult.Deferred("no_network", 60_000L)
+                } else {
+                    TelegramChannel(credentials).send(item)
+                }
             }
             else -> {
                 val recipientStillEnabled = isSimTest ||

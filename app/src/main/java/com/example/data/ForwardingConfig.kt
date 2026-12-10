@@ -121,6 +121,13 @@ data class ForwardingConfig(
             }
         }
 
+    val needsSmsSendPermission: Boolean
+        get() = if (hasDestinationStore || destinations.isNotEmpty()) {
+            enabledDestinations().any { it.kind == DestinationKind.SMS }
+        } else {
+            channelSelection.usesSms
+        }
+
     val isReadyToForward: Boolean
         get() = (isSmsSourceReady || isNotificationSourceReady) && isDestinationReady
 

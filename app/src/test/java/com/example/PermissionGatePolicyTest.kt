@@ -1,5 +1,8 @@
 package com.example
 
+import com.example.data.ChannelSelection
+import com.example.data.DispatchDestination
+import com.example.data.ForwardingConfig
 import com.example.sms.GateItem
 import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsSnapshot
@@ -77,6 +80,35 @@ class PermissionGatePolicyTest {
             sdkInt = 34
         )
         assertEquals("تبقّى 3 صلاحيات", PermissionGatePolicy.summaryArabic(rows))
+    }
+
+    @Test
+    fun receivingSmsForTelegramDoesNotRequireOutboundOrNotificationAccess() {
+        val permissions = grantedAll().copy(sendSms = false, readPhoneState = false, notificationAccessGranted = false)
+        val config = ForwardingConfig(channelSelection = ChannelSelection.TELEGRAM_ONLY)
+        assertTrue(PermissionGatePolicy.isComplete(PermissionGatePolicy.startupRows(permissions, sdkInt = 34, config)))
+        assertTrue(PermissionGatePolicy.allowsForwarding(config, permissions))
+        assertFalse(PermissionGatePolicy.allowsForwarding(config, permissions.copy(readSms = false)))
+        assertFalse(PermissionGatePolicy.allowsForwarding(config, permissions.copy(receiveSms = false)))
+        assertFalse(PermissionGatePolicy.allowsForwarding(config.copy(notificationForwardingEnabled = true), permissions))
+        assertFalse(PermissionGatePolicy.allowsForwarding(config.copy(channelSelection = ChannelSelection.BOTH), permissions))
+    }
+
+    @Test
+    fun disabledSmsDestinationDoesNotBlockEnabledTelegramDestination() {
+        val phone = "01000000000"
+        val sms = DispatchDestination.sms(phone)
+        val telegram = DispatchDestination.telegram("test-bot", "10", "test", "test")
+        val config = ForwardingConfig(
+            channelSelection = ChannelSelection.BOTH,
+            hasDestinationStore = true,
+            destinations = listOf(sms.copy(enabled = false), telegram),
+            targetPhoneNumber = phone,
+            targetVerified = true
+        )
+        val permissions = grantedAll().copy(sendSms = false)
+        assertTrue(PermissionGatePolicy.allowsForwarding(config, permissions))
+        assertFalse(PermissionGatePolicy.allowsForwarding(config.copy(destinations = listOf(sms, telegram)), permissions))
     }
 
     @Test

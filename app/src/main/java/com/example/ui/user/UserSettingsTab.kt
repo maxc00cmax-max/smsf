@@ -360,6 +360,8 @@ private fun CompactPermissionsCard(
 ) {
     val context = LocalContext.current
     val perms = state.permissions
+    val config = state.forwardingConfig
+    val missingRuntime = PermissionsHelper.missingRuntimePermissions(config, perms)
     val oem = state.oemGuide
     var expanded by rememberSaveable(perms.allSystemImmunityGranted) {
         mutableStateOf(!perms.allSystemImmunityGranted)
@@ -441,9 +443,9 @@ private fun CompactPermissionsCard(
                         CompactPermChip("منع السحب", perms.autoRevokeWhitelisted)
                     }
 
-                    if (!perms.allSmsCoreGranted || !perms.readPhoneState || !perms.postNotifications) {
+                    if (missingRuntime.isNotEmpty()) {
                         Button(
-                            onClick = { permissionLauncher.launch(PermissionsHelper.requiredRuntimePermissions()) },
+                            onClick = { permissionLauncher.launch(missingRuntime) },
                             colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = ObsidianBg),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -456,7 +458,7 @@ private fun CompactPermissionsCard(
                         }
                     }
 
-                    if (!perms.notificationAccessGranted) {
+                    if (config.notificationForwardingEnabled && !perms.notificationAccessGranted) {
                         OutlinedButton(
                             onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
                             border = BorderStroke(1.dp, AmberAccent),
