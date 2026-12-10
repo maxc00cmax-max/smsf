@@ -62,6 +62,12 @@ data class ForwardingConfig(
     val targetVerified: Boolean = false,
 
     val channelSelection: ChannelSelection = ChannelSelection.SMS_ONLY,
+    /**
+     * Every place a forwarded message goes, each with its own state. When this is empty the app
+     * falls back to the single SMS number and the single bot of the older build, which keeps an
+     * upgraded phone working before its destinations have been migrated.
+     */
+    val destinations: List<DispatchDestination> = emptyList(),
     /** Cached mirror of the Telegram credential store, so the queue gates stay cheap. */
     val telegramConnected: Boolean = false,
 
@@ -91,9 +97,21 @@ data class ForwardingConfig(
     val isTelegramReady: Boolean
         get() = telegramConnected
 
-    /** True when every destination the selected channels need is configured. */
+    /**
+     * The destinations that will actually receive a message: on, complete, and of a kind the shop
+     * has switched on.
+     */
+    fun enabledDestinations(): List<DispatchDestination> = destinations.filter { destination ->
+        destination.enabled && destination.isComplete && when (destination.kind) {
+            DestinationKind.SMS -> channelSelection.usesSms
+            DestinationKind.TELEGRAM -> channelSelection.usesTelegram
+        }
+    }
+
+    /** True when at least one destination can receive a message. */
     val isDestinationReady: Boolean
         get() {
+            if (destinations.isNotEmpty()) return enabledDestinations().isNotEmpty()
             val selection = channelSelection
             return when {
                 selection.usesSms && selection.usesTelegram -> isSmsTargetReady && isTelegramReady
@@ -109,9 +127,13 @@ data class ForwardingConfig(
      * Where messages actually go, in the words the dashboard and the service notification use.
      * A shop that only uses Telegram has no phone destination, so it is never shown one.
      */
-    fun destinationLabel(telegramLabel: String = "محادثة تليجرام"): String = when {
-        channelSelection.usesSms -> targetPhoneNumber
-        else -> telegramLabel
+    fun destinationLabel(telegramLabel: String = "محادثة تليجرام"): String {
+        val ready = enabledDestinations()
+        if (ready.isNotEmpty()) return ready.joinToString(" + ") { it.displayLabel() }
+        return when {
+            channelSelection.usesSms -> targetPhoneNumber
+            else -> telegramLabel
+        }
     }
 }
 

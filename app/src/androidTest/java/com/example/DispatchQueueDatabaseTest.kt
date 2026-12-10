@@ -56,7 +56,8 @@ class DispatchQueueDatabaseTest {
         createdAtMs: Long = 1_000_000L,
         status: String = DispatchStatus.PENDING,
         nextRetryAtMs: Long = 0L,
-        errorReason: String? = null
+        errorReason: String? = null,
+        destinationId: String = channel
     ) = SmsDispatchEntity(
         originalSender = "VF-Cash",
         matchedSection = "VF-Cash",
@@ -64,6 +65,8 @@ class DispatchQueueDatabaseTest {
         targetPhone = "01012345678",
         subscriptionId = 1,
         dedupeHash = hash,
+        destinationId = destinationId,
+        destinationLabel = destinationId,
         channel = channel,
         status = status,
         nextRetryAtMs = nextRetryAtMs,
@@ -72,7 +75,7 @@ class DispatchQueueDatabaseTest {
     )
 
     @Test
-    fun aDuplicateIsJudgedPerChannelSoBothChannelsStillDeliver() = runBlocking {
+    fun aDuplicateIsJudgedPerDestinationSoEveryDestinationStillDelivers() = runBlocking {
         val now = 1_000_000L
         dao.insert(row(hash = "h1", channel = DispatchChannelNames.SMS, createdAtMs = now))
 

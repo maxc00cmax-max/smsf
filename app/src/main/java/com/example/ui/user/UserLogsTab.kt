@@ -190,7 +190,11 @@ private fun CompactDispatchCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isSimTest) "اختبار ← ${item.targetPhone}" else "${item.originalSender} ← ${item.targetPhone}",
+                    text = if (isSimTest) {
+                        "اختبار ← ${item.targetPhone}"
+                    } else {
+                        "${item.originalSender} ← ${item.destinationLabel.ifBlank { item.targetPhone }}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,

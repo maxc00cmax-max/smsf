@@ -2,7 +2,9 @@ package com.example.sms
 
 import android.content.Context
 import com.example.HisnApplication
+import com.example.data.DestinationKind
 import com.example.data.DispatchStatus
+import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
@@ -101,13 +103,14 @@ class SmsDispatcher(private val context: Context) {
                 // A message that is going to be retried holds back the ones behind it on the same
                 // channel: when the network comes back the shop's phone receives them in the order
                 // they arrived, not shuffled by which one failed first.
-                if (item.channel in blockedChannels) continue
-                val outcome = dispatchOne(item, config.includeSenderHeader)
+                val queueKey = item.destinationId.ifBlank { item.channel }
+                if (queueKey in blockedChannels) continue
+                val outcome = dispatchOne(item, config)
                 if (outcome == AttemptOutcome.SENT) {
                     processed++
                     if (batch.size > 1) delay(1500L)
                 }
-                if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += item.channel
+                if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += queueKey
             }
             processed
         }
@@ -133,7 +136,7 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock false
             }
 
-            dispatchOne(entity, config.includeSenderHeader) == AttemptOutcome.SENT
+            dispatchOne(entity, config) == AttemptOutcome.SENT
         }
     }
 
@@ -170,13 +173,13 @@ class SmsDispatcher(private val context: Context) {
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,
-        includeSenderHeader: Boolean
+        config: ForwardingConfig
     ): AttemptOutcome {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
         val result = when (item.channel) {
-            DispatchChannelNames.TELEGRAM -> sendViaTelegram(item)
-            else -> SmsChannel(context, includeSenderHeader).send(item)
+            DispatchChannelNames.TELEGRAM -> sendViaTelegram(item, config)
+            else -> SmsChannel(context, config.includeSenderHeader).send(item)
         }
 
         val now = System.currentTimeMillis()
@@ -222,15 +225,23 @@ class SmsDispatcher(private val context: Context) {
             is ChannelSendResult.CredentialInvalid -> {
                 val reason = reasonArabic(item.channel, result.reason)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
-                onTelegramCredentialInvalid()
+                onTelegramCredentialInvalid(item, config)
                 reportFailure(item, -5, reason, isSimTest)
                 AttemptOutcome.FAILED
             }
         }
     }
 
-    private suspend fun sendViaTelegram(item: SmsDispatchEntity): ChannelSendResult {
-        val credentials = telegramCredentials.load()
+    /**
+     * Sends through the bot this row belongs to.
+     *
+     * Each destination carries its own token and chat, so one bot being revoked or blocked is a
+     * failure on its own rows and says nothing about the others.
+     */
+    private suspend fun sendViaTelegram(item: SmsDispatchEntity, config: ForwardingConfig): ChannelSendResult {
+        val destination = config.destinations.firstOrNull { it.id == item.destinationId }
+        val credentials = destination?.telegramCredentials()
+            ?: telegramCredentials.load()
             ?: return ChannelSendResult.CredentialInvalid("not_connected")
         return TelegramChannel(credentials).send(item)
     }
@@ -257,9 +268,24 @@ class SmsDispatcher(private val context: Context) {
         return false
     }
 
-    private suspend fun onTelegramCredentialInvalid() {
+    /**
+     * A rejected token is a problem with one bot, not with every bot.
+     *
+     * The single-bot build cleared the cached credential here, which was right when there was only
+     * one. With a list, the failing destination keeps its own failed rows and the others keep
+     * sending; the cached single credential is only cleared when there is no list at all.
+     */
+    private suspend fun onTelegramCredentialInvalid(item: SmsDispatchEntity, config: ForwardingConfig) {
+        if (config.destinations.isNotEmpty()) {
+            val othersReady = config.destinations.any {
+                it.id != item.destinationId && it.kind == DestinationKind.TELEGRAM && it.isComplete
+            }
+            if (!othersReady && config.telegramConnected) {
+                securityRepo.saveForwardingConfig(config.copy(telegramConnected = false))
+            }
+            return
+        }
         telegramCredentials.clear()
-        val config = securityRepo.getForwardingConfig()
         if (config.telegramConnected) {
             securityRepo.saveForwardingConfig(config.copy(telegramConnected = false))
         }

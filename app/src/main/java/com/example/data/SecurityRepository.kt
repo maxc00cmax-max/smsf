@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import com.example.BuildConfig
+import com.example.data.channel.TelegramCredentialStore
 import com.example.security.AdminSessionPolicy
 import com.example.security.ClockGuard
 import com.example.security.ClockStatus
@@ -37,6 +38,11 @@ class SecurityRepository(
     private val clockGuard: ClockGuard = ClockGuard(vault)
 ) {
     val deviceId: String by lazy { DeviceFingerprintProvider.getDeviceId(context) }
+
+    /** The destination list, in the vault next to the rest of the settings. */
+    val destinationStore: DispatchDestinationStore by lazy { DispatchDestinationStore(vault) }
+
+    private val legacyTelegramCredentials: TelegramCredentialStore by lazy { TelegramCredentialStore(vault) }
 
     fun evaluateActiveLicense(): LicenseSessionState {
         // The ungated build: no token, no clock anchor, no server. The licence code below is
@@ -238,6 +244,11 @@ class SecurityRepository(
         val targetVerified = vault.getBoolean(KEY_CFG_TARGET_VERIFIED, false)
         val enabled = vault.getBoolean(KEY_CFG_ENABLED, false)
 
+        // An upgraded phone has one bot and one number and no list yet: the migration copies them
+        // in, token and all, so nothing has to be entered a second time.
+        val destinations = destinationStore.migrateLegacyIfEmpty(phone, legacyTelegramCredentials.load())
+        val telegramReady = destinations.any { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+
         return ForwardingConfig(
             smsForwardingEnabled = smsEnabled,
             sectionName = section,
@@ -256,7 +267,8 @@ class SecurityRepository(
             includeSenderHeader = includeHeader,
             targetVerified = targetVerified,
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
-            telegramConnected = vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
+            destinations = destinations,
+            telegramConnected = telegramReady || vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
             bodyRetentionDays = RetentionPolicy.normalizedDays(
                 vault.getInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.DEFAULT_RETENTION_DAYS)
             ),
@@ -285,6 +297,11 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TARGET_VERIFIED, config.targetVerified)
         vault.putString(KEY_CFG_CHANNEL_SELECTION, config.channelSelection.name)
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
+        // Only a list that was actually read and edited is written back; an empty one means the
+        // caller built the config from scratch, and saving it would wipe the shop's destinations.
+        if (config.destinations.isNotEmpty()) {
+            destinationStore.save(config.destinations)
+        }
         vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
 

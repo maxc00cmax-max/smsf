@@ -35,9 +35,12 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SmsDispatchEntity?
 
-    /** Dedupe is per channel: the same message must still reach SMS and Telegram in both mode. */
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND channel = :channel AND createdAtMs >= :sinceMs")
-    suspend fun countRecentWithHash(hash: String, channel: String, sinceMs: Long): Int
+    /**
+     * Dedupe is per destination, not per channel: the same message has to reach every destination
+     * once, and a retry has to skip the destinations that already have it.
+     */
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND destinationId = :destinationId AND createdAtMs >= :sinceMs")
+    suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SmsDispatchEntity): Long

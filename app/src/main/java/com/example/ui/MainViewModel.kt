@@ -7,6 +7,8 @@ import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.ChannelSelection
+import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
@@ -49,6 +51,7 @@ import com.example.sms.SmsForwardService
 import com.example.sms.SmsInboxAnalyzer
 import com.example.sms.SmsWatchdogJobService
 import com.example.sms.UrgentFailureAlert
+import com.example.ui.user.DestinationCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -579,6 +582,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
                 }
                 securityRepo.saveForwardingConfig(verifiedConfig)
+                if (cleanPhone.count { it.isDigit() } in 8..16) {
+                    securityRepo.destinationStore.upsert(DispatchDestination.sms(cleanPhone))
+                }
                 if (!verifiedConfig.isForwardingEnabled) {
                     SmsForwardService.stop(app)
                     SmsWatchdogJobService.cancel(app)
@@ -725,6 +731,96 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _uiState.update { it.copy(isTestingTelegram = false, telegramTestMessage = message) }
+        }
+    }
+
+    /**
+     * One entry point for the destinations card: add a bot, add a number, switch one off, remove one.
+     *
+     * Every change re-reads the configuration so the rest of the app sees the new list, and a list
+     * that no longer has a ready destination switches forwarding off rather than leaving a service
+     * running that cannot deliver anything.
+     */
+    fun handleDestinationCommand(command: DestinationCommand) {
+        when (command) {
+            is DestinationCommand.AddSms -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    val phone = command.phone.trim()
+                    if (phone.count { it.isDigit() } in 8..16) {
+                        app.securityRepository.destinationStore.upsert(DispatchDestination.sms(phone, command.name.trim()))
+                    }
+                }
+                refreshAfterDestinationChange()
+            }
+
+            is DestinationCommand.SetEnabled -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    app.securityRepository.destinationStore.setEnabled(command.id, command.enabled)
+                }
+                refreshAfterDestinationChange()
+            }
+
+            is DestinationCommand.Remove -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    app.securityRepository.destinationStore.remove(command.id)
+                }
+                refreshAfterDestinationChange("تم حذف الوجهة")
+            }
+
+            is DestinationCommand.AddTelegram -> viewModelScope.launch {
+                _uiState.update { it.copy(isTestingTelegram = true) }
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching { telegramDirect.connect(command.botToken, command.chatId) }.getOrNull()
+                }
+                val message = when (outcome) {
+                    is TelegramDirectConnector.Outcome.Connected -> {
+                        withContext(Dispatchers.IO) {
+                            val credentials = outcome.credentials
+                            app.securityRepository.destinationStore.upsert(
+                                DispatchDestination.telegram(
+                                    botToken = credentials.botToken,
+                                    chatId = credentials.chatId,
+                                    label = command.name.trim(),
+                                    chatTitle = credentials.chatTitle
+                                )
+                            )
+                        }
+                        "أُضيف البوت إلى الوجهات"
+                    }
+
+                    is TelegramDirectConnector.Outcome.NeedsSelection ->
+                        "هذا البوت في أكثر من محادثة. أرسل له رسالة من المحادثة المطلوبة فقط ثم أعد المحاولة، أو الصق معرّف المحادثة."
+
+                    is TelegramDirectConnector.Outcome.Failed -> outcome.message
+
+                    null -> "تعذر الاتصال بتليجرام. تحقق من الإنترنت وأعد المحاولة."
+                }
+                _uiState.update { it.copy(isTestingTelegram = false, telegramStatusMessage = message) }
+                refreshAfterDestinationChange()
+            }
+        }
+    }
+
+    private suspend fun refreshAfterDestinationChange(message: String? = null) {
+        val refreshed = withContext(Dispatchers.IO) {
+            val current = securityRepo.getForwardingConfig()
+            if (!current.isDestinationReady && current.isForwardingEnabled) {
+                val safe = current.copy(isForwardingEnabled = false)
+                securityRepo.saveForwardingConfig(safe)
+                SmsForwardService.stop(app)
+                securityRepo.getForwardingConfig()
+            } else {
+                current
+            }
+        }
+        _uiState.update {
+            it.copy(
+                forwardingConfig = refreshed,
+                telegramConnected = refreshed.destinations.any { d ->
+                    d.kind == DestinationKind.TELEGRAM && it.isComplete
+                },
+                telegramStatusMessage = message ?: it.telegramStatusMessage
+            )
         }
     }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
@@ -82,6 +83,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.ChannelSelection
+import com.example.data.DestinationKind
 import com.example.data.NotificationFormatMode
 import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
@@ -120,6 +122,7 @@ fun LazyListScope.userSettingsSections(
     onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
+    onDestinationCommand: (DestinationCommand) -> Unit,
     onConnectTelegram: (String?) -> Unit,
     onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
@@ -161,6 +164,13 @@ fun LazyListScope.userSettingsSections(
         )
     }
 
+    item(key = "destinations_section") {
+        CompactDestinationsCard(
+            state = state,
+            onDestinationCommand = onDestinationCommand
+        )
+    }
+
     item(key = "telegram_channel_section") {
         CompactTelegramChannelCard(
             state = state,
@@ -169,6 +179,167 @@ fun LazyListScope.userSettingsSections(
             onConnectTelegramDirect = onConnectTelegramDirect,
             onTestTelegram = onTestTelegram
         )
+    }
+}
+
+/**
+ * The list of places a forwarded message goes.
+ *
+ * One row per destination, each with its own switch, so a shop can run two bots and the SMS number
+ * at once and see which of them is on. A bot is added by pasting the token BotFather gave her; the
+ * chat is found for her, and the token never leaves the encrypted vault.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactDestinationsCard(
+    state: MainUiState,
+    onDestinationCommand: (DestinationCommand) -> Unit
+) {
+    val destinations = state.forwardingConfig.destinations
+    var showAddBot by remember { mutableStateOf(false) }
+    var newBotName by rememberSaveable { mutableStateOf("") }
+    var newBotToken by rememberSaveable { mutableStateOf("") }
+    var newBotChat by rememberSaveable { mutableStateOf("") }
+
+    if (showAddBot) {
+        AlertDialog(
+            onDismissRequest = { showAddBot = false },
+            containerColor = ObsidianSurface,
+            title = { Text("إضافة بوت تليجرام", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = newBotName,
+                        onValueChange = { newBotName = it },
+                        label = { Text("اسم الوجهة (مثال: بوت المحل)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_name_input")
+                    )
+                    OutlinedTextField(
+                        value = newBotToken,
+                        onValueChange = { newBotToken = it },
+                        label = { Text("توكن البوت من BotFather") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_token_input")
+                    )
+                    OutlinedTextField(
+                        value = newBotChat,
+                        onValueChange = { newBotChat = it },
+                        label = { Text("معرّف المحادثة (اتركه فارغاً لنجده تلقائياً)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_chat_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDestinationCommand(
+                            DestinationCommand.AddTelegram(
+                                name = newBotName,
+                                botToken = newBotToken,
+                                chatId = newBotChat
+                            )
+                        )
+                        showAddBot = false
+                    },
+                    modifier = Modifier.testTag("confirm_add_bot_button")
+                ) {
+                    Text("إضافة", color = EmeraldBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showAddBot = false }) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(
+            1.dp,
+            if (destinations.any { it.enabled && it.isComplete }) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Text("الوجهات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+
+            Text(
+                text = if (destinations.isEmpty()) {
+                    "لا توجد وجهات بعد. أضف رقماً أو بوتاً."
+                } else {
+                    "كل وجهة تُرسل إليها الرسالة مرة واحدة، ولكل واحدة حالتها في السجل."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            destinations.forEach { destination ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = destination.displayLabel(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = when {
+                                !destination.isComplete -> "ناقصة الإعداد"
+                                destination.kind == DestinationKind.SMS -> "رسالة SMS إلى ${destination.phone}"
+                                else -> "بوت تليجرام"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (destination.isComplete) TextSecondary else AmberAccent
+                        )
+                    }
+                    HisnSwitch(
+                        checked = destination.enabled,
+                        onCheckedChange = {
+                            onDestinationCommand(DestinationCommand.SetEnabled(destination.id, it))
+                        },
+                        modifier = Modifier.testTag("destination_switch_${destination.id}")
+                    )
+                    TextButton(
+                        onClick = { onDestinationCommand(DestinationCommand.Remove(destination.id)) },
+                        modifier = Modifier.testTag("destination_remove_${destination.id}")
+                    ) {
+                        Text("حذف", style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { showAddBot = true },
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_bot_button")
+            ) {
+                Icon(Icons.Filled.Add, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("إضافة بوت تليجرام", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 

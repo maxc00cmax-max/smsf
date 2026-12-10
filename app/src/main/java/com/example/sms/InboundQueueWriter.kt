@@ -1,5 +1,7 @@
 package com.example.sms
 
+import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.MissedInboundDao
@@ -8,6 +10,7 @@ import com.example.data.MissedReason
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.DispatchChannelNames
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -42,6 +45,9 @@ object InboundQueueWriter {
 
     /** A sender that keeps missing the rule collapses into one visible row per minute. */
     private const val SKIPPED_DEDUPE_WINDOW_MS = 60_000L
+
+    /** The id the single-bot build's Telegram rows carry, kept so their history lines up. */
+    internal const val LEGACY_TELEGRAM_ID = "telegram"
 
     private val writeMutex = Mutex()
 
@@ -105,8 +111,14 @@ object InboundQueueWriter {
                 config.sectionName
             }
 
-            for (channel in config.channelSelection.enabledChannels()) {
-                val recentDupes = dispatchDao.countRecentWithHash(dedupeHash, channel, nowMs - dedupeWindowMs)
+            // One row per destination: that is what gives each bot and the SMS number its own
+            // state, its own retry and its own visible line in the log.
+            for (destination in targetsFor(config)) {
+                val recentDupes = dispatchDao.countRecentWithHash(
+                    hash = dedupeHash,
+                    destinationId = destination.id,
+                    sinceMs = nowMs - dedupeWindowMs
+                )
                 if (recentDupes > 0) continue
 
                 dispatchDao.insert(
@@ -114,12 +126,17 @@ object InboundQueueWriter {
                         originalSender = sender,
                         matchedSection = sectionLabel,
                         messageBody = fullBody.take(MAX_STORED_BODY),
-                        targetPhone = config.targetPhoneNumber,
+                        targetPhone = destination.phone,
                         // Which SIM received it is history; which SIM sends it is the shop's choice.
                         subscriptionId = sourceSubId,
                         sendSubscriptionId = config.preferredSubscriptionId,
                         dedupeHash = dedupeHash,
-                        channel = channel,
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
+                        channel = when (destination.kind) {
+                            DestinationKind.SMS -> DispatchChannelNames.SMS
+                            DestinationKind.TELEGRAM -> DispatchChannelNames.TELEGRAM
+                        },
                         status = DispatchStatus.PENDING,
                         createdAtMs = nowMs,
                         updatedAtMs = nowMs
@@ -130,6 +147,30 @@ object InboundQueueWriter {
         }
 
         return written
+    }
+
+    /**
+     * The destinations to write a row for.
+     *
+     * A phone that has not been through the destination migration yet has an empty list, and it
+     * still has to forward: the single number and the single bot stand in, under the same ids the
+     * migration will give them, so no row is written twice when the list arrives.
+     */
+    internal fun targetsFor(config: ForwardingConfig): List<DispatchDestination> {
+        val ready = config.enabledDestinations()
+        if (ready.isNotEmpty()) return ready
+        if (config.destinations.isNotEmpty()) return emptyList()
+        return config.channelSelection.enabledChannels().map { channel ->
+            if (channel == DispatchChannelNames.SMS) {
+                DispatchDestination.sms(config.targetPhoneNumber)
+            } else {
+                DispatchDestination(
+                    id = LEGACY_TELEGRAM_ID,
+                    kind = DestinationKind.TELEGRAM,
+                    label = "تليجرام"
+                )
+            }
+        }
     }
 
     /** Metadata only: the reason a message was seen and not forwarded, never its text. */

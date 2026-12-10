@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SmsDispatchEntity::class, MissedInboundEntity::class],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -64,8 +64,22 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * One row per message per destination. Rows written before this migration were per channel,
+         * so their destination is the channel they went out on: their history stays readable and
+         * their dedupe window keeps working.
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN destinationId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN destinationLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE sms_dispatches SET destinationId = LOWER(channel) WHERE destinationId = ''")
+            }
+        }
+
         /** Every migration, in order. Exposed so the instrumented tests can prove an upgrade. */
-        val migrations: Array<Migration> get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        val migrations: Array<Migration>
+            get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
