@@ -758,14 +758,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         when (command) {
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
                 withContext(Dispatchers.IO) {
-                    app.securityRepository.destinationStore.setEnabled(command.id, command.enabled)
+                    SmsDispatcher.withDestinationMutation {
+                        securityRepo.destinationStore.setEnabled(command.id, command.enabled)
+                        if (!command.enabled) failUnsentForDestination(command.id)
+                    }
                 }
                 refreshAfterDestinationChange()
             }
 
             is DestinationCommand.Remove -> viewModelScope.launch {
                 withContext(Dispatchers.IO) {
-                    app.securityRepository.destinationStore.remove(command.id)
+                    SmsDispatcher.withDestinationMutation {
+                        securityRepo.destinationStore.remove(command.id)
+                        failUnsentForDestination(command.id)
+                    }
                 }
                 refreshAfterDestinationChange("تم حذف الوجهة")
             }
@@ -802,6 +808,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshAfterDestinationChange()
             }
         }
+    }
+
+    private suspend fun failUnsentForDestination(id: String) {
+        dispatchDao.failUnsentForDestination(
+            id,
+            SmsDispatcher.reasonArabic(DispatchChannelNames.SMS, "destination_unavailable"),
+            System.currentTimeMillis()
+        )
     }
 
     private suspend fun refreshAfterDestinationChange(message: String? = null) {

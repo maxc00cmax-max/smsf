@@ -134,6 +134,14 @@ interface SmsDispatchDao {
     )
     suspend fun deleteTerminalBefore(cutoffMs: Long): Int
 
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'FAILED', errorReason = :reason, updatedAtMs = :now
+        WHERE destinationId = :destinationId AND status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')
+        """
+    )
+    suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long): Int
+
     @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')")
     suspend fun clearAll()
 }

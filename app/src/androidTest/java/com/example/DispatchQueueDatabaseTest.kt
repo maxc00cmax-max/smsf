@@ -215,4 +215,16 @@ class DispatchQueueDatabaseTest {
         assertEquals(0, dao.markSendingUnconfirmed(id, Long.MAX_VALUE, "uncertain", 200))
         assertEquals(DispatchStatus.SENT, dao.getById(id)?.status)
     }
+
+    @Test
+    fun removingADestinationFailsItsQueuedRowsWithoutTouchingOtherDestinations() = runBlocking {
+        val queued = dao.insert(row("a", destinationId = "tg-a"))
+        val accepted = dao.insert(row("a-sent", destinationId = "tg-a", status = DispatchStatus.SENT))
+        val other = dao.insert(row("b", destinationId = "tg-b"))
+        assertEquals(1, dao.failUnsentForDestination("tg-a", "وجهة محذوفة", 2_000_000L))
+        assertEquals(DispatchStatus.FAILED, dao.getById(queued)?.status)
+        assertEquals("وجهة محذوفة", dao.getById(queued)?.errorReason)
+        assertEquals(DispatchStatus.SENT, dao.getById(accepted)?.status)
+        assertEquals(listOf(other), dao.getActionableBatch(2_000_000L).map { it.id })
+    }
 }

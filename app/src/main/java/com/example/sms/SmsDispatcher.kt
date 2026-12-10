@@ -290,6 +290,10 @@ class SmsDispatcher(private val context: Context) {
     companion object {
         private val dispatchMutex = Mutex()
 
+        /** A queued send cannot resolve a destination while a removal is being committed. */
+        internal suspend fun <T> withDestinationMutation(change: suspend () -> T): T =
+            dispatchMutex.withLock { change() }
+
         /**
          * When a deferred (environment) failure should be retried, or null when the 24h horizon
          * has passed and the message must fail loudly instead of waiting again.
