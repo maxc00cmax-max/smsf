@@ -8,6 +8,7 @@ import com.example.data.DispatchStatus
 import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
+import com.example.data.SmsPartReceipt
 import com.example.data.channel.DispatchChannelNames
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -173,7 +174,7 @@ class DispatchQueueDatabaseTest {
     @Test
     fun oldBodiesAreDroppedWhileTheDeliveryLogKeepsItsMetadata() = runBlocking {
         val now = 100L * RetentionPolicy.DAY_MS
-        val oldId = dao.insert(row("old", createdAtMs = now - 10L * RetentionPolicy.DAY_MS))
+        val oldId = dao.insert(row("old", status = DispatchStatus.DELIVERED, createdAtMs = now - 10L * RetentionPolicy.DAY_MS))
         val freshId = dao.insert(row("fresh", createdAtMs = now - 2L * RetentionPolicy.DAY_MS))
 
         val cutoff = RetentionPolicy.cutoffMs(now, 7)
@@ -185,9 +186,33 @@ class DispatchQueueDatabaseTest {
         assertEquals("تم استلام 250 جنيه", fresh?.messageBody)
         assertEquals("VF-Cash", old?.originalSender)
         assertEquals("VF-Cash", old?.matchedSection)
-        assertEquals(DispatchStatus.PENDING, old?.status)
+        assertEquals(DispatchStatus.DELIVERED, old?.status)
         assertTrue((old?.createdAtMs ?: 0L) < cutoff)
 
         assertEquals("pruning is idempotent", 0, dao.pruneBodiesBefore(cutoff, RetentionPolicy.REDACTED_BODY, now))
+    }
+
+    @Test
+    fun multipartReceiptsAreUniquePerPartAndAttempt() = runBlocking {
+        val id = dao.insert(row("multipart", status = DispatchStatus.SENDING))
+        val receipts = db.smsPartReceiptDao()
+        val lastPart = SmsPartReceipt(id, 1, "sent", 2)
+        receipts.record(lastPart)
+        receipts.record(lastPart)
+        receipts.record(lastPart.copy(attempt = 0, partIndex = 1))
+        receipts.record(lastPart.copy(kind = "delivered"))
+        assertEquals(1, receipts.count(id, 1, "sent"))
+        receipts.record(lastPart.copy(partIndex = 0))
+        receipts.record(lastPart.copy(partIndex = 1))
+        assertEquals(3, receipts.count(id, 1, "sent"))
+        assertEquals(1, receipts.count(id, 1, "delivered"))
+    }
+
+    @Test
+    fun staleRecoveryDoesNotOverwriteAnAcceptedMessage() = runBlocking {
+        val id = dao.insert(row("accepted", status = DispatchStatus.SENDING))
+        dao.updateStatus(id, DispatchStatus.SENT, null, 100)
+        assertEquals(0, dao.markSendingUnconfirmed(id, Long.MAX_VALUE, "uncertain", 200))
+        assertEquals(DispatchStatus.SENT, dao.getById(id)?.status)
     }
 }

@@ -27,7 +27,7 @@ class SmsQueueStateTest {
         assertEquals("مُسلّمة", DispatchStatusLabel.arabic(DispatchStatus.DELIVERED))
         assertEquals("إعادة محاولة (2)", DispatchStatusLabel.arabic(DispatchStatus.RETRY_SCHEDULED, retryCount = 2))
         assertEquals("بانتظار عودة الشبكة", DispatchStatusLabel.arabic(DispatchStatus.DEFERRED))
-        assertEquals("أُرسلت بدون تأكيد من الشبكة", DispatchStatusLabel.arabic(DispatchStatus.SENT_UNCONFIRMED))
+        assertEquals("تعذر تأكيد الإرسال", DispatchStatusLabel.arabic(DispatchStatus.SENT_UNCONFIRMED))
         assertEquals("فشلت", DispatchStatusLabel.arabic(DispatchStatus.FAILED))
     }
 

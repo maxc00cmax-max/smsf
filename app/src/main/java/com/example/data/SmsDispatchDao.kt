@@ -101,12 +101,21 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE status = 'SENDING' AND updatedAtMs <= :staleBeforeMs")
     suspend fun getStaleSending(staleBeforeMs: Long): List<SmsDispatchEntity>
 
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'SENT_UNCONFIRMED', errorReason = :reason, updatedAtMs = :nowMs
+        WHERE id = :id AND status = 'SENDING' AND updatedAtMs <= :staleBeforeMs
+        """
+    )
+    suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long): Int
+
     /** Drops the message body of old rows and keeps everything the delivery log needs. */
     @Query(
         """
         UPDATE sms_dispatches 
         SET messageBody = :placeholder, updatedAtMs = :nowMs 
         WHERE createdAtMs < :cutoffMs AND messageBody != :placeholder
+          AND status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
         """
     )
     suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int

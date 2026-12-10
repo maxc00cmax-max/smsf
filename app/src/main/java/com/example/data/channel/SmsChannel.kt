@@ -72,14 +72,13 @@ class SmsChannel(
             val attempt = item.retryCount
 
             for (i in 0 until partCount) {
-                val isLastPart = i == partCount - 1
                 val sentIntent = Intent(context, SmsStatusReceiver::class.java).apply {
                     action = SmsStatusReceiver.ACTION_SMS_SENT
                     putExtra(SmsStatusReceiver.EXTRA_DISPATCH_ID, item.id)
                     data = Uri.parse("hisn-sms:${item.id}:$attempt:$i")
                     putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
                     putExtra(SmsStatusReceiver.EXTRA_PART_COUNT, partCount)
-                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, i)
                     putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
                 }
                 val deliveredIntent = Intent(context, SmsStatusReceiver::class.java).apply {
@@ -88,7 +87,7 @@ class SmsChannel(
                     data = Uri.parse("hisn-sms:${item.id}:$attempt:$i")
                     putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
                     putExtra(SmsStatusReceiver.EXTRA_PART_COUNT, partCount)
-                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, i)
                     putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
                 }
                 sentIntents.add(

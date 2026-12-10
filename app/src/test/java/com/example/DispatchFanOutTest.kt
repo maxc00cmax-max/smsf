@@ -52,6 +52,7 @@ class DispatchFanOutTest {
             errorReason: String?,
             nowMs: Long
         ) = Unit
+        override suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long): Int = 0
         override suspend fun getStaleSending(staleBeforeMs: Long): List<SmsDispatchEntity> = emptyList()
         override suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int = 0
         override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0

@@ -16,7 +16,7 @@ object DispatchStatusLabel {
         DispatchStatus.DELIVERED -> "مُسلّمة"
         DispatchStatus.RETRY_SCHEDULED -> "إعادة محاولة ($retryCount)"
         DispatchStatus.DEFERRED -> "بانتظار عودة الشبكة"
-        DispatchStatus.SENT_UNCONFIRMED -> "أُرسلت بدون تأكيد من الشبكة"
+        DispatchStatus.SENT_UNCONFIRMED -> "تعذر تأكيد الإرسال"
         DispatchStatus.FAILED -> "فشلت"
         else -> "حالة غير معروفة"
     }

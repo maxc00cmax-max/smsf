@@ -150,10 +150,9 @@ class SmsDispatcher(private val context: Context) {
         val stale = dispatchDao.getStaleSending(nowMs - SENT_CALLBACK_WINDOW_MS)
         if (stale.isEmpty()) return 0
         val reason = "تعذر تأكيد الإرسال. لم تُعد المحاولة لتجنب التكرار."
-        stale.forEach { entity ->
-            dispatchDao.updateStatus(entity.id, DispatchStatus.SENT_UNCONFIRMED, reason, nowMs)
+        return stale.sumOf { entity ->
+            dispatchDao.markSendingUnconfirmed(entity.id, nowMs - SENT_CALLBACK_WINDOW_MS, reason, nowMs)
         }
-        return stale.size
     }
 
     /** Drops stored message bodies older than the retention window and keeps the metadata. */
