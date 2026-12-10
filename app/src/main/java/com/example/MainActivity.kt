@@ -52,6 +52,8 @@ class MainActivity : ComponentActivity() {
                         onSaveAndTestNotificationRule = viewModel::saveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
                         onSetChannelSelection = viewModel::setChannelSelection,
+                        onSetNotificationCapture = viewModel::setNotificationCaptureEnabled,
+                        onSetSmsCapture = viewModel::setSmsCaptureEnabled,
                         onConnectTelegram = viewModel::connectTelegram,
                         onTestTelegram = viewModel::testTelegramChannelNow,
                         onToggleForwarding = viewModel::toggleForwardingService,
