@@ -47,8 +47,15 @@ class SmsNotificationOverlapTest {
 
     @Test
     fun aDifferentSenderIsADifferentMessage() {
-        assertFalse(SmsNotificationOverlap.matches("VF-Cash", body, "Etisalat", "$sender: $body"))
+        assertFalse(SmsNotificationOverlap.matches("VF-Cash", body, "Etisalat", "Etisalat: $body"))
         assertFalse(SmsNotificationOverlap.matches("VF-Cash", body, "بنك مصر", body))
+    }
+
+    @Test
+    fun theSenderInTheBodyIdentifiesTheMessageEvenWhenTheTitleIsAConversationName() {
+        // In a thread the title can be the conversation, so the "<sender>: <text>" prefix is what
+        // says who sent it. The title is not the identity in that shape.
+        assertTrue(SmsNotificationOverlap.matches(sender, body, "عائلة", "$sender: $body"))
     }
 
     @Test
