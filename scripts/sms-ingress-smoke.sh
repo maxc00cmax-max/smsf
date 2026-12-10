@@ -54,17 +54,20 @@ adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
 # An Activity launch clears the initial stopped bit. PM force-stop would test a different contract.
-adb shell am start -n "$app/com.example.MainActivity"
+adb shell am start -W -n "$app/com.example.MainActivity"
 adb shell input keyevent KEYCODE_HOME
-adb shell am kill "$app"
-for _ in {1..15}; do
+pid=$(adb shell pidof -s "$app" | tr -d '\r')
+[[ "$pid" =~ ^[0-9]+$ ]]
+# Send SIGKILL as the app UID. Unlike force-stop this does not set the stopped bit.
+adb shell run-as "$app" kill -9 "$pid"
+for _ in {1..10}; do
   if ! adb shell pidof "$app"; then break; fi
-  adb shell am kill "$app"
   sleep 1
 done
 if adb shell pidof "$app"; then
   echo 'Failed to get an ordinary dead process before SMS injection'; exit 1
 fi
+adb shell dumpsys package "$app" | grep -E 'User 0:.*stopped=false'
 adb emu sms send 15551230001 ingress-after-kill
 await_process
 sleep 8
