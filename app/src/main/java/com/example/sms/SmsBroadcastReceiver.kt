@@ -5,15 +5,12 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Telephony
 import com.example.HisnApplication
-import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundDao
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
-import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
-import com.example.data.SmsDispatchEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -121,58 +118,20 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         dispatchDao: SmsDispatchDao,
         now: Long
     ) {
-        var enqueuedAny = false
+        val written = InboundQueueWriter.write(
+            config = config,
+            messages = grouped.map { (sender, body) ->
+                InboundQueueWriter.InboundMessage(sender, body.toString())
+            },
+            subId = subId,
+            dispatchDao = dispatchDao,
+            nowMs = now
+        )
+        if (written <= 0) return
 
-        for ((sender, bodyBuilder) in grouped) {
-            val fullBody = bodyBuilder.toString().take(1600)
-            if (fullBody.isBlank()) continue
-
-            if (SectionMatcher.isSamePhoneNumber(sender, config.targetPhoneNumber)) continue
-
-            val matched = SectionMatcher.matches(
-                sectionQuery = config.sectionName,
-                mode = config.matchMode,
-                senderAddress = sender,
-                messageBody = fullBody
-            )
-            if (!matched) continue
-
-            val dedupeHash = SectionMatcher.computeDedupeHash(sender, fullBody)
-            val sectionLabel = if (config.matchMode == SectionMatchMode.ALL_SMS) {
-                "الكل"
-            } else {
-                config.sectionName
-            }
-
-            // One queue row per enabled channel, each with its own dedupe check so the same message
-            // still reaches SMS and Telegram when the shop wants both.
-            for (channel in config.channelSelection.enabledChannels()) {
-                val recentDupes = dispatchDao.countRecentWithHash(dedupeHash, channel, now - 30_000L)
-                if (recentDupes > 0) continue
-
-                dispatchDao.insert(
-                    SmsDispatchEntity(
-                        originalSender = sender,
-                        matchedSection = sectionLabel,
-                        messageBody = fullBody,
-                        targetPhone = config.targetPhoneNumber,
-                        subscriptionId = subId,
-                        dedupeHash = dedupeHash,
-                        channel = channel,
-                        status = DispatchStatus.PENDING,
-                        createdAtMs = now,
-                        updatedAtMs = now
-                    )
-                )
-                enqueuedAny = true
-            }
-        }
-
-        if (enqueuedAny) {
-            val startedFgs = SmsForwardService.startOrKick(context)
-            if (!startedFgs) {
-                SmsDispatcher(context).drainQueue()
-            }
+        val startedFgs = SmsForwardService.startOrKick(context)
+        if (!startedFgs) {
+            SmsDispatcher(context).drainQueue()
         }
     }
 
