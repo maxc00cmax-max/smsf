@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                         onDismissSettingsDiagnostic = viewModel::clearSettingsDiagnostic,
                         onRetryDispatch = viewModel::retryDispatch,
                         onClearHistory = viewModel::clearDispatchHistory,
+                        onClearMissed = viewModel::clearMissedInbound,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
                         onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
                         onBannerShown = viewModel::clearBanner
@@ -79,6 +80,7 @@ class MainActivity : ComponentActivity() {
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
+                        onResetClockAnchor = viewModel::resetClockAnchorAsAdmin,
                         onOpenUserPreview = viewModel::navigateToUserPreviewFromAdmin,
                         onLogout = viewModel::lockAndLogout,
                         onBannerShown = viewModel::clearBanner

@@ -31,6 +31,7 @@ class SmsDispatcher(private val context: Context) {
     private val securityRepo = app.securityRepository
     private val telegramCredentials = app.telegramCredentials
     private val dispatchDao: SmsDispatchDao = app.database.smsDispatchDao()
+    private val missedDao = app.database.missedInboundDao()
 
     suspend fun drainQueue(): Int {
         return dispatchMutex.withLock {
@@ -145,12 +146,17 @@ class SmsDispatcher(private val context: Context) {
     }
 
     /** Drops stored message bodies older than the retention window and keeps the metadata. */
-    suspend fun pruneRetainedBodies(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int =
-        dispatchDao.pruneBodiesBefore(
-            cutoffMs = RetentionPolicy.cutoffMs(nowMs, retentionDays),
+    suspend fun pruneRetainedBodies(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int {
+        val cutoffMs = RetentionPolicy.cutoffMs(nowMs, retentionDays)
+        // The missed-inbound list carries no bodies, so it follows the same window and is trimmed
+        // in the same pass: it exists to explain a recent gap, not to become a permanent record.
+        missedDao.deleteOlderThan(cutoffMs)
+        return dispatchDao.pruneBodiesBefore(
+            cutoffMs = cutoffMs,
             placeholder = RetentionPolicy.REDACTED_BODY,
             nowMs = nowMs
         )
+    }
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,

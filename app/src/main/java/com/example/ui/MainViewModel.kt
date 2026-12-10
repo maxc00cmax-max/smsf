@@ -9,6 +9,7 @@ import com.example.data.ChannelSelection
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
+import com.example.data.MissedInboundEntity
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
@@ -20,6 +21,7 @@ import com.example.data.cloud.TelegramChatCandidate
 import com.example.security.AdminSessionPolicy
 import com.example.security.LicenseHeartbeatState
 import com.example.security.LicenseIssuePolicy
+import com.example.security.PendingLicenseRequest
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
@@ -83,6 +85,8 @@ data class MainUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
     val recentNotifications: List<CapturedNotificationPreview> = emptyList(),
+    /** Messages that arrived while forwarding could not happen. Metadata only, newest first. */
+    val missedInbound: List<MissedInboundEntity> = emptyList(),
     val sectionAnalysis: SectionAnalysisResult? = null,
     val isAnalyzingInbox: Boolean = false,
     val settingsDiagnostic: SettingsChangeDiagnostic? = null,
@@ -183,6 +187,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NotificationRelayService.recentPreviews.collectLatest { previews ->
                 _uiState.update { it.copy(recentNotifications = previews) }
+            }
+        }
+        viewModelScope.launch {
+            app.database.missedInboundDao().observeRecent().collectLatest { missed ->
+                _uiState.update { it.copy(missedInbound = missed) }
             }
         }
     }
@@ -742,6 +751,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearMissedInbound() {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { app.database.missedInboundDao().clearAll() }
+        }
+    }
+
     fun clearDispatchHistory() {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { dispatchDao.clearAll() }
@@ -806,7 +821,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _uiState.update { it.copy(statusBannerMessage = blocked) }
             return
         }
-        val requestId = AdminSessionPolicy.newRequestId()
         _uiState.update {
             it.copy(
                 isIssuingLicense = true,
@@ -815,15 +829,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         viewModelScope.launch {
+            // The server answers a repeated request id with the licence it already signed. Sending
+            // the same id on a retry is what makes that true: a fresh id per tap meant a reply lost
+            // in transit left the admin with a second licence for the same sale.
+            val request = withContext(Dispatchers.IO) {
+                val resolved = PendingLicenseRequest.resolve(
+                    existing = securityRepo.pendingLicenseRequest(),
+                    label = LicenseIssuePolicy.label(labelInput),
+                    deviceBound = deviceBound,
+                    durationDays = durationDays,
+                    nowMs = System.currentTimeMillis(),
+                    newRequestId = { AdminSessionPolicy.newRequestId() }
+                )
+                securityRepo.rememberPendingLicenseRequest(resolved)
+                resolved
+            }
             val res = cloudRepo.issueLicenseAsAdmin(
                 adminSession = adminSession,
-                label = LicenseIssuePolicy.label(labelInput),
+                label = request.label,
                 targetDeviceId = cleanDevice,
                 deviceBound = deviceBound,
                 durationDays = durationDays,
-                requestId = requestId
+                requestId = request.requestId
             )
             res.onSuccess { issued ->
+                withContext(Dispatchers.IO) { securityRepo.clearPendingLicenseRequest() }
                 _uiState.update {
                     it.copy(
                         isIssuingLicense = false,
@@ -925,6 +955,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return null
         }
         return session
+    }
+
+    fun resetClockAnchorAsAdmin() {
+        if (requireAdminSession() == null) return
+        securityRepo.resetClockAnchor()
+        refreshSystemState()
+        _uiState.update {
+            it.copy(statusBannerMessage = "تمت إعادة ضبط مرساة الساعة — أعد تشغيل التحويل")
+        }
     }
 
     fun setScreenCaptureProtection(enabled: Boolean) {

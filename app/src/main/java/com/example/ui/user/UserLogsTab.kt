@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.DispatchStatus
+import com.example.data.MissedInboundEntity
+import com.example.data.MissedReason
 import com.example.data.SmsDispatchEntity
 import com.example.sms.SmsFailureNotifier
 import com.example.ui.FormatUtils
@@ -229,6 +232,92 @@ private fun CompactDispatchCard(
             }
             if (!item.errorReason.isNullOrBlank()) {
                 Text(text = item.errorReason, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
+            }
+        }
+    }
+}
+
+/**
+ * Messages that arrived while forwarding could not happen.
+ *
+ * This is the honest half of a silent failure: the app used to drop these messages and say
+ * nothing, so a shop with an expired licence looked like a shop with no sales. Only the sender,
+ * the time and the reason are shown. The text itself stays in the phone's own SMS inbox.
+ */
+@Composable
+fun UserMissedInboundCard(
+    missed: List<MissedInboundEntity>,
+    onClear: () -> Unit
+) {
+    if (missed.isEmpty()) return
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f)),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("missed_inbound_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Filled.Warning, null, tint = AmberAccent, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "رسائل وصلت ولم تُحوَّل (${missed.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                }
+                TextButton(onClick = onClear, modifier = Modifier.testTag("clear_missed_inbound_button")) {
+                    Text(text = "مسح", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                }
+            }
+
+            Text(
+                text = "النص الأصلي موجود في صندوق رسائل الهاتف. راجع السبب ثم أصلحه ليعود التحويل.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            missed.take(5).forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = row.sender,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = MissedReason.arabic(row.reason),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = AmberAccent
+                        )
+                    }
+                    Text(
+                        text = FormatUtils.formatDateTime(row.createdAtMs),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextMuted
+                    )
+                }
+            }
+
+            if (missed.size > 5) {
+                Text(
+                    text = "و${missed.size - 5} أخرى",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
             }
         }
     }

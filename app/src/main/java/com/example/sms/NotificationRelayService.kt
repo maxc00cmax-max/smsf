@@ -7,6 +7,7 @@ import android.service.notification.StatusBarNotification
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
+import com.example.data.NotificationCapturePolicy
 import com.example.data.SmsDispatchEntity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +45,12 @@ class NotificationRelayService : NotificationListenerService() {
         val item = sbn ?: return
         val pkg = item.packageName ?: return
         if (pkg == packageName) return
+
+        // Read nothing from an app the shop has not chosen, and nothing at all while notification
+        // forwarding is off. This used to happen after the title and body were already extracted,
+        // which meant every app's notification text was read and kept on the dashboard whether or
+        // not the shop had selected it.
+        if (!NotificationCapturePolicy.load(applicationContext).allows(pkg)) return
 
         val notification = item.notification ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return

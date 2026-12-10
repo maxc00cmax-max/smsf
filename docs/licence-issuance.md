@@ -73,6 +73,26 @@ It cannot be turned back into the token. The token is compared after normalisati
 A-Z0-9, Arabic-Indic digits mapped, dashes and spaces dropped), so it does not matter whether it
 is pasted into the app with dashes.
 
+## Deploy in one command
+
+```bash
+./scripts/deploy.sh --project <firebase-project-id>
+```
+
+That is the whole deploy: it runs the same functions lint and tests CI runs, then
+deploys `functions` and `firestore:rules` to the project, and writes
+`.firebaserc` so later deploys are just `./scripts/deploy.sh`. The project id is
+in the Firebase console URL (`console.firebase.google.com/project/<id>/...`).
+
+It needs one credential in the environment: `GOOGLE_APPLICATION_CREDENTIALS`
+pointing at a service-account JSON, or `FIREBASE_TOKEN`, or an interactive
+`firebase login`. It deliberately does not touch secrets, because the signing key
+must never pass through a command line; the three secrets in the next section are
+set once, by hand, with `firebase functions:secrets:set`.
+
+After it finishes, run the checks in "Checking it worked" below. A deploy is not
+done when the CLI says so; it is done when one licence comes back signed.
+
 ## Deploy order
 
 1. `firebase deploy --only functions` — the backend signs tokens and accepts admin sessions.

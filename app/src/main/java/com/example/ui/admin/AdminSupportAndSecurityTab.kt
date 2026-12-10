@@ -67,7 +67,8 @@ fun AdminSupportAndSecurityTab(
     onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
-    onToggleScreenProtection: (Boolean) -> Unit
+    onToggleScreenProtection: (Boolean) -> Unit,
+    onResetClockAnchor: () -> Unit
 ) {
     val context = LocalContext.current
     var backendUrlInput by rememberSaveable(state.cloudBackendUrl) { mutableStateOf(state.cloudBackendUrl) }
@@ -299,6 +300,23 @@ fun AdminSupportAndSecurityTab(
                         CompactAuditRow("كسر الحماية (Root)", !audit.isRootDetected)
                         CompactAuditRow("تثبيت توقيع APK", !audit.isSignatureMismatch)
                         CompactAuditRow("ساعة النظام", !audit.isClockTampered)
+                        if (audit.isClockTampered) {
+                            TextButton(
+                                onClick = onResetClockAnchor,
+                                modifier = Modifier.testTag("reset_clock_anchor_button")
+                            ) {
+                                Text(
+                                    text = "إعادة ضبط مرساة الساعة",
+                                    color = CrimsonAlert,
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                            Text(
+                                text = "استخدمها بعد ضبط ساعة الهاتف خطأً. تُقبل داخل جلسة الأدمن فقط، ثم أعد تشغيل التحويل.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                        }
                         CompactAuditRow("خزنة المفاتيح (Keystore)", audit.isKeystoreBacked)
                         HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
                         Row(

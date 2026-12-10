@@ -80,6 +80,7 @@ fun UserDashboardScreen(
     onDismissSettingsDiagnostic: () -> Unit,
     onRetryDispatch: (Long) -> Unit,
     onClearHistory: () -> Unit,
+    onClearMissed: () -> Unit,
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
     onBannerShown: () -> Unit
@@ -216,6 +217,13 @@ fun UserDashboardScreen(
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissDiagnostic = onDismissSettingsDiagnostic
                     )
+
+                    item(key = "missed_inbound") {
+                        UserMissedInboundCard(
+                            missed = state.missedInbound,
+                            onClear = onClearMissed
+                        )
+                    }
 
                     userLogsSection(
                         dispatches = dispatches,

@@ -50,6 +50,20 @@ class ClockGuard(private val vault: VaultStore) {
     fun resetAnchorOnFreshActivation(
         nowWallMs: Long = System.currentTimeMillis(),
         elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()
+    ) = resetAnchor(nowWallMs, elapsedRealtimeMs)
+
+    /**
+     * Starts the clock anchor over from the current reading.
+     *
+     * The automatic recovery covers a clock that was set back: it clears once wall time passes the
+     * highest value ever seen. It cannot cover a clock that was set forward, because that reading
+     * became the highest ever seen and the real clock can never catch up. Without this the device
+     * would stay flagged until its data was cleared, so an admin session can reset the anchor. The
+     * reset is a deliberate, visible act, not a silent pass.
+     */
+    fun resetAnchor(
+        nowWallMs: Long = System.currentTimeMillis(),
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()
     ) {
         vault.putBoolean(KEY_TAMPERED, false)
         vault.putLong(KEY_MAX_WALL_MS, nowWallMs)

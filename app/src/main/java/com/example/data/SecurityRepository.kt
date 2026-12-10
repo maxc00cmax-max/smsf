@@ -11,6 +11,7 @@ import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
 import com.example.security.LicenseHeartbeatState
 import com.example.security.OfflineTokenEngine
+import com.example.security.PendingLicenseRequest
 import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
@@ -269,6 +270,42 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
         vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
+
+        // The notification listener cannot open the vault on every notification, so it reads this
+        // plain snapshot instead. Writing it here, in the one place the configuration is saved,
+        // keeps the two from drifting apart.
+        NotificationCapturePolicy.save(
+            context = context,
+            enabled = config.notificationForwardingEnabled,
+            packages = config.notificationPackages
+        )
+    }
+
+    /** Rewrites the plain capture snapshot from the encrypted configuration. Run at startup. */
+    fun refreshNotificationCapturePolicy() {
+        val config = getForwardingConfig()
+        NotificationCapturePolicy.save(context, config.notificationForwardingEnabled, config.notificationPackages)
+    }
+
+    /**
+     * Restarts the clock anchor after the device clock was set wrong. Only reachable from an admin
+     * session: it is the one way out of a forward clock jump, which the automatic recovery cannot
+     * undo.
+     */
+    fun resetClockAnchor() {
+        clockGuard.resetAnchor()
+    }
+
+    /** The licence issue the admin asked for and has not had answered yet, if any. */
+    fun pendingLicenseRequest(): PendingLicenseRequest? =
+        PendingLicenseRequest.decode(vault.getString(KEY_PENDING_LICENSE_REQUEST))
+
+    fun rememberPendingLicenseRequest(request: PendingLicenseRequest) {
+        vault.putString(KEY_PENDING_LICENSE_REQUEST, request.encode())
+    }
+
+    fun clearPendingLicenseRequest() {
+        vault.remove(KEY_PENDING_LICENSE_REQUEST)
     }
 
     /** True when a backend URL is saved and it passes the public-HTTPS check. */
@@ -370,5 +407,6 @@ class SecurityRepository(
         private const val KEY_HB_LAST_SUCCESS_MS = "hb_last_success_ms"
         private const val KEY_HB_LAST_STATUS = "hb_last_status"
         private const val KEY_HB_FAILURES = "hb_failures"
+        private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
     }
 }

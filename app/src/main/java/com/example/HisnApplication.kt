@@ -23,6 +23,9 @@ class HisnApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
+        // An install that upgrades keeps its configuration in the vault; this refreshes the plain
+        // snapshot the notification listener reads, so an upgrade cannot leave it stale.
+        runCatching { securityRepository.refreshNotificationCapturePolicy() }
     }
 
     private fun createNotificationChannels() {
