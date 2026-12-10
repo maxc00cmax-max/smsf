@@ -32,6 +32,12 @@ class NotificationCaptureAllTest {
     )
 
     @Test
+    fun ongoingNotificationsAreCapturedUnlessTheShopTurnsThemOff() {
+        assertTrue("banks and delivery apps post ongoing notifications", ForwardingConfig().notificationCaptureOngoing)
+        assertFalse(ForwardingConfig(notificationCaptureOngoing = false).notificationCaptureOngoing)
+    }
+
+    @Test
     fun captureAllWinsOverAnEmptySelection() {
         assertTrue(NotificationCaptureRule.allowsPackage(true, emptySet(), "com.bank.app"))
     }

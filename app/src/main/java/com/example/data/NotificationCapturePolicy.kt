@@ -34,11 +34,13 @@ object NotificationCapturePolicy {
     private const val KEY_ENABLED = "enabled"
     private const val KEY_PACKAGES = "packages"
     private const val KEY_CAPTURE_ALL = "capture_all"
+    private const val KEY_CAPTURE_ONGOING = "capture_ongoing"
 
     data class Snapshot(
         val enabled: Boolean,
         val packages: Set<String>,
-        val captureAll: Boolean = false
+        val captureAll: Boolean = false,
+        val captureOngoing: Boolean = true
     ) {
 
         /**
@@ -61,16 +63,24 @@ object NotificationCapturePolicy {
         return Snapshot(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             packages = packages,
-            captureAll = prefs.getBoolean(KEY_CAPTURE_ALL, false)
+            captureAll = prefs.getBoolean(KEY_CAPTURE_ALL, false),
+            captureOngoing = prefs.getBoolean(KEY_CAPTURE_ONGOING, true)
         )
     }
 
-    fun save(context: Context, enabled: Boolean, packages: Set<String>, captureAll: Boolean = false) {
+    fun save(
+        context: Context,
+        enabled: Boolean,
+        packages: Set<String>,
+        captureAll: Boolean = false,
+        captureOngoing: Boolean = true
+    ) {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ENABLED, enabled)
             .putString(KEY_PACKAGES, packages.joinToString(","))
             .putBoolean(KEY_CAPTURE_ALL, captureAll)
+            .putBoolean(KEY_CAPTURE_ONGOING, captureOngoing)
             .apply()
     }
 }

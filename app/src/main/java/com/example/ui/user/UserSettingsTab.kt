@@ -83,6 +83,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.ChannelSelection
 import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.DiagnosticLevel
@@ -115,7 +116,7 @@ fun LazyListScope.userSettingsSections(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
@@ -562,13 +563,16 @@ private fun CompactSmsRuleCard(
 private fun CompactNotificationRuleCard(
     state: MainUiState,
     onLoadInstalledApps: () -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit
 ) {
     val context = LocalContext.current
     val cfg = state.forwardingConfig
     var notifEnabled by rememberSaveable(cfg.notificationForwardingEnabled) { mutableStateOf(cfg.notificationForwardingEnabled) }
     var selectedPackages by remember(cfg.notificationPackages) { mutableStateOf(cfg.notificationPackages) }
     var captureAll by rememberSaveable(cfg.notificationCaptureAll) { mutableStateOf(cfg.notificationCaptureAll) }
+    var captureOngoing by rememberSaveable(cfg.notificationCaptureOngoing) {
+        mutableStateOf(cfg.notificationCaptureOngoing)
+    }
     var notifMode by rememberSaveable(cfg.notificationFormatMode) { mutableStateOf(cfg.notificationFormatMode) }
     var notifPattern by rememberSaveable(cfg.notificationPattern) { mutableStateOf(cfg.notificationPattern) }
     var notifSampleTitle by rememberSaveable { mutableStateOf("") }
@@ -606,6 +610,7 @@ private fun CompactNotificationRuleCard(
                     val notifDirty = notifEnabled != cfg.notificationForwardingEnabled ||
                         selectedPackages != cfg.notificationPackages ||
                         captureAll != cfg.notificationCaptureAll ||
+                        captureOngoing != cfg.notificationCaptureOngoing ||
                         notifMode != cfg.notificationFormatMode ||
                         (notifMode != NotificationFormatMode.ALL_FROM_APP && notifPattern.trim() != cfg.notificationPattern)
                     VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified, dirty = notifDirty)
@@ -669,6 +674,30 @@ private fun CompactNotificationRuleCard(
                     color = if (captureAll || selectedPackages.isNotEmpty()) EmeraldBright else AmberAccent,
                     modifier = Modifier.testTag("capture_mode_label")
                 )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "التقاط الإشعارات المستمرة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "الإشعارات التي تبقى في الستارة: البنوك والتوصيل وتطبيقات الشحن.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    HisnSwitch(
+                        checked = captureOngoing,
+                        onCheckedChange = { captureOngoing = it },
+                        modifier = Modifier.testTag("capture_ongoing_switch")
+                    )
+                }
 
                 if (!captureAll) {
                     OutlinedButton(
@@ -796,16 +825,42 @@ private fun CompactNotificationRuleCard(
                 }
             }
 
+            if (state.captureLog.isNotEmpty()) {
+                Text(
+                    "آخر ما التُقط ولماذا",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                state.captureLog.take(6).forEach { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${entry.appLabel} · ${entry.reasonArabic()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (entry.forwarded) EmeraldBright else TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
                     onSaveAndTestNotificationRule(
-                        notifEnabled,
-                        selectedPackages,
-                        captureAll,
-                        notifMode,
-                        notifPattern,
-                        notifSampleTitle,
-                        notifSampleBody
+                        NotificationRuleDraft(
+                            enabled = notifEnabled,
+                            selectedPackages = selectedPackages,
+                            captureAll = captureAll,
+                            captureOngoing = captureOngoing,
+                            mode = notifMode,
+                            pattern = notifPattern,
+                            sampleTitle = notifSampleTitle,
+                            sampleBody = notifSampleBody
+                        )
                     )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),

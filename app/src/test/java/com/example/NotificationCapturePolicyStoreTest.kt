@@ -53,6 +53,21 @@ class NotificationCapturePolicyStoreTest {
     }
 
     @Test
+    fun theOngoingSwitchSurvivesTheRoundTrip() {
+        NotificationCapturePolicy.save(
+            context,
+            enabled = true,
+            packages = setOf("com.bank.app"),
+            captureAll = false,
+            captureOngoing = false
+        )
+        assertFalse("the listener must see the switch before it reads anything", NotificationCapturePolicy.load(context).captureOngoing)
+
+        NotificationCapturePolicy.save(context, enabled = true, packages = setOf("com.bank.app"), captureOngoing = true)
+        assertTrue(NotificationCapturePolicy.load(context).captureOngoing)
+    }
+
+    @Test
     fun aFreshInstallReadsNothing() {
         val snapshot = NotificationCapturePolicy.load(context)
         assertFalse(snapshot.enabled)

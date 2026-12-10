@@ -217,6 +217,7 @@ class SecurityRepository(
 
         val notifEnabled = vault.getBoolean(KEY_CFG_NOTIF_ENABLED, false)
         val notifCaptureAll = vault.getBoolean(KEY_CFG_NOTIF_ALL, false)
+        val notifCaptureOngoing = vault.getBoolean(KEY_CFG_NOTIF_ONGOING, true)
         val notifPkgs = vault.getString(KEY_CFG_NOTIF_PKGS)
             .orEmpty()
             .split(",")
@@ -246,6 +247,7 @@ class SecurityRepository(
             notificationForwardingEnabled = notifEnabled,
             notificationPackages = notifPkgs,
             notificationCaptureAll = notifCaptureAll,
+            notificationCaptureOngoing = notifCaptureOngoing,
             notificationFormatMode = notifMode,
             notificationPattern = notifPattern,
             notificationRuleVerified = notifVerified,
@@ -272,6 +274,7 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_NOTIF_ENABLED, config.notificationForwardingEnabled)
         vault.putString(KEY_CFG_NOTIF_PKGS, config.notificationPackages.joinToString(","))
         vault.putBoolean(KEY_CFG_NOTIF_ALL, config.notificationCaptureAll)
+        vault.putBoolean(KEY_CFG_NOTIF_ONGOING, config.notificationCaptureOngoing)
         vault.putString(KEY_CFG_NOTIF_MODE, config.notificationFormatMode.name)
         vault.putString(KEY_CFG_NOTIF_PATTERN, config.notificationPattern.trim())
         vault.putBoolean(KEY_CFG_NOTIF_VERIFIED, config.notificationRuleVerified)
@@ -292,7 +295,8 @@ class SecurityRepository(
             context = context,
             enabled = config.notificationForwardingEnabled,
             packages = config.notificationPackages,
-            captureAll = config.notificationCaptureAll
+            captureAll = config.notificationCaptureAll,
+            captureOngoing = config.notificationCaptureOngoing
         )
     }
 
@@ -303,7 +307,8 @@ class SecurityRepository(
             context,
             config.notificationForwardingEnabled,
             config.notificationPackages,
-            config.notificationCaptureAll
+            config.notificationCaptureAll,
+            config.notificationCaptureOngoing
         )
     }
 
@@ -418,6 +423,7 @@ class SecurityRepository(
         private const val KEY_CFG_NOTIF_ENABLED = "cfg_notif_enabled"
         private const val KEY_CFG_NOTIF_PKGS = "cfg_notif_pkgs"
         private const val KEY_CFG_NOTIF_ALL = "cfg_notif_all"
+        private const val KEY_CFG_NOTIF_ONGOING = "cfg_notif_ongoing"
         private const val KEY_CFG_NOTIF_MODE = "cfg_notif_mode"
         private const val KEY_CFG_NOTIF_PATTERN = "cfg_notif_pattern"
         private const val KEY_CFG_NOTIF_VERIFIED = "cfg_notif_verified"

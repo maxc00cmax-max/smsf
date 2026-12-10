@@ -11,7 +11,7 @@ import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
-import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.DispatchChannelNames
@@ -27,9 +27,11 @@ import com.example.security.PendingLicenseRequest
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.CaptureDecision
 import com.example.sms.CapturedNotificationPreview
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
+import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
 import com.example.sms.OemBackgroundGuide
 import com.example.sms.PermissionsHelper
@@ -87,6 +89,8 @@ data class MainUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
     val recentNotifications: List<CapturedNotificationPreview> = emptyList(),
+    /** Every notification the listener saw, newest first, with the reason it did or did not go out. */
+    val captureLog: List<CaptureDecision> = emptyList(),
     /** Messages that arrived while forwarding could not happen. Metadata only, newest first. */
     val missedInbound: List<MissedInboundEntity> = emptyList(),
     val sectionAnalysis: SectionAnalysisResult? = null,
@@ -193,6 +197,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NotificationRelayService.recentPreviews.collectLatest { previews ->
                 _uiState.update { it.copy(recentNotifications = previews) }
+            }
+        }
+        viewModelScope.launch {
+            NotificationCaptureLog.warm(app)
+            NotificationCaptureLog.entries.collectLatest { decisions ->
+                _uiState.update { it.copy(captureLog = decisions) }
             }
         }
         viewModelScope.launch {
@@ -496,34 +506,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveAndTestNotificationRule(
-        notifEnabled: Boolean,
-        selectedPackages: Set<String>,
-        captureAll: Boolean,
-        mode: NotificationFormatMode,
-        pattern: String,
-        sampleTitle: String,
-        sampleBody: String
-    ) {
+    fun saveAndTestNotificationRule(draft: NotificationRuleDraft) {
         viewModelScope.launch {
             val (persisted, perms, diagnostic) = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
-                    enabled = notifEnabled,
-                    selectedPackages = selectedPackages,
-                    captureAll = captureAll,
-                    mode = mode,
-                    pattern = pattern,
-                    sampleTitle = sampleTitle,
-                    sampleBody = sampleBody,
+                    enabled = draft.enabled,
+                    selectedPackages = draft.selectedPackages,
+                    captureAll = draft.captureAll,
+                    mode = draft.mode,
+                    pattern = draft.pattern,
+                    sampleTitle = draft.sampleTitle,
+                    sampleBody = draft.sampleBody,
                     permissions = curPerms
                 )
                 val updatedBase = securityRepo.getForwardingConfig().copy(
-                    notificationForwardingEnabled = notifEnabled,
-                    notificationPackages = selectedPackages,
-                    notificationCaptureAll = captureAll,
-                    notificationFormatMode = mode,
-                    notificationPattern = pattern.trim(),
+                    notificationForwardingEnabled = draft.enabled,
+                    notificationPackages = draft.selectedPackages,
+                    notificationCaptureAll = draft.captureAll,
+                    notificationCaptureOngoing = draft.captureOngoing,
+                    notificationFormatMode = draft.mode,
+                    notificationPattern = draft.pattern.trim(),
                     notificationRuleVerified = verified
                 )
                 val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {

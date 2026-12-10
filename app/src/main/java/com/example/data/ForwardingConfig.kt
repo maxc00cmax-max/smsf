@@ -47,6 +47,11 @@ data class ForwardingConfig(
     val notificationPackages: Set<String> = emptySet(),
     /** When true every app's notifications are read and [notificationPackages] is ignored. */
     val notificationCaptureAll: Boolean = false,
+    /**
+     * Ongoing and persistent notifications are where banks and delivery apps post, so they are
+     * captured unless the shop turns them off.
+     */
+    val notificationCaptureOngoing: Boolean = true,
     val notificationFormatMode: NotificationFormatMode = NotificationFormatMode.CONTAINS_KEYWORD,
     val notificationPattern: String = "",
     val notificationRuleVerified: Boolean = false,

@@ -43,7 +43,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
-import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.ui.FormatUtils
@@ -70,7 +70,7 @@ fun UserDashboardScreen(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onSetNotificationCapture: (Boolean) -> Unit,
