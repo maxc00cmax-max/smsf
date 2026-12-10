@@ -192,7 +192,7 @@ class CloudRepository(
     ): Result<IssuedLicense> = withContext(Dispatchers.IO) {
         val url = baseUrl()
         if (url.isEmpty()) {
-            return@withContext Result.failure(IllegalStateException("أضف رابط سيرفر Firebase في تبويب السيرفر"))
+            return@withContext Result.failure(IllegalStateException("أضف رابط السيرفر أولاً"))
         }
         val payload = JSONObject()
             .put("label", label.trim().take(80).ifBlank { "عميل" })
@@ -372,7 +372,7 @@ class CloudRepository(
         val url = baseUrl()
         if (url.isEmpty()) {
             return@withContext Result.failure(
-                IllegalStateException("أضف رابط سيرفر Firebase أولاً — فتح لوحة الأدمن يحتاج اتصالاً")
+                IllegalStateException("أضف رابط السيرفر أولاً — فتح لوحة الأدمن يحتاج اتصالاً")
             )
         }
         try {

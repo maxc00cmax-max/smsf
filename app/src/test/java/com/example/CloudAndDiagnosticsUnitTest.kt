@@ -156,6 +156,27 @@ class CloudAndDiagnosticsUnitTest {
     }
 
     @Test
+    fun `the cloudflare workers backend url is accepted by the field that has to hold it`() {
+        // The backend moved off Firebase, and the URL is pasted by hand on the activation screen.
+        // If the guard ever refuses a workers.dev host, nobody can configure a fresh install.
+        assertTrue(
+            com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl(
+                "https://hisn-sms-api.hisn-sms.workers.dev"
+            )
+        )
+        assertTrue(
+            com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl(
+                "https://hisn-sms-api.hisn-sms.workers.dev/"
+            )
+        )
+        assertTrue(
+            com.example.data.SecurityRepository.isSafePublicHttpsBaseUrl(
+                "https://hisn-sms-api.hisn-sms.workers.dev/api"
+            )
+        )
+    }
+
+    @Test
     fun `notification matcher blocks ReDoS nested quantifiers and lookarounds while keeping real rules`() {
         assertTrue(
             com.example.sms.NotificationMatcher.validatePattern(
