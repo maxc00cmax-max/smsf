@@ -2,11 +2,14 @@ package com.example.sms
 
 import android.app.Notification
 import android.content.Intent
+import android.os.Build
+import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.HisnApplication
 import com.example.data.DestinationKind
 import com.example.data.DispatchStatus
+import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationCapturePolicy
 import com.example.data.SmsDispatchEntity
@@ -15,6 +18,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,7 +35,7 @@ data class CapturedNotificationPreview(
 class NotificationRelayService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val labelCache = HashMap<String, String>()
+    private val labelCache = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -59,6 +63,14 @@ class NotificationRelayService : NotificationListenerService() {
         val isOngoing = (flags and Notification.FLAG_ONGOING_EVENT) != 0
         val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val now = System.currentTimeMillis()
+        val ranking = Ranking()
+        val importance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && currentRanking?.getRanking(item.key, ranking) == true) {
+            ranking.importance
+        } else null
+        if (NotificationNoisePolicy.isBackgroundService(flags, notification.category, importance)) {
+            recordDecision(item, pkg, "", CaptureOutcome.BACKGROUND_SERVICE_SKIPPED, "")
+            return
+        }
 
         // Ongoing notifications are where banks and delivery apps post, so they are captured when
         // the shop asked for them and recorded as skipped when it did not.
@@ -109,6 +121,7 @@ class NotificationRelayService : NotificationListenerService() {
      * Everything after the text is in hand, off the listener thread. Every exit records why, so a
      * notification that did not go out is visible in the app instead of vanishing.
      */
+    @Suppress("LongMethod")
     private suspend fun handleCaptured(
         item: StatusBarNotification,
         pkg: String,
@@ -172,10 +185,17 @@ class NotificationRelayService : NotificationListenerService() {
             }
 
             val now = System.currentTimeMillis()
+            val targets = InboundQueueWriter.targetsFor(config)
+            val mirroredFor = matchingSmsDestinations(app, config, item, pkg, title, body, now)
             val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
             var enqueuedAny = false
-            for (destination in InboundQueueWriter.targetsFor(config)) {
-                if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) continue
+            var repeatNotification = false
+            for (destination in targets) {
+                if (destination.id in mirroredFor) continue
+                if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) {
+                    repeatNotification = true
+                    continue
+                }
                 dispatchDao.insert(
                     SmsDispatchEntity(
                         originalSender = "إشعار: $appLabel",
@@ -196,11 +216,17 @@ class NotificationRelayService : NotificationListenerService() {
                 enqueuedAny = true
             }
             if (!enqueuedAny) {
-                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "")
+                val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {
+                    CaptureOutcome.DUPLICATE_OF_SMS
+                } else {
+                    CaptureOutcome.DUPLICATE_RECENT
+                }
+                recordDecision(item, pkg, title, reason, "")
                 return
             }
 
-            recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, appLabel)
+            val detail = if (mirroredFor.isNotEmpty()) "مكرر من رسالة SMS لبعض الوجهات" else appLabel
+            recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
             val startedFgs = SmsForwardService.startOrKick(applicationContext)
             if (!startedFgs) {
                 SmsDispatcher(applicationContext).drainQueue()
@@ -210,6 +236,54 @@ class NotificationRelayService : NotificationListenerService() {
         } catch (_: Throwable) {
             // Keep NotificationListenerService resilient on unexpected OEM payload quirks
         }
+    }
+
+    /**
+     * True when this notification is only a second view of an SMS that is already in the queue.
+     *
+     * The Messages app posts its own notification for the same message a moment after the provider
+     * row exists, and the row can also land a little later. The window is therefore bounded and
+     * rechecked, but a match still has to be the same sender and the same body: a timer alone would
+     * either collapse two real messages or miss the copy.
+     */
+    private suspend fun matchingSmsDestinations(
+        app: HisnApplication,
+        config: ForwardingConfig,
+        item: StatusBarNotification,
+        pkg: String,
+        title: String,
+        body: String,
+        now: Long
+    ): Set<String> {
+        if (!SmsMirrorPolicy.canMirror(
+                config.isSmsSourceReady,
+                PermissionsHelper.hasSmsReadPermission(app),
+                Telephony.Sms.getDefaultSmsPackage(app) == pkg
+            )
+        ) {
+            return emptySet()
+        }
+        val postedAt = item.postTime.takeIf { it > 0L } ?: now
+        val dao = app.database.smsDispatchDao()
+        val destinationIds = InboundQueueWriter.targetsFor(config).map { it.id }
+        repeat(MIRROR_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(MIRROR_RECHECK_MS)
+            val identities = SmsInboxCatchUp.matchingNotificationIdentities(app, postedAt, title, body)
+            if (identities.isEmpty()) return@repeat
+            val written = SmsInboxCatchUp.run(app, app.securityRepository, config, app.database)
+            if (written > 0 && !SmsForwardService.startOrKick(app)) SmsWatchdogJobService.schedule(app)
+            val mirrored = SmsMirrorPolicy.mirroredDestinations(
+                SmsMirrorPolicy.Context(
+                    smsSourceReady = config.isSmsSourceReady,
+                    hasSmsReadPermission = true,
+                    isDefaultSmsPackage = true,
+                    identities = identities,
+                    destinationIds = destinationIds
+                )
+            ) { identity, destinationId -> dao.countRecentWithHash(identity, destinationId, Long.MIN_VALUE) > 0 }
+            if (mirrored.isNotEmpty()) return mirrored
+        }
+        return emptySet()
     }
 
     /** Labels change only on install, so one lookup per app is enough even at notification rates. */
@@ -253,6 +327,10 @@ class NotificationRelayService : NotificationListenerService() {
     }
 
     companion object {
+        /** The first pass is immediate; the rest give the provider row time to land. */
+        private const val MIRROR_ATTEMPTS = 4
+        private const val MIRROR_RECHECK_MS = 800L
+
         private val _isListenerConnected = MutableStateFlow(false)
         val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
 

@@ -50,6 +50,35 @@ object SmsInboxCatchUp {
         written
     }
 
+    internal fun matchingNotificationIdentities(
+        context: Context,
+        notificationAtMs: Long,
+        title: String,
+        body: String
+    ): List<String> {
+        if (!PermissionsHelper.hasSmsReadPermission(context)) return emptyList()
+        return context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, COLUMN_SUBSCRIPTION_ID),
+            "${Telephony.Sms.DATE} BETWEEN ? AND ?",
+            arrayOf((notificationAtMs - SmsNotificationOverlap.WINDOW_MS).toString(),
+                (notificationAtMs + SmsNotificationOverlap.WINDOW_MS).toString()),
+            "${Telephony.Sms.DATE} DESC, _id DESC"
+        )?.use { cursor ->
+            buildList {
+                var seen = 0
+                while (seen++ < MAX_ROWS && cursor.moveToNext()) {
+                    if (SmsNotificationOverlap.matches(cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), title, body)) {
+                        val subscriptionId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
+                        add(providerIdentity(cursor.getLong(3), cursor.getLong(0), subscriptionId))
+                    }
+                }
+            }
+        }.orEmpty()
+    }
+
+    private fun providerIdentity(date: Long, id: Long, subscriptionId: Int): String = "inbox:$date:$id:$subscriptionId"
+
     private fun readSince(context: Context, date: Long, id: Long): List<InboxRow>? =
         context.contentResolver.query(
             Telephony.Sms.Inbox.CONTENT_URI,
@@ -70,7 +99,7 @@ object SmsInboxCatchUp {
                         sender = cursor.getString(1).orEmpty(),
                         body = cursor.getString(2).orEmpty(),
                         sourceSubscriptionId = subId,
-                        providerIdentity = "inbox:$rowDate:$rowId:$subId"
+                        providerIdentity = providerIdentity(rowDate, rowId, subId)
                     )
                 )
             }
