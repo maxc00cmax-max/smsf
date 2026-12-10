@@ -1,0 +1,23 @@
+# The backend on Cloudflare Workers with D1.
+#
+# Same API contract as the Firebase functions it replaces: the app keeps talking to
+# one base URL and the licence token format does not change, so no phone needs a new
+# build to keep working.
+name = "hisn-sms-api"
+main = "src/index.js"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# The ECDSA signing key and the admin token key are Worker secrets, set with
+#   npx wrangler secret put LICENSE_SIGNING_KEY
+#   npx wrangler secret put ADMIN_TOKEN_HMAC_KEY
+# and never in this file.
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hisn_sms"
+# Filled in by the first deploy: npx wrangler d1 create hisn_sms prints the id.
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+[observability]
+enabled = true
