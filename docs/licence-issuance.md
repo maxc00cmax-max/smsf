@@ -1,7 +1,7 @@
 # Licence issuance: runbook
 
 Licence tokens are signed on the server. The app verifies them and cannot create them. This file
-is the operator side: the two secrets, the one-time migration, the deploy order and how to check
+is the operator side: the two secrets, the key they come from, the deploy order and how to check
 it worked.
 
 ## What you need before starting
@@ -9,7 +9,7 @@ it worked.
 | | |
 | --- | --- |
 | Master Admin Token | the secret the admin types on the licence screen. It lives in the vault entry **`smsf master admin token`** (password field). Never paste it into a chat, a file or a commit. |
-| Signing key | recovered from the old build by the script below; it goes straight into Secret Manager |
+| Signing key | in the delivery file the owner holds, together with the public key and the verifier. It goes straight into Secret Manager and nowhere else. |
 | Firebase CLI | `npm i -g firebase-tools`, then `firebase login` (or `firebase login:ci` and export `FIREBASE_TOKEN`) |
 | Deploy rights | the deploy needs a Google account or service account with permission on the project. CI cannot deploy: it holds no Firebase credential. |
 
@@ -17,54 +17,65 @@ it worked.
 
 | Secret | What it is | Where it comes from |
 | --- | --- | --- |
-| `LICENSE_SIGNING_KEY` | ECDSA P-256 private key (PKCS8 PEM) that signs `HF1.` tokens | recovered once from the old build, see below |
-| `ADMIN_TOKEN_VERIFIER` | PBKDF2-SHA256 verifier for the Master Admin Token | generated from the token, see below |
+| `LICENSE_SIGNING_KEY` | ECDSA P-256 private key (PKCS8 PEM) that signs `HF1.` tokens | the owner's delivery file, see below |
+| `ADMIN_TOKEN_VERIFIER` | PBKDF2-SHA256 verifier for the Master Admin Token | the same delivery file, or `scripts/make-admin-verifier.mjs` from the token |
 | `CHANNEL_SECRET_KEY` | AES key that protects Telegram bot tokens at rest | unchanged from the previous release |
 
 Neither of the first two is ever written into the repository, the APK or a chat message.
 
-## One-time migration: move the signing key out of the app
+## The signing key
 
-The key that signed licences until now is the one the app carried encrypted. Recover it once,
-while the blob is still in git history, and put it in Secret Manager. Tokens already issued keep
-verifying because the public half stays compiled into the app.
+The project has one signing pair, generated on 2026-12-10:
+
+| | |
+| --- | --- |
+| Algorithm | ECDSA P-256 (prime256v1), SHA-256, DER signatures |
+| Public key SHA-256 | `CC:47:B3:D3:23:5B:E2:DD:AA:C8:A0:C1:4F:0D:02:7B:D6:35:FB:CA:B9:90:C3:8F:65:DB:2B:5E:50:8A:40:28` |
+| Private key | the owner's delivery file, and Secret Manager `LICENSE_SIGNING_KEY` |
+| Public key | compiled into the app (`PUB_MASK_HEX` / `PUB_XOR_HEX` in `OfflineTokenEngine.kt`) |
+
+There is no older key in play. The repository has no releases and no tags, so no phone in the
+field is pinned to a previous pair and there is no dual-key window to build. A build from `main`
+trusts exactly the pair above.
+
+To load it (the delivery file holds the PEM between the PRIVATE KEY markers):
+
+```bash
+# save that PEM block as private.pem, then
+firebase functions:secrets:set LICENSE_SIGNING_KEY < private.pem
+rm private.pem
+
+openssl ec -in private.pem -pubout -outform DER | openssl dgst -sha256
+# must print cc47b3d3235be2ddaac8a0c14f0d027bd635fbcab990c38f65db2b5e508a4028
+```
+
+If that fingerprint is not the one in the table above, the private key does not belong to the
+public key in the app: stop and do not deploy, because every token it signs would be rejected by
+every phone.
+
+## The admin token
+
+The Master Admin Token was generated fresh with the key pair and stored in the vault entry
+`smsf master admin token`. The server never sees the token itself, only the PBKDF2 verifier:
+
+```bash
+firebase functions:secrets:set ADMIN_TOKEN_VERIFIER   # paste the pbkdf2$... line
+```
+
+The verifier is in the delivery file next to the key. To rebuild it from the token instead:
 
 ```bash
 cd functions
-git log --oneline | head            # any commit from before this release, e.g. main before the merge
-node scripts/export-signing-key.mjs --from-git <that-sha> > /tmp/signing-key.pem
+node scripts/make-admin-verifier.mjs        # paste the token, then Ctrl-D
 ```
 
-The script asks for the Master Admin Token on stdin, decrypts the blob, and **checks that the
-recovered private key matches the public key compiled into the app**. If it does not match it
-prints nothing and exits non-zero. Then:
-
-```bash
-firebase functions:secrets:set LICENSE_SIGNING_KEY < /tmp/signing-key.pem
-shred -u /tmp/signing-key.pem
-```
-
-If the token is lost, the app's public key can still be replaced by generating a fresh keypair and
-shipping a build that trusts the new public key, but every licence issued by the old key stops
-verifying in that build. Recovering the existing key is the path that keeps continuity.
-
-## One-time migration: admin login
-
-```bash
-cd functions
-node scripts/make-admin-verifier.mjs        # paste the Master Admin Token, then Ctrl-D
-firebase functions:secrets:set ADMIN_TOKEN_VERIFIER
-```
-
-The verifier cannot be turned back into the token. Re-run this only if the admin token changes.
-The token is compared after normalisation (uppercase A-Z0-9, Arabic-Indic digits mapped, dashes
-and spaces dropped), so it does not matter whether it is pasted with dashes.
+It cannot be turned back into the token. The token is compared after normalisation (uppercase
+A-Z0-9, Arabic-Indic digits mapped, dashes and spaces dropped), so it does not matter whether it
+is pasted into the app with dashes.
 
 ## Deploy order
 
-1. `firebase deploy --only functions` — the backend now signs tokens and accepts admin sessions.
-   The old app keeps working: the legacy issue branch and the ECDSA request signature are still
-   accepted.
+1. `firebase deploy --only functions` — the backend signs tokens and accepts admin sessions.
 2. Build and install the new APK on the admin phone.
 3. Issue one licence from the new build and check the next section.
 
@@ -140,17 +151,30 @@ Two new collections grow with use. Add TTL policies on their `expireAt` field in
 
 `replay_nonces` is unchanged and already carries an `expireAt`.
 
-## Retiring the legacy path
+## Rotating the key
 
-Once every admin phone runs a build with no key material in it:
+Rotating means a new pair and a new build, because the public half is compiled into the app.
 
-1. delete `verifyLegacyAdminSignature` and the `tokenHash`-only branch of
-   `POST /v1/admin/license/issue` in `functions/index.js`, and the legacy branch's tests;
-2. redeploy. Old admin builds stop working, which is the point: an old APK with the encrypted
-   key in it is the only thing that can still mint a token without the server.
+1. Generate a P-256 pair and keep the private half offline.
+2. Replace `PUB_MASK_HEX` / `PUB_XOR_HEX` in `OfflineTokenEngine.kt` with the new public key (a
+   random mask XOR the DER bytes). `functions/licenseToken.test.js` reads those constants from the
+   app source, so the suite fails if the app and the backend disagree.
+3. `firebase functions:secrets:set LICENSE_SIGNING_KEY` with the new private key and redeploy.
+4. Build and install the new APK, then issue one licence and run the check in the previous
+   section.
 
-If an old APK may have leaked before that, treat the signing key as compromised: generate a new
-keypair, ship a build that trusts the new public key, and reissue licences.
+Every licence issued by the old key stops verifying once the new build is installed, because the
+old public key is no longer compiled in. That is why rotation is a release, not a switch.
+
+Treat a leaked private key as a rotation now: anyone holding it can sign tokens for any phone for
+any duration, and the heartbeat will happily call them active until the licence is revoked.
+
+## History: the key that used to ship in the app
+
+Until 2026-12-10 the app carried the signing key itself, encrypted under the admin token, and
+signed licences offline. That key is retired: it is not in the app, not in Secret Manager, and
+nothing verifies against it. `scripts/export-signing-key.mjs` remains in the repository only as a
+record of how such a blob can be recovered; it is not part of any live procedure.
 
 ## Where things live
 
@@ -159,6 +183,7 @@ keypair, ship a build that trusts the new public key, and reissue licences.
 | Signing key | Secret Manager, secret `LICENSE_SIGNING_KEY` |
 | Admin token verifier | Secret Manager, secret `ADMIN_TOKEN_VERIFIER` |
 | Master Admin Token itself | the vault entry `smsf master admin token`, nowhere else |
+| Private key and verifier backup | the owner's delivery file (private, offline) |
 | Token signing and validation | `functions/licenseToken.js` (+ tests) |
 | Admin session and throttle | `functions/adminAuth.js` (+ tests) |
 | App-side session rules | `app/src/main/java/com/example/security/AdminSessionPolicy.kt` |

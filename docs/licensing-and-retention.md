@@ -8,7 +8,9 @@ goes missing, and how long it keeps what it forwarded.
 A licence token is signed in one place: the backend. The ECDSA P-256 private key lives in Secret
 Manager (`LICENSE_SIGNING_KEY`) and is used by `POST /v1/admin/license/issue`, which returns the
 finished `HF1.` token. The app keeps only the public key, split across two constants, and can
-verify a token but can never mint one.
+verify a token but can never mint one. The pair in use was generated on 2026-12-10 (public key
+fingerprint `CC:47:B3:D3:23:5B:E2:DD:AA:C8:A0:C1:4F:0D:02:7B:D6:35:FB:CA:B9:90:C3:8F:65:DB:2B:5E:50:8A:40:28`);
+`docs/licence-issuance.md` covers where it lives and how to rotate it.
 
 That closes the hole the old design had. The private key used to ship inside the APK, encrypted
 under the Master Admin Token, and the phone signed licences locally. Anyone who unpacked the APK
@@ -34,10 +36,11 @@ What changed for the admin, honestly:
   keeps the request id while the request is in flight and retries with it.
 - **The token is shown once.** The licence list never re-serves it. If it is lost, issue a
   replacement and revoke the old one; both actions are in the admin screen.
-- **Old builds still work for now.** A build that predates server-side signing can still call the
-  legacy branch of the issue endpoint (record only) and still authenticate with its ECDSA request
-  signature. Both paths are for migration and are deleted once every admin phone runs a build
-  with no key in it. See `docs/licence-issuance.md`.
+- **Only builds from this point on can do admin work.** The admin API accepts a session and
+  nothing else: the old request signature and the old "record this hash" issue path are gone,
+  along with the key they were built on. There are no releases and no tags, so there is no
+  installed base to carry forward; a phone running an older build has to install the current one.
+  See `docs/licence-issuance.md`.
 
 ## Licence heartbeat
 

@@ -8,25 +8,8 @@ const adminAuth = require("./adminAuth.js");
 const licenseToken = require("./licenseToken.js");
 
 const DATABASE_ID = "ai-studio-android-e9ee36e3-1eb6-4d1d-a88a-b927da0c853b";
-const ADMIN_PUB_MASK_HEX =
-  "ad26b3f73472119053abe1cd7fcee8c6f4eee1b47fb7b0c04f66ec47373df72684681ca14966b6b0584b0c0e0744045944ab4f3d392b8c8aa4c162b796c03a0ebfcaf5dc5f88202326c24bd48c2709d0ed1973deb6ee08f9256d40";
-const ADMIN_PUB_XOR_HEX =
-  "9d7f83e432753b161b65dccf7ec8e0ec72a62f897cb6b7c30d66e876453d7424bacdb6241e46f61daadac8fb163bff192fe369536e22c4859693b61fdba5e5b67a25a6fd406426cd305a783fbcb5c31d373795e530779d5ec3fba9";
-
 const app = initializeApp();
 const db = getFirestore(app, DATABASE_ID);
-
-function getAdminPublicKey() {
-  const mask = Buffer.from(ADMIN_PUB_MASK_HEX, "hex");
-  const xored = Buffer.from(ADMIN_PUB_XOR_HEX, "hex");
-  const der = Buffer.alloc(mask.length);
-  for (let i = 0; i < mask.length; i++) {
-    der[i] = mask[i] ^ xored[i];
-  }
-  return crypto.createPublicKey({ key: der, format: "der", type: "spki" });
-}
-
-const ADMIN_PUBLIC_KEY = getAdminPublicKey();
 
 function sha256Hex(value) {
   return crypto.createHash("sha256").update(String(value).trim(), "utf8").digest("hex");
@@ -40,83 +23,15 @@ function readChannelKey() {
 }
 
 
-function fromBase64Url(b64) {
-  const norm = String(b64).replace(/-/g, "+").replace(/_/g, "/");
-  const pad = norm.length % 4 === 0 ? "" : "=".repeat(4 - (norm.length % 4));
-  return Buffer.from(norm + pad, "base64");
-}
-
-// Session first; the ECDSA path stays for builds that predate server-side signing and is
-// removed once every admin phone runs a build that has no key in it.
+// Every /v1/admin/* route except the session one needs a live admin session.
 async function authorizeAdminRequest(req) {
   const session = req.get("x-hisn-session") || "";
-  if (session) {
-    const ok = await adminAuth.verifySession({ db, session, nowMs: Date.now() });
-    if (ok) return { ok: true, mode: "session" };
-    return { ok: false, status: 401, error: "انتهت الجلسة، أعد الدخول بكلمة مرور الأدمن" };
+  if (!session) {
+    return { ok: false, status: 401, error: "افتح جلسة أدمن أولاً" };
   }
-  return verifyLegacyAdminSignature(req);
-}
-
-async function verifyLegacyAdminSignature(req) {
-  const tsHeader = req.get("x-hisn-timestamp") || "";
-  const nonceHeader = req.get("x-hisn-nonce") || "";
-  const sigHeader = req.get("x-hisn-signature") || "";
-
-  if (
-    !/^\d{10,15}$/.test(tsHeader) ||
-    !/^[A-Za-z0-9_-]{16,64}$/.test(nonceHeader) ||
-    !sigHeader ||
-    sigHeader.length > 256
-  ) {
-    return { ok: false, status: 401, error: "بيانات التوثيق غير مكتملة" };
-  }
-
-  const tsMs = Number(tsHeader);
-  const nowMs = Date.now();
-  if (Math.abs(nowMs - tsMs) > 90_000) {
-    return { ok: false, status: 401, error: "انتهت صلاحية توقيت الطلب" };
-  }
-
-  const rawBody = req.rawBody ? req.rawBody.toString("utf8") : JSON.stringify(req.body || {});
-  if (rawBody.length > 64_000) {
-    return { ok: false, status: 413, error: "حجم الطلب يتجاوز الحد المسموح" };
-  }
-  const bodyHash = sha256Hex(rawBody);
-  const canonical = `${req.method.toUpperCase()}|${req.path}|${tsHeader}|${nonceHeader}|${bodyHash}`;
-
-  let sigOk = false;
-  try {
-    sigOk = crypto.verify(
-      "sha256",
-      Buffer.from(canonical, "utf8"),
-      ADMIN_PUBLIC_KEY,
-      fromBase64Url(sigHeader)
-    );
-  } catch {
-    sigOk = false;
-  }
-  if (!sigOk) {
-    return { ok: false, status: 403, error: "توقيع الأدمن مرفوض" };
-  }
-
-  const nonceRef = db.collection("replay_nonces").doc(nonceHeader);
-  try {
-    await db.runTransaction(async (tx) => {
-      const existing = await tx.get(nonceRef);
-      if (existing.exists) {
-        throw new Error("REPLAY");
-      }
-      tx.set(nonceRef, {
-        expiresAtMs: nowMs + 180_000,
-        expireAt: new Date(nowMs + 300_000)
-      });
-    });
-  } catch {
-    return { ok: false, status: 409, error: "طلب مكرر مرفوض" };
-  }
-
-  return { ok: true };
+  const ok = await adminAuth.verifySession({ db, session, nowMs: Date.now() });
+  if (ok) return { ok: true, mode: "session" };
+  return { ok: false, status: 401, error: "انتهت الجلسة، أعد الدخول بكلمة مرور الأدمن" };
 }
 
 function isValidTelegramUrl(url) {
@@ -146,7 +61,7 @@ async function readSupportConfig() {
 // It is the AES-256-GCM key that protects every customer's bot token at rest.
 // ADMIN_TOKEN_VERIFIER is the PBKDF2 verifier for the Master Admin Token (scripts/make-admin-verifier.mjs).
 // LICENSE_SIGNING_KEY is the ECDSA P-256 private key that signs licence tokens
-// (scripts/export-signing-key.mjs pulls it out of the old build once).
+// (see docs/licence-issuance.md for where it comes from and how to rotate it).
 exports.api = onRequest({
   region: "us-central1",
   cors: false,
@@ -284,8 +199,7 @@ exports.api = onRequest({
       return res.status(200).json({ ok: true, session: created.session, expiresAtMs: created.expiresAtMs });
     }
 
-    // Every other /v1/admin/* endpoint needs a live session, or the legacy ECDSA request
-    // signature that pre-session builds still send.
+    // Every other /v1/admin/* endpoint needs a live admin session.
     if (path.startsWith("/v1/admin/")) {
       const authCheck = await authorizeAdminRequest(req);
       if (!authCheck.ok) {
@@ -296,54 +210,8 @@ exports.api = onRequest({
         const b = req.body || {};
         const now = Date.now();
 
-        // Legacy: a build that still signs on the phone posts the token hash for the record only.
-        if (typeof b.tokenHash === "string" && !b.requestId) {
-          const tokenHash = /^[a-f0-9]{64}$/.test(b.tokenHash) ? b.tokenHash : "";
-          const label = typeof b.label === "string" ? b.label.trim().slice(0, 80) : "";
-          const deviceBound = Boolean(b.deviceBound);
-          const targetDeviceId = deviceBound
-            ? (typeof b.targetDeviceId === "string" ? b.targetDeviceId.trim().slice(0, 64) : "")
-            : "ANY-DEVICE";
-          const durationLabel = typeof b.durationLabel === "string" ? b.durationLabel.trim().slice(0, 40) : "";
-          const tokenPreview = typeof b.tokenPreview === "string" ? b.tokenPreview.trim().slice(0, 24) : "";
-          const expiresAtMs = Number(b.expiresAtMs || 0);
-          const maxExpiry = now + 10 * 365 * 86_400_000;
-          if (
-            !tokenHash ||
-            !label ||
-            !durationLabel ||
-            (deviceBound && !/^[A-Z0-9-]{8,64}$/.test(targetDeviceId)) ||
-            !Number.isFinite(expiresAtMs) ||
-            expiresAtMs <= now + 30_000 ||
-            expiresAtMs > maxExpiry
-          ) {
-            return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة" });
-          }
-          try {
-            await db.collection("licenses").doc(tokenHash).create({
-              tokenHash,
-              tokenPreview,
-              label,
-              targetDeviceId,
-              deviceBound,
-              durationLabel,
-              status: "active",
-              expiresAtMs,
-              boundDeviceId: "",
-              createdAtMs: now,
-              updatedAtMs: now
-            });
-          } catch (err) {
-            if (err && (err.code === 6 || String(err.message).includes("ALREADY_EXISTS"))) {
-              return res.status(409).json({ ok: false, error: "الترخيص مسجل مسبقاً" });
-            }
-            throw err;
-          }
-          return res.status(200).json({ ok: true });
-        }
-
-        // Current: the server signs the token. requestId makes a retry idempotent, so a dropped
-        // response cannot leave the shop with two licences for one order.
+        // The server signs the token. requestId makes a retry idempotent, so a dropped response
+        // cannot leave the shop with two licences for one order.
         let issue;
         try {
           issue = licenseToken.validateIssueRequest(b, now);
