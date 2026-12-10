@@ -9,7 +9,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [SmsDispatchEntity::class, MissedInboundEntity::class],
-    version = 5,
+    version = 6,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -53,8 +53,19 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Splits "which SIM received this" from "which SIM to send on". Existing rows keep their
+         * history in subscriptionId and send on the phone default until the next message arrives,
+         * which is the safe reading: the old code sent on the receiving SIM, and that was the bug.
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN sendSubscriptionId INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
         /** Every migration, in order. Exposed so the instrumented tests can prove an upgrade. */
-        val migrations: Array<Migration> get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5)
+        val migrations: Array<Migration> get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {

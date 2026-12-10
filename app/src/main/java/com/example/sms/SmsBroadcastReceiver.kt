@@ -24,12 +24,16 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
 
-        val grouped = LinkedHashMap<String, StringBuilder>()
-        for (sms in messages) {
-            val sender = sms.displayOriginatingAddress ?: sms.originatingAddress.orEmpty()
-            val body = sms.displayMessageBody ?: sms.messageBody.orEmpty()
-            grouped.getOrPut(sender) { StringBuilder() }.append(body)
-        }
+        // One broadcast carries every part of a long SMS. They are joined into one message here,
+        // so a multipart message is forwarded once, whole, in the order the carrier sent it.
+        val grouped = SmsMultipartAssembler.assemble(
+            messages.map { sms ->
+                SmsMultipartAssembler.Part(
+                    sender = sms.displayOriginatingAddress ?: sms.originatingAddress.orEmpty(),
+                    body = sms.displayMessageBody ?: sms.messageBody.orEmpty()
+                )
+            }
+        )
         if (grouped.isEmpty()) return
 
         val pendingResult = goAsync()
@@ -49,7 +53,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     private suspend fun handleInbound(
         context: Context,
         intent: Intent,
-        grouped: Map<String, StringBuilder>
+        grouped: Map<String, String>
     ) {
         val app = context.applicationContext as? HisnApplication ?: return
         val securityRepo = app.securityRepository
@@ -103,7 +107,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 context = context,
                 grouped = grouped,
                 config = config,
-                subId = subIdFromIntent.takeIf { it > 0 } ?: config.preferredSubscriptionId,
+                subId = subIdFromIntent,
+                missedDao = missedDao,
                 dispatchDao = dispatchDao,
                 now = now
             )
@@ -112,19 +117,25 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
 
     private suspend fun enqueue(
         context: Context,
-        grouped: Map<String, StringBuilder>,
+        grouped: Map<String, String>,
         config: ForwardingConfig,
         subId: Int,
+        missedDao: MissedInboundDao,
         dispatchDao: SmsDispatchDao,
         now: Long
     ) {
         val written = InboundQueueWriter.write(
             config = config,
             messages = grouped.map { (sender, body) ->
-                InboundQueueWriter.InboundMessage(sender, body.toString())
+                InboundQueueWriter.InboundMessage(
+                    sender = sender,
+                    body = body,
+                    sourceSubscriptionId = subId
+                )
             },
             subId = subId,
             dispatchDao = dispatchDao,
+            missedDao = missedDao,
             nowMs = now
         )
         if (written <= 0) return

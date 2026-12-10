@@ -33,10 +33,12 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                         val license = repo.evaluateActiveLicense()
                         val audit = repo.runSecurityAudit()
                         val config = repo.getForwardingConfig()
-                        if (license is LicenseSessionState.ActiveUser &&
-                            !audit.hasCriticalThreat &&
-                            config.isForwardingEnabled &&
-                            config.isReadyToForward
+                        if (BootRearmPolicy.shouldRearm(
+                                licenseActive = license is LicenseSessionState.ActiveUser,
+                                criticalThreat = audit.hasCriticalThreat,
+                                forwardingEnabled = config.isForwardingEnabled,
+                                readyToForward = config.isReadyToForward
+                            )
                         ) {
                             SmsWatchdogJobService.schedule(context)
                             SmsForwardService.startOrKick(context)

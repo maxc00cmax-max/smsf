@@ -2,6 +2,8 @@ package com.example
 
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
+import com.example.data.MissedInboundDao
+import com.example.data.MissedInboundEntity
 import com.example.data.NotificationCapturePolicy
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
@@ -71,6 +73,20 @@ class SmsCaptureWithoutNotificationsTest {
             nowMs: Long
         ) = Unit
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
+        override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0
+        override suspend fun clearAll() = Unit
+    }
+
+    private class RecordingMissedDao : MissedInboundDao {
+        val inserted = mutableListOf<MissedInboundEntity>()
+
+        override fun observeRecent(): Flow<List<MissedInboundEntity>> = flowOf(emptyList())
+        override suspend fun countRecent(sender: String, reason: String, sinceMs: Long): Int = 0
+        override suspend fun insert(entity: MissedInboundEntity): Long {
+            inserted += entity
+            return inserted.size.toLong()
+        }
+        override suspend fun deleteOlderThan(cutoffMs: Long): Int = 0
         override suspend fun clearAll() = Unit
     }
 
@@ -120,6 +136,7 @@ class SmsCaptureWithoutNotificationsTest {
                 ),
                 subId = 1,
                 dispatchDao = dao,
+                missedDao = RecordingMissedDao(),
                 nowMs = 1_700_000_000_000L
             )
         }
@@ -150,6 +167,7 @@ class SmsCaptureWithoutNotificationsTest {
                 messages = listOf(InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه")),
                 subId = 1,
                 dispatchDao = dao,
+                missedDao = RecordingMissedDao(),
                 nowMs = 1_700_000_000_000L
             )
         }

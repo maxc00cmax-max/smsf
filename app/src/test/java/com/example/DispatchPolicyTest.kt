@@ -64,6 +64,7 @@ class DispatchPolicyTest {
         override suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int = 0
         override suspend fun deferUntil(id: Long, status: String, nextRetryAtMs: Long, errorReason: String?, nowMs: Long) = Unit
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
+        override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0
         override suspend fun clearAll() = Unit
     }
 

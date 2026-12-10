@@ -38,7 +38,14 @@ data class SmsDispatchEntity(
     val matchedSection: String,
     val messageBody: String,
     val targetPhone: String,
+    /** The SIM that received the message. History, shown in the log. */
     val subscriptionId: Int,
+    /**
+     * The SIM the shop chose for sending, or -1 for the phone's default. Kept apart from
+     * [subscriptionId] so a message that arrives on the second SIM is still sent on the SIM the
+     * shop pays from.
+     */
+    val sendSubscriptionId: Int = -1,
     val dedupeHash: String,
     val channel: String = DispatchChannelNames.SMS,
     val status: String = DispatchStatus.PENDING,

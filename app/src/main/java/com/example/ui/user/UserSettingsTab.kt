@@ -91,6 +91,7 @@ import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
 import com.example.sms.SettingsChangeDiagnostic
+import com.example.sms.SimSendTargetLabel
 import com.example.sms.SimTestState
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -935,6 +936,13 @@ private fun CompactTargetAndBalanceCard(
                     }
                 }
             }
+
+            Text(
+                text = SimSendTargetLabel.describe(selectedSubId, state.activeSims),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selectedSubId > 0) EmeraldBright else TextSecondary,
+                modifier = Modifier.testTag("sim_send_target_label")
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

@@ -23,7 +23,6 @@ import com.example.sms.SmsStatusReceiver
  */
 class SmsChannel(
     private val context: Context,
-    private val defaultSubscriptionId: Int,
     private val includeSenderHeader: Boolean
 ) : DispatchChannel {
 
@@ -34,8 +33,10 @@ class SmsChannel(
             return ChannelSendResult.Rejected("invalid_target_phone")
         }
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-        val subId = if (item.subscriptionId > 0) item.subscriptionId else defaultSubscriptionId
-        val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
+        // The row carries both: the SIM that received the message and the SIM the shop chose for
+        // sending. Sending on the receiving SIM was the bug this fixes, so only the send choice is
+        // read here.
+        val smsManager = SimSlotHelper.resolveSmsManager(context, item.sendSubscriptionId)
 
         val bodyToSend = when {
             isSimTest -> item.messageBody

@@ -96,12 +96,18 @@ class SmsDispatcher(private val context: Context) {
             }
 
             var processed = 0
+            val blockedChannels = mutableSetOf<String>()
             for (item in sendable) {
-                val sent = dispatchOne(item, config.preferredSubscriptionId, config.includeSenderHeader)
-                if (sent) {
+                // A message that is going to be retried holds back the ones behind it on the same
+                // channel: when the network comes back the shop's phone receives them in the order
+                // they arrived, not shuffled by which one failed first.
+                if (item.channel in blockedChannels) continue
+                val outcome = dispatchOne(item, config.includeSenderHeader)
+                if (outcome == AttemptOutcome.SENT) {
                     processed++
                     if (batch.size > 1) delay(1500L)
                 }
+                if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += item.channel
             }
             processed
         }
@@ -127,7 +133,7 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock false
             }
 
-            dispatchOne(entity, config.preferredSubscriptionId, config.includeSenderHeader)
+            dispatchOne(entity, config.includeSenderHeader) == AttemptOutcome.SENT
         }
     }
 
@@ -151,23 +157,26 @@ class SmsDispatcher(private val context: Context) {
         // The missed-inbound list carries no bodies, so it follows the same window and is trimmed
         // in the same pass: it exists to explain a recent gap, not to become a permanent record.
         missedDao.deleteOlderThan(cutoffMs)
-        return dispatchDao.pruneBodiesBefore(
+        val redacted = dispatchDao.pruneBodiesBefore(
             cutoffMs = cutoffMs,
             placeholder = RetentionPolicy.REDACTED_BODY,
             nowMs = nowMs
         )
+        // The rows themselves are trimmed in the same pass, so a phone that forwards all day does
+        // not grow a delivery log and a dedupe history without end.
+        dispatchDao.deleteTerminalBefore(cutoffMs)
+        return redacted
     }
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,
-        defaultSubId: Int,
         includeSenderHeader: Boolean
-    ): Boolean {
+    ): AttemptOutcome {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
         val result = when (item.channel) {
             DispatchChannelNames.TELEGRAM -> sendViaTelegram(item)
-            else -> SmsChannel(context, defaultSubId, includeSenderHeader).send(item)
+            else -> SmsChannel(context, includeSenderHeader).send(item)
         }
 
         val now = System.currentTimeMillis()
@@ -177,7 +186,7 @@ class SmsDispatcher(private val context: Context) {
                     // Telegram accepted the message for the chat; there is no later callback.
                     dispatchDao.updateStatus(item.id, DispatchStatus.DELIVERED, null, now)
                 }
-                true
+                AttemptOutcome.SENT
             }
 
             is ChannelSendResult.Retry -> {
@@ -192,7 +201,7 @@ class SmsDispatcher(private val context: Context) {
                     scheduleRetryOrFail(dispatchDao, item, reason)
                 }
                 if (gaveUp) reportFailure(item, -2, reason, isSimTest)
-                false
+                AttemptOutcome.RETRY_LATER
             }
 
             is ChannelSendResult.Deferred -> {
@@ -200,14 +209,14 @@ class SmsDispatcher(private val context: Context) {
                 if (deferOrFail(item, reason, result.delayMs, now)) {
                     reportFailure(item, -4, reason, isSimTest)
                 }
-                false
+                AttemptOutcome.DEFERRED
             }
 
             is ChannelSendResult.Rejected -> {
                 val reason = reasonArabic(item.channel, result.reason)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
                 reportFailure(item, -3, reason, isSimTest)
-                false
+                AttemptOutcome.FAILED
             }
 
             is ChannelSendResult.CredentialInvalid -> {
@@ -215,7 +224,7 @@ class SmsDispatcher(private val context: Context) {
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
                 onTelegramCredentialInvalid()
                 reportFailure(item, -5, reason, isSimTest)
-                false
+                AttemptOutcome.FAILED
             }
         }
     }

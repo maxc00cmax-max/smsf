@@ -6,6 +6,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+// One table, one contract: the queue, its retries, its dedupe window and its retention all read
+// and write the same rows, so they stay together rather than being split across DAOs that would
+// each need the same indexes.
+@Suppress("TooManyFunctions")
 @Dao
 interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches ORDER BY createdAtMs DESC LIMIT 100")
@@ -92,6 +96,20 @@ interface SmsDispatchDao {
         """
     )
     suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int
+
+    /**
+     * Drops finished rows once they are past the retention window. Without this the table grows for
+     * ever on a shop phone that forwards all day, and the dedupe history it carries grows with it.
+     * Rows that are still pending, sending or waiting on a retry are never touched.
+     */
+    @Query(
+        """
+        DELETE FROM sms_dispatches
+        WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
+          AND createdAtMs < :cutoffMs
+        """
+    )
+    suspend fun deleteTerminalBefore(cutoffMs: Long): Int
 
     @Query("DELETE FROM sms_dispatches")
     suspend fun clearAll()

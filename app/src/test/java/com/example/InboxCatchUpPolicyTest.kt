@@ -31,9 +31,23 @@ class InboxCatchUpPolicyTest {
 
     @Test
     fun theWatermarkOnlyMovesForward() {
-        assertEquals(base, InboxCatchUpPolicy.nextWatermark(currentMs = base - 60_000L, nowMs = base))
+        assertEquals(
+            base - InboxCatchUpPolicy.WATERMARK_OVERLAP_MS,
+            InboxCatchUpPolicy.nextWatermark(currentMs = base - 600_000L, nowMs = base)
+        )
         // A clock that went backwards must not reopen the window and replay messages.
         assertEquals(base, InboxCatchUpPolicy.nextWatermark(currentMs = base, nowMs = base - 60_000L))
+    }
+
+    @Test
+    fun theWatermarkLagsNowSoAScanCannotSkipAMessageThatLandsWhileItRuns() {
+        // A message that arrives while the scan is reading the inbox is newer than the query but
+        // would be older than a watermark pinned to now. The lag keeps it inside the next scan,
+        // and the 24h dedupe stops the overlap from forwarding anything twice.
+        val watermark = InboxCatchUpPolicy.nextWatermark(currentMs = base - 600_000L, nowMs = base)
+        assertTrue(InboxCatchUpPolicy.isNewer(messageMs = base - 1L, watermarkMs = watermark))
+        assertTrue(InboxCatchUpPolicy.isNewer(messageMs = base, watermarkMs = watermark))
+        assertFalse(InboxCatchUpPolicy.isNewer(messageMs = base - 120_000L, watermarkMs = watermark))
     }
 
     @Test

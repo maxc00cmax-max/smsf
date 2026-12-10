@@ -17,11 +17,19 @@ object MissedReason {
     const val NOT_CONFIGURED = "NOT_CONFIGURED"
     const val VAULT_UNAVAILABLE = "VAULT_UNAVAILABLE"
 
+    /** The message arrived fine and the app was working: it simply does not match the shop's rule. */
+    const val FILTERED = "FILTERED"
+
+    /** The sender is the shop's own destination number, so forwarding it would be a loop. */
+    const val OWN_NUMBER = "OWN_NUMBER"
+
     fun arabic(reason: String): String = when (reason) {
         NOT_ACTIVATED -> "الترخيص غير نشط"
         SECURITY_THREAT -> "فحص السلامة أوقف التحويل"
         NOT_CONFIGURED -> "قاعدة التوجيه أو رقم الهدف غير جاهز"
         VAULT_UNAVAILABLE -> "تعذر فتح خزنة الإعدادات"
+        FILTERED -> "لم يطابق قاعدة المرسل أو الكلمة المفتاحية"
+        OWN_NUMBER -> "مرسل من رقمك المستهدف نفسه"
         else -> "سبب غير معروف"
     }
 }

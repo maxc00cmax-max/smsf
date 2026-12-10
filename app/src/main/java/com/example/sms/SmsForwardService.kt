@@ -175,6 +175,7 @@ class SmsForwardService : Service() {
                 securityRepo = app.securityRepository,
                 config = config,
                 dispatchDao = app.database.smsDispatchDao(),
+                missedDao = app.database.missedInboundDao(),
                 nowMs = nowMs
             )
         }
