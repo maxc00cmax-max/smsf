@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.telephony.SubscriptionManager
 import com.example.R
 import com.example.data.ForwardedText
 import com.example.data.SmsDispatchEntity
@@ -41,7 +40,7 @@ class SmsChannel(
         val activeSims = SimSlotHelper.getActiveSims(context)
         val subId = if (item.sendSubscriptionId > 0) item.sendSubscriptionId else activeSims.singleOrNull()?.subscriptionId
             ?: return ChannelSendResult.Rejected("sim_unavailable")
-        if (!SubscriptionManager.isValidSubscriptionId(subId) || activeSims.none { it.subscriptionId == subId }) {
+        if (subId < 0 || activeSims.none { it.subscriptionId == subId }) {
             return ChannelSendResult.Rejected("sim_unavailable")
         }
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
