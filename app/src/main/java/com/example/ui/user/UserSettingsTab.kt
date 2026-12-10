@@ -80,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ChannelSelection
 import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
@@ -117,6 +118,7 @@ fun LazyListScope.userSettingsSections(
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
@@ -161,6 +163,7 @@ fun LazyListScope.userSettingsSections(
             state = state,
             onSetChannelSelection = onSetChannelSelection,
             onConnectTelegram = onConnectTelegram,
+            onConnectTelegramDirect = onConnectTelegramDirect,
             onTestTelegram = onTestTelegram
         )
     }
@@ -1139,6 +1142,7 @@ private fun CompactTelegramChannelCard(
     state: MainUiState,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1213,7 +1217,56 @@ private fun CompactTelegramChannelCard(
                     }
                 }
 
-                if (!connected) {
+                // The ungated build has no licence token, so the server-mediated connect below
+                // cannot identify the shop. It connects straight to Telegram instead: the token is
+                // proved with getMe, the chat is found from getUpdates, and nothing is saved until
+                // a real test message arrives.
+                var directToken by rememberSaveable { mutableStateOf("") }
+
+                if (!connected && !BuildConfig.LICENSE_GATE_ENABLED) {
+                    Text(
+                        "الصق توكن البوت من BotFather. لا حاجة لمعرف المحادثة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = directToken,
+                        onValueChange = { directToken = it },
+                        label = { Text("توكن البوت", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("telegram_direct_token_input")
+                    )
+                    Button(
+                        onClick = { onConnectTelegramDirect(directToken, "") },
+                        enabled = !state.telegramBusy && directToken.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_direct_connect_button")
+                    ) {
+                        if (state.telegramBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = ObsidianBg,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("تحقق واحفظ", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(
+                        "افتح البوت في تليجرام واضغط Start أولاً، وإلا لن يجد التطبيق محادثة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent
+                    )
+                }
+
+                if (!connected && BuildConfig.LICENSE_GATE_ENABLED) {
                     Text(
                         "١) افتح البوت واضغط Start  ٢) ارجع هنا واضغط «تحققت، اربط المحادثة»",
                         style = MaterialTheme.typography.bodySmall,
@@ -1260,7 +1313,13 @@ private fun CompactTelegramChannelCard(
                     )
                     state.telegramCandidates.forEach { candidate ->
                         OutlinedButton(
-                            onClick = { onConnectTelegram(candidate.chatId) },
+                            onClick = {
+                                if (BuildConfig.LICENSE_GATE_ENABLED) {
+                                    onConnectTelegram(candidate.chatId)
+                                } else {
+                                    onConnectTelegramDirect(directToken, candidate.chatId)
+                                }
+                            },
                             border = BorderStroke(1.dp, ObsidianBorder),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier

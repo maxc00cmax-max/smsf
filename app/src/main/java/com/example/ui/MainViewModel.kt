@@ -15,6 +15,7 @@ import com.example.data.NotificationFormatMode
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.DispatchChannelNames
+import com.example.data.channel.TelegramDirectConnector
 import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
@@ -134,6 +135,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val securityRepo = app.securityRepository
     private val cloudRepo = app.cloudRepository
     private val dispatchDao = app.database.smsDispatchDao()
+    private val telegramDirect = TelegramDirectConnector()
 
     private var adminSessionId: String? = null
     private var refreshJob: Job? = null
@@ -639,6 +641,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * months after setup. It goes through the same queue as a forwarded message: same credential
      * store, same error mapping, same log row.
      */
+    /**
+     * Connects a bot with no backend at all: the ungated build has no licence token, so the
+     * server-mediated path cannot identify the shop. The token is proved with getMe, the chat is
+     * found from getUpdates, and nothing is saved until a real test message arrives.
+     */
+    fun connectTelegramDirect(botToken: String, chatId: String = "") {
+        if (_uiState.value.telegramBusy) {
+            _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
+            return
+        }
+        _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) { telegramDirect.connect(botToken, chatId) }
+            _uiState.update { it.copy(telegramBusy = false) }
+            when (outcome) {
+                is TelegramDirectConnector.Outcome.Connected -> {
+                    val credentials = outcome.credentials
+                    withContext(Dispatchers.IO) { app.telegramCredentials.save(credentials) }
+                    applyTelegramState(
+                        connected = true,
+                        label = credentials.destinationLabel(),
+                        botUsername = credentials.botUsername,
+                        startLink = buildStartLink(credentials.botUsername),
+                        message = "تم ربط المحادثة وإرسال رسالة تأكيد"
+                    )
+                    _uiState.update { it.copy(telegramCandidates = emptyList()) }
+                }
+
+                is TelegramDirectConnector.Outcome.NeedsSelection -> {
+                    _uiState.update {
+                        it.copy(
+                            telegramCandidates = outcome.candidates,
+                            telegramStatusMessage = "وجدنا أكثر من محادثة. اختر المحادثة الصحيحة"
+                        )
+                    }
+                }
+
+                is TelegramDirectConnector.Outcome.Failed -> {
+                    _uiState.update { it.copy(telegramStatusMessage = outcome.message) }
+                }
+            }
+        }
+    }
+
     fun testTelegramChannelNow() {
         if (_uiState.value.isTestingTelegram) return
         viewModelScope.launch {
@@ -1137,8 +1183,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Shop-side connect: open the bot, press Start, then this records the chat. */
     fun connectTelegram(chatId: String? = null) {
-        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser ?: return
-        if (_uiState.value.telegramBusy) return
+        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
+        if (active == null) {
+            // This used to return silently, so a tap before the first refresh looked like a dead
+            // button. Say what happened instead.
+            _uiState.update {
+                it.copy(telegramStatusMessage = "لم يكتمل تحميل حالة التطبيق بعد — أعد المحاولة بعد لحظة")
+            }
+            return
+        }
+        if (_uiState.value.telegramBusy) {
+            _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
+            return
+        }
         _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

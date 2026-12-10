@@ -56,6 +56,7 @@ class MainActivity : ComponentActivity() {
                         onSetNotificationCapture = viewModel::setNotificationCaptureEnabled,
                         onSetSmsCapture = viewModel::setSmsCaptureEnabled,
                         onConnectTelegram = viewModel::connectTelegram,
+                        onConnectTelegramDirect = viewModel::connectTelegramDirect,
                         onTestTelegram = viewModel::testTelegramChannelNow,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,
