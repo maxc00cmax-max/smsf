@@ -218,6 +218,8 @@ class SmsForwardService : Service() {
                 LicenseHeartbeatPolicy.reasonArabic(decision)
             !config.isForwardingEnabled || !config.isReadyToForward ->
                 getString(R.string.service_notification_text_paused)
+            config.isNotificationSourceReady && !config.isSmsSourceReady && config.notificationCaptureAll ->
+                getString(R.string.service_notification_text_notif_all, destination)
             config.isNotificationSourceReady && !config.isSmsSourceReady ->
                 getString(R.string.service_notification_text_notif, config.notificationPackages.size, destination)
             config.matchMode == SectionMatchMode.ALL_SMS ->

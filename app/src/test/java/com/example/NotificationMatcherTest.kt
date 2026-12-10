@@ -211,4 +211,39 @@ class NotificationMatcherTest {
         )
         assertTrue(SectionMatcher.matches("", SectionMatchMode.ALL_SMS, "أي مرسل", "أي نص"))
     }
+
+    @Test
+    fun `capture-all lets an app through that the selection leaves out`() {
+        assertFalse(
+            NotificationMatcher.matches(
+                packages, NotificationFormatMode.ALL_FROM_APP, "", "com.whatsapp", "عنوان", "نص"
+            )
+        )
+        assertTrue(
+            NotificationMatcher.matches(
+                packages,
+                NotificationFormatMode.ALL_FROM_APP,
+                "",
+                "com.whatsapp",
+                "عنوان",
+                "نص",
+                captureAll = true
+            )
+        )
+    }
+
+    @Test
+    fun `capture-all still needs text to forward`() {
+        assertFalse(
+            NotificationMatcher.matches(
+                emptySet(),
+                NotificationFormatMode.ALL_FROM_APP,
+                "",
+                "com.whatsapp",
+                "   ",
+                "  ",
+                captureAll = true
+            )
+        )
+    }
 }

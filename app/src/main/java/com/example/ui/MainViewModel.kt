@@ -295,7 +295,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isLoadingApps = true) }
         viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) {
-                InstalledAppsHelper.loadLaunchableApps(app)
+                InstalledAppsHelper.loadInstalledApps(app)
             }
             _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
         }
@@ -499,6 +499,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun saveAndTestNotificationRule(
         notifEnabled: Boolean,
         selectedPackages: Set<String>,
+        captureAll: Boolean,
         mode: NotificationFormatMode,
         pattern: String,
         sampleTitle: String,
@@ -510,6 +511,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
                     enabled = notifEnabled,
                     selectedPackages = selectedPackages,
+                    captureAll = captureAll,
                     mode = mode,
                     pattern = pattern,
                     sampleTitle = sampleTitle,
@@ -519,6 +521,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val updatedBase = securityRepo.getForwardingConfig().copy(
                     notificationForwardingEnabled = notifEnabled,
                     notificationPackages = selectedPackages,
+                    notificationCaptureAll = captureAll,
                     notificationFormatMode = mode,
                     notificationPattern = pattern.trim(),
                     notificationRuleVerified = verified

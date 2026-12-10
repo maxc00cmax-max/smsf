@@ -6,7 +6,12 @@
         android:name="android.hardware.telephony"
         android:required="false" />
 
-    <!-- Google Play Compliant App Picker Discovery (Launcher Apps Only) -->
+    <!-- The app picker lists every installed app, not only the ones with a launcher icon, so a
+         shop can pick a wallet or a bank app that has no home-screen icon. QUERY_ALL_PACKAGES is
+         required for that on Android 11 and newer. This app is installed from an APK, not from a
+         store, so the store-side restrictions on this permission do not apply. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
     <queries>
         <intent>
             <action android:name="android.intent.action.MAIN" />

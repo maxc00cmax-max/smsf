@@ -122,7 +122,7 @@ class TelegramDirectConnector(
             val json = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
             return Reply(
                 ok = response.isSuccessful && json.optBoolean("ok", false),
-                unauthorized = response.code == 401 || response.code == 403,
+                unauthorized = response.code == 401,
                 description = json.optString("description"),
                 body = json
             )
@@ -134,6 +134,8 @@ class TelegramDirectConnector(
         reply.description.contains("blocked", ignoreCase = true) -> "البوت محظور. افتح البوت في تليجرام واضغط Start"
         reply.description.contains("chat not found", ignoreCase = true) ->
             "لم نجد المحادثة. افتح البوت واضغط Start ثم أعد المحاولة"
+        reply.description.contains("deactivated", ignoreCase = true) ->
+            "حساب تليجرام هذا غير مفعّل"
         reply.description.isNotBlank() -> "تعذر إرسال رسالة الاختبار: ${reply.description}"
         else -> "تعذر إرسال رسالة الاختبار"
     }

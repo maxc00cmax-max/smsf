@@ -87,6 +87,7 @@ import com.example.data.SectionMatchMode
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
+import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
 import com.example.sms.SettingsChangeDiagnostic
 import com.example.sms.SimTestState
@@ -114,7 +115,7 @@ fun LazyListScope.userSettingsSections(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
@@ -561,12 +562,13 @@ private fun CompactSmsRuleCard(
 private fun CompactNotificationRuleCard(
     state: MainUiState,
     onLoadInstalledApps: () -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit
+    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit
 ) {
     val context = LocalContext.current
     val cfg = state.forwardingConfig
     var notifEnabled by rememberSaveable(cfg.notificationForwardingEnabled) { mutableStateOf(cfg.notificationForwardingEnabled) }
     var selectedPackages by remember(cfg.notificationPackages) { mutableStateOf(cfg.notificationPackages) }
+    var captureAll by rememberSaveable(cfg.notificationCaptureAll) { mutableStateOf(cfg.notificationCaptureAll) }
     var notifMode by rememberSaveable(cfg.notificationFormatMode) { mutableStateOf(cfg.notificationFormatMode) }
     var notifPattern by rememberSaveable(cfg.notificationPattern) { mutableStateOf(cfg.notificationPattern) }
     var notifSampleTitle by rememberSaveable { mutableStateOf("") }
@@ -603,6 +605,7 @@ private fun CompactNotificationRuleCard(
                     Text("٣. إشعارات التطبيقات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     val notifDirty = notifEnabled != cfg.notificationForwardingEnabled ||
                         selectedPackages != cfg.notificationPackages ||
+                        captureAll != cfg.notificationCaptureAll ||
                         notifMode != cfg.notificationFormatMode ||
                         (notifMode != NotificationFormatMode.ALL_FROM_APP && notifPattern.trim() != cfg.notificationPattern)
                     VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified, dirty = notifDirty)
@@ -628,37 +631,78 @@ private fun CompactNotificationRuleCard(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        onLoadInstalledApps()
-                        showAppsPicker = true
-                    },
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("pick_apps_button")
+                // One switch for "read every app". While it is on, the selection below is ignored,
+                // and the line under it says which mode the shop is in, so there is no guesswork.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (selectedPackages.isEmpty()) "اختيار التطبيقات" else "التطبيقات (${selectedPackages.size})",
-                        color = EmeraldBright,
-                        style = MaterialTheme.typography.labelLarge
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "التقاط إشعارات كل التطبيقات",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "عند تشغيله تُقرأ إشعارات كل تطبيق على الهاتف، وتُتجاهل قائمة الاختيار.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    HisnSwitch(
+                        checked = captureAll,
+                        onCheckedChange = { captureAll = it },
+                        modifier = Modifier.testTag("capture_all_switch")
                     )
                 }
 
-                if (selectedPackages.isNotEmpty()) {
-                    val labelByPkg = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.appLabel } }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        selectedPackages.forEach { pkg ->
-                            AssistChip(
-                                onClick = { selectedPackages = selectedPackages - pkg },
-                                label = { Text("${labelByPkg[pkg] ?: pkg.substringAfterLast('.')} ✕", style = MaterialTheme.typography.labelMedium) },
-                                colors = AssistChipDefaults.assistChipColors(containerColor = EmeraldContainer, labelColor = EmeraldBright)
-                            )
+                Text(
+                    text = if (captureAll) {
+                        "الوضع الحالي: كل التطبيقات"
+                    } else if (selectedPackages.isEmpty()) {
+                        "الوضع الحالي: لم تختر أي تطبيق"
+                    } else {
+                        "الوضع الحالي: ${selectedPackages.size} تطبيق مختار"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (captureAll || selectedPackages.isNotEmpty()) EmeraldBright else AmberAccent,
+                    modifier = Modifier.testTag("capture_mode_label")
+                )
+
+                if (!captureAll) {
+                    OutlinedButton(
+                        onClick = {
+                            onLoadInstalledApps()
+                            showAppsPicker = true
+                        },
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_apps_button")
+                    ) {
+                        Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (selectedPackages.isEmpty()) "اختيار التطبيقات" else "التطبيقات (${selectedPackages.size})",
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    if (selectedPackages.isNotEmpty()) {
+                        val labelByPkg = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.appLabel } }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            selectedPackages.forEach { pkg ->
+                                AssistChip(
+                                    onClick = { selectedPackages = selectedPackages - pkg },
+                                    label = { Text("${labelByPkg[pkg] ?: pkg.substringAfterLast('.')} ✕", style = MaterialTheme.typography.labelMedium) },
+                                    colors = AssistChipDefaults.assistChipColors(containerColor = EmeraldContainer, labelColor = EmeraldBright)
+                                )
+                            }
                         }
                     }
                 }
@@ -754,7 +798,15 @@ private fun CompactNotificationRuleCard(
 
             Button(
                 onClick = {
-                    onSaveAndTestNotificationRule(notifEnabled, selectedPackages, notifMode, notifPattern, notifSampleTitle, notifSampleBody)
+                    onSaveAndTestNotificationRule(
+                        notifEnabled,
+                        selectedPackages,
+                        captureAll,
+                        notifMode,
+                        notifPattern,
+                        notifSampleTitle,
+                        notifSampleBody
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
                 shape = RoundedCornerShape(8.dp),
@@ -915,12 +967,16 @@ private fun InstalledAppsPickerDialog(
     onConfirm: (Set<String>) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var showSystemApps by rememberSaveable { mutableStateOf(false) }
     var tempSelected by remember(initialSelected) { mutableStateOf(initialSelected) }
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) apps
-        else {
-            val q = query.trim().lowercase()
-            apps.filter { it.appLabel.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+    val filtered = remember(apps, query, showSystemApps) {
+        InstalledAppsHelper.filterForPicker(apps, query, showSystemApps)
+    }
+    val hiddenSystemCount = remember(apps, query, showSystemApps) {
+        if (showSystemApps) {
+            0
+        } else {
+            InstalledAppsHelper.filterForPicker(apps, query, true).size - filtered.size
         }
     }
 
@@ -944,10 +1000,35 @@ private fun InstalledAppsPickerDialog(
                         unfocusedTextColor = TextPrimary
                     )
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("إظهار تطبيقات النظام", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    HisnSwitch(
+                        checked = showSystemApps,
+                        onCheckedChange = { showSystemApps = it },
+                        modifier = Modifier.testTag("show_system_apps_toggle")
+                    )
+                }
+                if (hiddenSystemCount > 0) {
+                    Text(
+                        "$hiddenSystemCount تطبيق نظام مخفي — شغّل المفتاح لعرضه",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted
+                    )
+                }
                 if (isLoading) {
                     Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), color = EmeraldPrimary)
                     }
+                } else if (filtered.isEmpty()) {
+                    Text(
+                        "لا توجد نتائج مطابقة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                         items(filtered, key = { it.packageName }) { app ->

@@ -45,6 +45,8 @@ data class ForwardingConfig(
 
     val notificationForwardingEnabled: Boolean = false,
     val notificationPackages: Set<String> = emptySet(),
+    /** When true every app's notifications are read and [notificationPackages] is ignored. */
+    val notificationCaptureAll: Boolean = false,
     val notificationFormatMode: NotificationFormatMode = NotificationFormatMode.CONTAINS_KEYWORD,
     val notificationPattern: String = "",
     val notificationRuleVerified: Boolean = false,
@@ -70,9 +72,13 @@ data class ForwardingConfig(
 
     val isNotificationSourceReady: Boolean
         get() = notificationForwardingEnabled &&
-            notificationPackages.isNotEmpty() &&
+            (notificationCaptureAll || notificationPackages.isNotEmpty()) &&
             (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank()) &&
             notificationRuleVerified
+
+    /** How the notification source describes itself, in the words the screens and the notification use. */
+    fun notificationScopeLabel(everyAppLabel: String = "كل التطبيقات"): String =
+        if (notificationCaptureAll) everyAppLabel else "${notificationPackages.size} تطبيق"
 
     val isSmsTargetReady: Boolean
         get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified

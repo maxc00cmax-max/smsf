@@ -70,7 +70,7 @@ fun UserDashboardScreen(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (Boolean, Set<String>, Boolean, NotificationFormatMode, String, String, String) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onSetNotificationCapture: (Boolean) -> Unit,
@@ -281,7 +281,8 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
             listenerConnected = permissions.notificationAccessGranted,
             selectedApps = config.notificationPackages,
             ruleVerified = config.notificationRuleVerified,
-            destinationReady = config.isDestinationReady
+            destinationReady = config.isDestinationReady,
+            captureAll = config.notificationCaptureAll
         ),
         CapabilityStatusPolicy.smsInbox(
             forwardingEnabled = config.isForwardingEnabled,

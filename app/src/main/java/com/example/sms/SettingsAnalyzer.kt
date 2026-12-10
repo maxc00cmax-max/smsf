@@ -20,6 +20,15 @@ data class SettingsChangeDiagnostic(
 
 object SettingsAnalyzer {
 
+    /**
+     * Stands in for a real package when the shop turned on capture-all and selected nothing: the
+     * rule allows every package in that mode, so any name proves the same thing.
+     */
+    private const val SAMPLE_PACKAGE_NAME = "com.example.sample"
+
+    private fun notificationScopeArabic(selectedPackages: Set<String>, captureAll: Boolean): String =
+        if (captureAll) "كل التطبيقات" else "${selectedPackages.size} تطبيق"
+
     fun verifyAndAnalyzeSmsSave(
         smsEnabled: Boolean,
         requestedSection: String,
@@ -106,6 +115,7 @@ object SettingsAnalyzer {
     fun verifyAndAnalyzeNotificationSave(
         enabled: Boolean,
         selectedPackages: Set<String>,
+        captureAll: Boolean = false,
         mode: NotificationFormatMode,
         pattern: String,
         sampleTitle: String,
@@ -129,7 +139,7 @@ object SettingsAnalyzer {
             )
         }
 
-        if (selectedPackages.isEmpty()) {
+        if (!captureAll && selectedPackages.isEmpty()) {
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الإشعارات",
                 level = DiagnosticLevel.FAILED,
@@ -161,9 +171,10 @@ object SettingsAnalyzer {
                 selectedPackages = selectedPackages,
                 mode = mode,
                 pattern = pattern,
-                packageName = selectedPackages.first(),
+                packageName = selectedPackages.firstOrNull() ?: SAMPLE_PACKAGE_NAME,
                 title = testTitle,
-                body = testBody
+                body = testBody,
+                captureAll = captureAll
             )
             if (!matched) {
                 return false to SettingsChangeDiagnostic(
@@ -178,7 +189,7 @@ object SettingsAnalyzer {
         return true to SettingsChangeDiagnostic(
             actionTitle = "فحص الإشعارات",
             level = DiagnosticLevel.SUCCESS,
-            summaryArabic = "نجح الاختبار ✓ مراقبة (${selectedPackages.size} تطبيق) مفعلة."
+            summaryArabic = "نجح الاختبار ✓ مراقبة (${notificationScopeArabic(selectedPackages, captureAll)}) مفعلة."
         )
     }
 

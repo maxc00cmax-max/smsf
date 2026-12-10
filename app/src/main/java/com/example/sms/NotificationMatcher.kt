@@ -1,5 +1,6 @@
 package com.example.sms
 
+import com.example.data.NotificationCaptureRule
 import com.example.data.NotificationFormatMode
 import java.util.regex.PatternSyntaxException
 
@@ -97,9 +98,10 @@ object NotificationMatcher {
         pattern: String,
         packageName: String,
         title: String,
-        body: String
+        body: String,
+        captureAll: Boolean = false
     ): Boolean {
-        if (packageName.isBlank() || packageName !in selectedPackages) return false
+        if (!NotificationCaptureRule.allowsPackage(captureAll, selectedPackages, packageName)) return false
         val combined = extractNotificationText(title, body).take(2000)
         if (combined.isBlank()) return false
 
