@@ -296,6 +296,13 @@ class SecurityRepository(
         clockGuard.resetAnchor()
     }
 
+    /** How far the inbox catch-up has read. Zero means it has never run. */
+    fun inboxWatermarkMs(): Long = vault.getLong(KEY_INBOX_WATERMARK_MS, 0L)
+
+    fun saveInboxWatermarkMs(value: Long) {
+        vault.putLong(KEY_INBOX_WATERMARK_MS, value)
+    }
+
     /** The licence issue the admin asked for and has not had answered yet, if any. */
     fun pendingLicenseRequest(): PendingLicenseRequest? =
         PendingLicenseRequest.decode(vault.getString(KEY_PENDING_LICENSE_REQUEST))
@@ -408,5 +415,6 @@ class SecurityRepository(
         private const val KEY_HB_LAST_STATUS = "hb_last_status"
         private const val KEY_HB_FAILURES = "hb_failures"
         private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
+        private const val KEY_INBOX_WATERMARK_MS = "inbox_catch_up_watermark_ms"
     }
 }

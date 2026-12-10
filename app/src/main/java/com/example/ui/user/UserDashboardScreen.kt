@@ -72,6 +72,8 @@ fun UserDashboardScreen(
     onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
+    onSetNotificationCapture: (Boolean) -> Unit,
+    onSetSmsCapture: (Boolean) -> Unit,
     onConnectTelegram: (String?) -> Unit,
     onTestTelegram: () -> Unit,
     onToggleForwarding: (Boolean) -> Unit,
@@ -203,6 +205,25 @@ fun UserDashboardScreen(
                         onRetryDispatch = onRetryDispatch
                     )
 
+                    item(key = "capability_overview") {
+                        CapabilityOverviewCard(
+                            states = capabilityStates(state),
+                            onToggle = { capability, enabled ->
+                                val selection = state.forwardingConfig.channelSelection
+                                when (capability) {
+                                    Capability.NOTIFICATIONS -> onSetNotificationCapture(enabled)
+                                    Capability.SMS_INBOX -> onSetSmsCapture(enabled)
+                                    Capability.TELEGRAM -> onSetChannelSelection(
+                                        channelSelectionWith(telegram = enabled, sms = selection.usesSms)
+                                    )
+                                    Capability.SMS_DELIVERY -> onSetChannelSelection(
+                                        channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
+                                    )
+                                }
+                            }
+                        )
+                    }
+
                     userSettingsSections(
                         state = state,
                         onRefreshPermissions = onRefreshPermissions,
@@ -242,4 +263,43 @@ fun UserDashboardScreen(
             }
         }
     }
+}
+
+private fun capabilityStates(state: MainUiState): List<CapabilityState> {
+    val config = state.forwardingConfig
+    val permissions = state.permissions
+    return listOf(
+        CapabilityStatusPolicy.notifications(
+            captureEnabled = config.notificationForwardingEnabled,
+            listenerConnected = permissions.notificationAccessGranted,
+            selectedApps = config.notificationPackages,
+            ruleVerified = config.notificationRuleVerified,
+            destinationReady = config.isDestinationReady
+        ),
+        CapabilityStatusPolicy.smsInbox(
+            forwardingEnabled = config.isForwardingEnabled,
+            smsEnabled = config.smsForwardingEnabled,
+            canReadSms = permissions.readSms,
+            canReceiveSms = permissions.receiveSms,
+            ruleVerified = config.smsRuleVerified,
+            destinationReady = config.isDestinationReady
+        ),
+        CapabilityStatusPolicy.telegram(
+            forwardingEnabled = config.isForwardingEnabled,
+            connected = state.telegramConnected,
+            destinationReady = config.isDestinationReady
+        ),
+        CapabilityStatusPolicy.smsDelivery(
+            forwardingEnabled = config.isForwardingEnabled,
+            canSendSms = permissions.sendSms,
+            targetVerified = config.targetVerified,
+            destinationReady = config.isDestinationReady
+        )
+    )
+}
+
+private fun channelSelectionWith(telegram: Boolean, sms: Boolean): ChannelSelection = when {
+    telegram && sms -> ChannelSelection.BOTH
+    telegram -> ChannelSelection.TELEGRAM_ONLY
+    else -> ChannelSelection.SMS_ONLY
 }

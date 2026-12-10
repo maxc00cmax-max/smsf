@@ -1034,6 +1034,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // ------------------------------------------------------------------ telegram channel
 
     /** Which channels the shop wants. SMS and Telegram share the same queue. */
+    /** The notification capture switch on the capability card. */
+    fun setNotificationCaptureEnabled(enabled: Boolean) {
+        updateConfig { it.copy(notificationForwardingEnabled = enabled) }
+    }
+
+    /** The SMS capture switch on the capability card. */
+    fun setSmsCaptureEnabled(enabled: Boolean) {
+        updateConfig { it.copy(smsForwardingEnabled = enabled) }
+    }
+
+    private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {
+        viewModelScope.launch {
+            val persisted = withContext(Dispatchers.IO) {
+                securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
+                securityRepo.getForwardingConfig()
+            }
+            _uiState.update { it.copy(forwardingConfig = persisted) }
+        }
+    }
+
     fun setChannelSelection(selection: ChannelSelection) {
         viewModelScope.launch {
             val updated = withContext(Dispatchers.IO) {

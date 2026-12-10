@@ -36,6 +36,7 @@ class SmsForwardService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var retryLoopJob: Job? = null
     private var lastPruneAtMs = 0L
+    private var lastInboxCatchUpAtMs = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -109,6 +110,7 @@ class SmsForwardService : Service() {
 
                 SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
                 pruneRetainedBodiesIfDue(config, now)
+                runInboxCatchUpIfDue(app, config, now)
 
                 // No backend, or one we cannot reach inside the grace window: keep running, keep
                 // the queue intact, and let the notification say why nothing is going out.
@@ -155,6 +157,26 @@ class SmsForwardService : Service() {
     private fun jitteredIntervalMs(state: LicenseHeartbeatState): Long {
         val seed = ((state.lastSuccessAtMs ushr 20) and 0xFFFF).toInt()
         return LicenseHeartbeatPolicy.nextDelayMs(seed / 65536.0)
+    }
+
+    /**
+     * Picks up messages that arrived while the app was not listening. The broadcast is the fast
+     * path; this is the safety net for a phone that was off, a force-stop, or a permission granted
+     * after the message landed.
+     */
+    private suspend fun runInboxCatchUpIfDue(app: HisnApplication, config: ForwardingConfig, nowMs: Long) {
+        if (nowMs - lastInboxCatchUpAtMs < INBOX_CATCH_UP_INTERVAL_MS) return
+        lastInboxCatchUpAtMs = nowMs
+        if (!config.isForwardingEnabled || !config.smsForwardingEnabled || !config.isDestinationReady) return
+        runCatching {
+            SmsInboxCatchUp.run(
+                context = this,
+                securityRepo = app.securityRepository,
+                config = config,
+                dispatchDao = app.database.smsDispatchDao(),
+                nowMs = nowMs
+            )
+        }
     }
 
     private suspend fun pruneRetainedBodiesIfDue(config: ForwardingConfig, nowMs: Long) {
@@ -253,6 +275,7 @@ class SmsForwardService : Service() {
         private const val NOTIFICATION_ID = 4401
         private const val LOOP_INTERVAL_MS = 45_000L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
+        private const val INBOX_CATCH_UP_INTERVAL_MS = 5L * 60L * 1000L
 
         fun startOrKick(context: Context): Boolean {
             val intent = Intent(context, SmsForwardService::class.java)
