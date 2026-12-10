@@ -53,21 +53,24 @@ python3 -c 'from pathlib import Path; assert Path("app/build/incoming-sim-verifi
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
-# An Activity launch clears the initial stopped bit. PM force-stop would test a different contract.
+# Ending instrumentation makes Android kill the test-host app. Clear the stopped bit by
+# launching it once; then kill it without a force-stop and assert the final package state.
 adb shell am start -W -n "$app/com.example.MainActivity"
-adb shell input keyevent KEYCODE_HOME
-pid=$(adb shell pidof -s "$app" | tr -d '\r')
-[[ "$pid" =~ ^[0-9]+$ ]]
-# Send SIGKILL as the app UID. Unlike force-stop this does not set the stopped bit.
-adb shell run-as "$app" kill -9 "$pid"
 for _ in {1..10}; do
-  if ! adb shell pidof "$app"; then break; fi
+  pid=$(adb shell pidof -s "$app" | tr -d '\r' || true)
+  if [[ -z "$pid" ]]; then break; fi
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  if ! adb shell run-as "$app" /system/bin/kill -s KILL "$pid"; then
+    # The activity or emulator sometimes exits between looking up and signaling the PID.
+    if adb shell pidof "$app"; then continue; fi
+  fi
   sleep 1
 done
 if adb shell pidof "$app"; then
   echo 'Failed to get an ordinary dead process before SMS injection'; exit 1
 fi
-adb shell dumpsys package "$app" | grep -E 'User 0:.*stopped=false'
+package_state=$(adb shell dumpsys package "$app")
+grep -E 'User 0:.*stopped=false' <<< "$package_state"
 adb emu sms send 15551230001 ingress-after-kill
 await_process
 sleep 8
