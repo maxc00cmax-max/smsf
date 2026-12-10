@@ -5,6 +5,9 @@ app=com.aistudio.hisnsms.v8k4m2
 runner="$app.test/androidx.test.runner.AndroidJUnitRunner"
 test_class=com.example.SmsIngressSmokeTest
 
+# Different text in each segment lets the assertion detect a partial or reordered body.
+long_sms="part-one-$(printf '1234567890%.0s' {1..16})-part-two-$(printf 'abcdefghij%.0s' {1..16})-end"
+
 boot_ready() {
   timeout 180 adb wait-for-device
   for _ in {1..90}; do
@@ -67,6 +70,6 @@ adb shell svc wifi disable
 adb shell svc data disable
 # The boot receiver should rearm without anyone reopening the Activity.
 await_process
-adb emu sms send 15551230001 ingress-after-reboot
-sleep 8
-instrument checkQueue -e expectedSms ingress-after-kill,ingress-after-reboot
+adb emu sms send 15551230001 "$long_sms"
+sleep 10
+instrument checkQueue -e expectedSms "ingress-after-kill,$long_sms"
