@@ -3,13 +3,15 @@ package com.example.sms
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Settings
 
 data class InstalledAppInfo(
     val packageName: String,
-    val appLabel: String
+    val appLabel: String,
+    val isSystemApp: Boolean = false
 )
 
 object InstalledAppsHelper {
@@ -34,30 +36,70 @@ object InstalledAppsHelper {
         }
     }
 
-    fun loadLaunchableApps(context: Context): List<InstalledAppInfo> {
+    /**
+     * Every app installed on the phone, not only the ones with a launcher icon.
+     *
+     * The picker used to be built from an ACTION_MAIN/CATEGORY_LAUNCHER query, which quietly
+     * dropped every app without a home-screen icon: system apps, services, and apps that only run
+     * in the background. Those are exactly the apps a shop wants to watch, so the list now comes
+     * from the installed packages themselves.
+     *
+     * Reading the full package list needs QUERY_ALL_PACKAGES on Android 11 and newer, which is
+     * declared in the manifest. User apps come first and system apps last, because a phone has far
+     * more system packages than a shop owner wants to scroll past.
+     */
+    fun loadInstalledApps(context: Context): List<InstalledAppInfo> {
         val pm = context.packageManager
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolved = runCatching {
+        val installed = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0L))
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
             } else {
                 @Suppress("DEPRECATION")
-                pm.queryIntentActivities(intent, 0)
+                pm.getInstalledApplications(0)
             }
         }.getOrDefault(emptyList())
 
         val seen = LinkedHashMap<String, InstalledAppInfo>()
-        for (info in resolved) {
-            val pkg = info.activityInfo?.packageName ?: continue
+        for (app in installed) {
+            val pkg = app.packageName
             if (pkg == context.packageName) continue
-            if (!seen.containsKey(pkg)) {
-                val label = runCatching { info.loadLabel(pm).toString().trim() }
-                    .getOrDefault(pkg)
-                    .ifBlank { pkg }
-                seen[pkg] = InstalledAppInfo(packageName = pkg, appLabel = label)
-            }
+            if (seen.containsKey(pkg)) continue
+            // The real label when the app has one, the package name only when it does not.
+            val label = runCatching { pm.getApplicationLabel(app).toString().trim() }
+                .getOrDefault("")
+                .ifBlank { pkg }
+            seen[pkg] = InstalledAppInfo(
+                packageName = pkg,
+                appLabel = label,
+                isSystemApp = isSystemApp(app)
+            )
         }
-        return seen.values.sortedBy { it.appLabel.lowercase() }
+        return seen.values.sortedWith(compareBy({ it.isSystemApp }, { it.appLabel.lowercase() }))
+    }
+
+    private fun isSystemApp(app: ApplicationInfo): Boolean {
+        val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        return (app.flags and systemFlags) != 0
+    }
+
+    /**
+     * What the picker shows for a search box and the system-apps toggle.
+     *
+     * Kept out of the composable so the behaviour a shop owner depends on, typing a name and
+     * finding the app, is pinned by tests instead of by reading the UI code.
+     */
+    fun filterForPicker(
+        apps: List<InstalledAppInfo>,
+        query: String,
+        includeSystemApps: Boolean
+    ): List<InstalledAppInfo> {
+        val needle = query.trim().lowercase()
+        return apps.filter { app ->
+            val inScope = includeSystemApps || !app.isSystemApp
+            inScope && (needle.isEmpty() ||
+                app.appLabel.lowercase().contains(needle) ||
+                app.packageName.lowercase().contains(needle))
+        }
     }
 
     fun resolveAppLabel(context: Context, packageName: String): String {

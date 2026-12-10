@@ -60,10 +60,13 @@ class DispatchPolicyTest {
             retries += RetryCall(id, status, retryCount, nextRetryAtMs, errorReason, nowMs)
         }
 
+        override suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long): Int = 0
+        override suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long): Int = 0
         override suspend fun getStaleSending(staleBeforeMs: Long): List<SmsDispatchEntity> = emptyList()
         override suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int = 0
         override suspend fun deferUntil(id: Long, status: String, nextRetryAtMs: Long, errorReason: String?, nowMs: Long) = Unit
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
+        override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0
         override suspend fun clearAll() = Unit
     }
 

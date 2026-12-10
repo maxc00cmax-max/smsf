@@ -1,6 +1,7 @@
 package com.example.sms
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.example.data.ForwardingConfig
 
 data class PermissionsSnapshot(
     val readSms: Boolean,
@@ -80,18 +82,16 @@ object PermissionsHelper {
         )
     }
 
-    fun requiredRuntimePermissions(): Array<String> {
-        val list = mutableListOf(
-            Manifest.permission.RECEIVE_SMS,
-            Manifest.permission.READ_SMS,
-            Manifest.permission.SEND_SMS,
-            Manifest.permission.READ_PHONE_STATE
-        )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            list.add(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        return list.toTypedArray()
-    }
+    fun missingRuntimePermissions(config: ForwardingConfig, permissions: PermissionsSnapshot): Array<String> =
+        buildList {
+            if (config.smsForwardingEnabled && !permissions.receiveSms) add(Manifest.permission.RECEIVE_SMS)
+            if (config.smsForwardingEnabled && !permissions.readSms) add(Manifest.permission.READ_SMS)
+            if (config.channelSelection.usesSms && !permissions.sendSms) add(Manifest.permission.SEND_SMS)
+            if (config.channelSelection.usesSms && !permissions.readPhoneState) add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.postNotifications) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }.toTypedArray()
 
     fun buildAppDetailsSettingsIntent(context: Context): Intent {
         return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -103,6 +103,46 @@ object PermissionsHelper {
     fun buildNotificationListenerSettingsIntent(): Intent =
         InstalledAppsHelper.buildNotificationListenerSettingsIntent()
 
+    /**
+     * The exact screen for this app's listener, not the list of every listener on the phone.
+     * That per-app screen only exists from Android 11; before it, the list is the closest thing.
+     */
+    fun buildNotificationListenerDetailIntent(context: Context): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val component = ComponentName(context, NotificationRelayService::class.java)
+            return Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).apply {
+                putExtra(
+                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    component.flattenToString()
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        return buildNotificationListenerSettingsIntent()
+    }
+
     fun buildBatteryOptimizationIntent(context: Context): Intent =
         BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context)
+
+    /** The runtime permission a gate row asks for, or null when the row opens a settings screen. */
+    fun runtimePermissionFor(item: GateItem): String? = when (item) {
+        GateItem.RECEIVE_SMS -> Manifest.permission.RECEIVE_SMS
+        GateItem.READ_SMS -> Manifest.permission.READ_SMS
+        GateItem.SEND_SMS -> Manifest.permission.SEND_SMS
+        GateItem.PHONE_STATE -> Manifest.permission.READ_PHONE_STATE
+        GateItem.POST_NOTIFICATIONS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.POST_NOTIFICATIONS
+            } else {
+                null
+            }
+        GateItem.NOTIFICATION_ACCESS, GateItem.BATTERY_EXEMPT -> null
+    }
+
+    /** Where a row takes her when it is not a runtime permission. */
+    fun settingsIntentFor(context: Context, item: GateItem): Intent? = when (item) {
+        GateItem.NOTIFICATION_ACCESS -> buildNotificationListenerDetailIntent(context)
+        GateItem.BATTERY_EXEMPT -> buildBatteryOptimizationIntent(context)
+        else -> null
+    }
 }

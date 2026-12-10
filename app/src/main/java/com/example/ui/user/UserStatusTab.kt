@@ -194,7 +194,7 @@ fun LazyListScope.userHeroSection(
                             val routeSummary = if (cfg.isReadyToForward) {
                                 val sources = buildList {
                                     if (cfg.isSmsSourceReady) add("SMS")
-                                    if (cfg.isNotificationSourceReady) add("${cfg.notificationPackages.size} تطبيق")
+                                    if (cfg.isNotificationSourceReady) add(cfg.notificationScopeLabel())
                                 }.joinToString(" + ")
                                 "$sources ← ${cfg.destinationLabel()}"
                             } else {

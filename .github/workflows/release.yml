@@ -13,6 +13,11 @@ on:
         description: Why this build is being made (appears in the run list only)
         required: false
         default: ""
+      license_gate:
+        description: "Licence gate: on = the normal gated build, off = the ungated pilot build"
+        type: choice
+        options: ['on', 'off']
+        default: 'on'
   # Pushing a version tag (v1.0.0) builds and signs a release for it.
   push:
     tags: ['v*']
@@ -57,7 +62,24 @@ jobs:
           KEYSTORE_PATH: ${{ runner.temp }}/release.jks
           STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
-        run: ./gradlew --no-daemon --stacktrace assembleRelease
+          LICENSE_GATE: ${{ github.event.inputs.license_gate || 'on' }}
+        run: |
+          set -euo pipefail
+          if [ "$LICENSE_GATE" = "off" ]; then
+            echo "building the ungated variant"
+            ./gradlew --no-daemon --stacktrace assembleRelease -PlicenseGate=false
+            # Name it so nobody has to guess which APK they are holding. The signing key is the
+            # same, so it installs straight over the gated build and back again.
+            for f in app/build/outputs/apk/release/*.apk; do
+              case "$f" in
+                *app-release-nogate.apk) ;;
+                *) mv "$f" app/build/outputs/apk/release/app-release-nogate.apk ;;
+              esac
+            done
+          else
+            echo "building the gated variant"
+            ./gradlew --no-daemon --stacktrace assembleRelease
+          fi
 
       - name: Verify the APK is signed with the release key
         run: |
@@ -77,6 +99,7 @@ jobs:
       - name: Upload the signed APK
         uses: actions/upload-artifact@v4
         with:
-          name: release-apk
+          name: ${{ (github.event.inputs.license_gate == 'off') && 'release-apk-nogate' || 'release-apk' }}
           path: app/build/outputs/apk/release/*.apk
+          retention-days: 1
           if-no-files-found: error

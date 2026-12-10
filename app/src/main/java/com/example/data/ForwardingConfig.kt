@@ -45,16 +45,32 @@ data class ForwardingConfig(
 
     val notificationForwardingEnabled: Boolean = false,
     val notificationPackages: Set<String> = emptySet(),
+    /** When true every app's notifications are read and [notificationPackages] is ignored. */
+    val notificationCaptureAll: Boolean = false,
+    /**
+     * Ongoing and persistent notifications are where banks and delivery apps post, so they are
+     * captured unless the shop turns them off.
+     */
+    val notificationCaptureOngoing: Boolean = true,
     val notificationFormatMode: NotificationFormatMode = NotificationFormatMode.CONTAINS_KEYWORD,
     val notificationPattern: String = "",
     val notificationRuleVerified: Boolean = false,
 
     val targetPhoneNumber: String = "",
     val preferredSubscriptionId: Int = -1,
+    /** -1 keeps the whole inbox; a specific choice never falls back to a different SIM. */
+    val receiveSubscriptionId: Int = -1,
     val includeSenderHeader: Boolean = true,
     val targetVerified: Boolean = false,
 
     val channelSelection: ChannelSelection = ChannelSelection.SMS_ONLY,
+    /**
+     * Every place a forwarded message goes, each with its own state. When this is empty the app
+     * falls back to the single SMS number and the single bot of the older build, which keeps an
+     * upgraded phone working before its destinations have been migrated.
+     */
+    val destinations: List<DispatchDestination> = emptyList(),
+    val hasDestinationStore: Boolean = false,
     /** Cached mirror of the Telegram credential store, so the queue gates stay cheap. */
     val telegramConnected: Boolean = false,
 
@@ -70,9 +86,13 @@ data class ForwardingConfig(
 
     val isNotificationSourceReady: Boolean
         get() = notificationForwardingEnabled &&
-            notificationPackages.isNotEmpty() &&
+            (notificationCaptureAll || notificationPackages.isNotEmpty()) &&
             (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank()) &&
             notificationRuleVerified
+
+    /** How the notification source describes itself, in the words the screens and the notification use. */
+    fun notificationScopeLabel(everyAppLabel: String = "كل التطبيقات"): String =
+        if (notificationCaptureAll) everyAppLabel else "${notificationPackages.size} تطبيق"
 
     val isSmsTargetReady: Boolean
         get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified
@@ -80,15 +100,34 @@ data class ForwardingConfig(
     val isTelegramReady: Boolean
         get() = telegramConnected
 
-    /** True when every destination the selected channels need is configured. */
+    /**
+     * The destinations that will actually receive a message: on, complete, and of a kind the shop
+     * has switched on.
+     */
+    fun enabledDestinations(): List<DispatchDestination> = destinations.filter { destination ->
+        destination.enabled && destination.isComplete && when (destination.kind) {
+            DestinationKind.SMS -> channelSelection.usesSms && isSmsTargetReady && destination.phone == targetPhoneNumber
+            DestinationKind.TELEGRAM -> channelSelection.usesTelegram
+        }
+    }
+
+    /** True when at least one destination can receive a message. */
     val isDestinationReady: Boolean
         get() {
+            if (hasDestinationStore || destinations.isNotEmpty()) return enabledDestinations().isNotEmpty()
             val selection = channelSelection
             return when {
                 selection.usesSms && selection.usesTelegram -> isSmsTargetReady && isTelegramReady
                 selection.usesTelegram -> isTelegramReady
                 else -> isSmsTargetReady
             }
+        }
+
+    val needsSmsSendPermission: Boolean
+        get() = if (hasDestinationStore || destinations.isNotEmpty()) {
+            enabledDestinations().any { it.kind == DestinationKind.SMS }
+        } else {
+            channelSelection.usesSms
         }
 
     val isReadyToForward: Boolean
@@ -98,9 +137,13 @@ data class ForwardingConfig(
      * Where messages actually go, in the words the dashboard and the service notification use.
      * A shop that only uses Telegram has no phone destination, so it is never shown one.
      */
-    fun destinationLabel(telegramLabel: String = "محادثة تليجرام"): String = when {
-        channelSelection.usesSms -> targetPhoneNumber
-        else -> telegramLabel
+    fun destinationLabel(telegramLabel: String = "محادثة تليجرام"): String {
+        val ready = enabledDestinations()
+        if (ready.isNotEmpty()) return ready.joinToString(" + ") { it.displayLabel() }
+        return when {
+            channelSelection.usesSms -> targetPhoneNumber
+            else -> telegramLabel
+        }
     }
 }
 
@@ -111,6 +154,9 @@ sealed interface LicenseSessionState {
         val token: String,
         val issuedAtMs: Long,
         val expiresAtMs: Long,
-        val isDeviceBound: Boolean
+        val isDeviceBound: Boolean,
+        // True when the build has the licence gate switched off. Nothing is signed, nothing is
+        // sent to the server, and the heartbeat must not run: there is no licence to check.
+        val isUngated: Boolean = false
     ) : LicenseSessionState
 }

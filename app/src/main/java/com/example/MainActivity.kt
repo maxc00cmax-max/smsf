@@ -1,6 +1,7 @@
 package com.example
 
 import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -9,10 +10,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.sms.PermissionGatePolicy
 import com.example.ui.AppScreen
 import com.example.ui.MainViewModel
 import com.example.ui.activation.ActivationScreen
 import com.example.ui.admin.AdminDashboardScreen
+import com.example.ui.gate.PermissionsGateScreen
 import com.example.ui.theme.HisnSmsTheme
 import com.example.ui.user.UserDashboardScreen
 
@@ -33,7 +36,18 @@ class MainActivity : ComponentActivity() {
                 val successCount by viewModel.successCount.collectAsStateWithLifecycle()
                 val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
 
-                when (uiState.currentScreen) {
+                val gateRows = PermissionGatePolicy.startupRows(
+                    uiState.permissions, Build.VERSION.SDK_INT, uiState.forwardingConfig
+                )
+                val gateOpen = uiState.currentScreen == AppScreen.USER_DASHBOARD &&
+                    !PermissionGatePolicy.isComplete(gateRows)
+
+                if (gateOpen) {
+                    PermissionsGateScreen(
+                        rows = gateRows,
+                        onRecheck = viewModel::refreshSystemState
+                    )
+                } else when (uiState.currentScreen) {
                     AppScreen.ACTIVATION -> ActivationScreen(
                         state = uiState,
                         onInputChange = viewModel::updateActivationInput,
@@ -53,9 +67,12 @@ class MainActivity : ComponentActivity() {
                         onSaveAndTestNotificationRule = viewModel::saveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
                         onSetChannelSelection = viewModel::setChannelSelection,
+                        onDestinationCommand = viewModel::handleDestinationCommand,
                         onSetNotificationCapture = viewModel::setNotificationCaptureEnabled,
                         onSetSmsCapture = viewModel::setSmsCaptureEnabled,
+                        onSetReceiveSubscriptionId = viewModel::setReceiveSubscriptionId,
                         onConnectTelegram = viewModel::connectTelegram,
+                        onConnectTelegramDirect = viewModel::connectTelegramDirect,
                         onTestTelegram = viewModel::testTelegramChannelNow,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,

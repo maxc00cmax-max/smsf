@@ -8,14 +8,16 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SmsDispatchEntity::class, MissedInboundEntity::class],
-    version = 5,
+    entities = [SmsDispatchEntity::class, MissedInboundEntity::class, SmsPartReceipt::class],
+    version = 8,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun smsDispatchDao(): SmsDispatchDao
 
     abstract fun missedInboundDao(): MissedInboundDao
+
+    abstract fun smsPartReceiptDao(): SmsPartReceiptDao
 
     companion object {
         @Volatile
@@ -53,8 +55,44 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Splits "which SIM received this" from "which SIM to send on". Existing rows keep their
+         * history in subscriptionId and send on the phone default until the next message arrives,
+         * which is the safe reading: the old code sent on the receiving SIM, and that was the bug.
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN sendSubscriptionId INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
+        /**
+         * One row per message per destination. Rows written before this migration were per channel,
+         * so their destination is the channel they went out on: their history stays readable and
+         * their dedupe window keeps working.
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN destinationId TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE sms_dispatches ADD COLUMN destinationLabel TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE sms_dispatches SET destinationId = LOWER(channel) WHERE destinationId = ''")
+            }
+        }
+
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS sms_part_receipts (" +
+                        "dispatchId INTEGER NOT NULL, attempt INTEGER NOT NULL, kind TEXT NOT NULL, partIndex INTEGER NOT NULL, " +
+                        "PRIMARY KEY(dispatchId, attempt, kind, partIndex), " +
+                        "FOREIGN KEY(dispatchId) REFERENCES sms_dispatches(id) ON UPDATE NO ACTION ON DELETE CASCADE)"
+                )
+            }
+        }
+
         /** Every migration, in order. Exposed so the instrumented tests can prove an upgrade. */
-        val migrations: Array<Migration> get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5)
+        val migrations: Array<Migration>
+            get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {

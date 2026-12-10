@@ -50,6 +50,9 @@ class KeystoreVault(context: Context) : VaultStore {
         }
     }
 
+    /** Commit queued preference writes before declaring a persisted settings change complete. */
+    fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
+
     override fun getString(key: String): String? {
         synchronized(lock) {
             val stored = prefs.getString(obfuscateKey(key), null) ?: return null

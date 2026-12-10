@@ -33,6 +33,9 @@ sealed interface ChannelSendResult {
         val cause: Throwable? = null
     ) : ChannelSendResult
 
+    /** Delivery may have happened; retrying could send a second copy. */
+    data class Unconfirmed(val reason: String) : ChannelSendResult
+
     /** The message itself cannot be delivered (bad chat id, empty text). Terminal. */
     data class Rejected(val reason: String) : ChannelSendResult
 

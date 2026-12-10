@@ -6,6 +6,10 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
+// One table, one contract: the queue, its retries, its dedupe window and its retention all read
+// and write the same rows, so they stay together rather than being split across DAOs that would
+// each need the same indexes.
+@Suppress("TooManyFunctions")
 @Dao
 interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches ORDER BY createdAtMs DESC LIMIT 100")
@@ -19,10 +23,16 @@ interface SmsDispatchDao {
 
     @Query(
         """
-        SELECT * FROM sms_dispatches 
-        WHERE status = 'PENDING' 
-           OR (status IN ('RETRY_SCHEDULED', 'DEFERRED') AND nextRetryAtMs <= :nowMs)
-        ORDER BY createdAtMs ASC
+        SELECT q.* FROM sms_dispatches q
+        WHERE (q.status = 'PENDING'
+           OR (q.status IN ('RETRY_SCHEDULED', 'DEFERRED') AND q.nextRetryAtMs <= :nowMs))
+          AND NOT EXISTS (
+            SELECT 1 FROM sms_dispatches older
+            WHERE older.destinationId = q.destinationId AND older.channel = q.channel
+              AND (older.createdAtMs < q.createdAtMs OR (older.createdAtMs = q.createdAtMs AND older.id < q.id))
+              AND older.status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED')
+          )
+        ORDER BY q.createdAtMs ASC, q.id ASC
         LIMIT 20
         """
     )
@@ -31,9 +41,12 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SmsDispatchEntity?
 
-    /** Dedupe is per channel: the same message must still reach SMS and Telegram in both mode. */
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND channel = :channel AND createdAtMs >= :sinceMs")
-    suspend fun countRecentWithHash(hash: String, channel: String, sinceMs: Long): Int
+    /**
+     * Dedupe is per destination, not per channel: the same message has to reach every destination
+     * once, and a retry has to skip the destinations that already have it.
+     */
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND destinationId = :destinationId AND createdAtMs >= :sinceMs")
+    suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SmsDispatchEntity): Long
@@ -73,7 +86,12 @@ interface SmsDispatchDao {
         nowMs: Long
     )
 
-    @Query("UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs WHERE id = :id")
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs
+        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED')
+        """
+    )
     suspend fun resetForManualRetry(id: Long, nowMs: Long)
 
     /**
@@ -83,16 +101,47 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE status = 'SENDING' AND updatedAtMs <= :staleBeforeMs")
     suspend fun getStaleSending(staleBeforeMs: Long): List<SmsDispatchEntity>
 
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'SENT_UNCONFIRMED', errorReason = :reason, updatedAtMs = :nowMs
+        WHERE id = :id AND status = 'SENDING' AND updatedAtMs <= :staleBeforeMs
+        """
+    )
+    suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long): Int
+
     /** Drops the message body of old rows and keeps everything the delivery log needs. */
     @Query(
         """
         UPDATE sms_dispatches 
         SET messageBody = :placeholder, updatedAtMs = :nowMs 
         WHERE createdAtMs < :cutoffMs AND messageBody != :placeholder
+          AND status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
         """
     )
     suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int
 
-    @Query("DELETE FROM sms_dispatches")
+    /**
+     * Drops finished rows once they are past the retention window. Without this the table grows for
+     * ever on a shop phone that forwards all day, and the dedupe history it carries grows with it.
+     * Rows that are still pending, sending or waiting on a retry are never touched.
+     */
+    @Query(
+        """
+        DELETE FROM sms_dispatches
+        WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
+          AND createdAtMs < :cutoffMs
+        """
+    )
+    suspend fun deleteTerminalBefore(cutoffMs: Long): Int
+
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'FAILED', errorReason = :reason, updatedAtMs = :now
+        WHERE destinationId = :destinationId AND status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')
+        """
+    )
+    suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long): Int
+
+    @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')")
     suspend fun clearAll()
 }

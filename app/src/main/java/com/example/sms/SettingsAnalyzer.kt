@@ -20,6 +20,15 @@ data class SettingsChangeDiagnostic(
 
 object SettingsAnalyzer {
 
+    /**
+     * Stands in for a real package when the shop turned on capture-all and selected nothing: the
+     * rule allows every package in that mode, so any name proves the same thing.
+     */
+    private const val SAMPLE_PACKAGE_NAME = "com.example.sample"
+
+    private fun notificationScopeArabic(selectedPackages: Set<String>, captureAll: Boolean): String =
+        if (captureAll) "كل التطبيقات" else "${selectedPackages.size} تطبيق"
+
     fun verifyAndAnalyzeSmsSave(
         smsEnabled: Boolean,
         requestedSection: String,
@@ -106,6 +115,7 @@ object SettingsAnalyzer {
     fun verifyAndAnalyzeNotificationSave(
         enabled: Boolean,
         selectedPackages: Set<String>,
+        captureAll: Boolean = false,
         mode: NotificationFormatMode,
         pattern: String,
         sampleTitle: String,
@@ -129,7 +139,7 @@ object SettingsAnalyzer {
             )
         }
 
-        if (selectedPackages.isEmpty()) {
+        if (!captureAll && selectedPackages.isEmpty()) {
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الإشعارات",
                 level = DiagnosticLevel.FAILED,
@@ -161,9 +171,10 @@ object SettingsAnalyzer {
                 selectedPackages = selectedPackages,
                 mode = mode,
                 pattern = pattern,
-                packageName = selectedPackages.first(),
+                packageName = selectedPackages.firstOrNull() ?: SAMPLE_PACKAGE_NAME,
                 title = testTitle,
-                body = testBody
+                body = testBody,
+                captureAll = captureAll
             )
             if (!matched) {
                 return false to SettingsChangeDiagnostic(
@@ -178,7 +189,7 @@ object SettingsAnalyzer {
         return true to SettingsChangeDiagnostic(
             actionTitle = "فحص الإشعارات",
             level = DiagnosticLevel.SUCCESS,
-            summaryArabic = "نجح الاختبار ✓ مراقبة (${selectedPackages.size} تطبيق) مفعلة."
+            summaryArabic = "نجح الاختبار ✓ مراقبة (${notificationScopeArabic(selectedPackages, captureAll)}) مفعلة."
         )
     }
 
@@ -208,19 +219,14 @@ object SettingsAnalyzer {
             )
         }
 
-        if (permissions.readPhoneState && activeSims.isEmpty()) {
+        val sim = SimSendTargetLabel.resolve(requestedSubId, activeSims)
+        if (!permissions.readPhoneState || sim == null) {
+            val reason = if (!permissions.readPhoneState) "امنح إذن عرض الشرائح أولاً."
+            else SimSendTargetLabel.describe(requestedSubId, activeSims)
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الرقم والشريحة",
                 level = DiagnosticLevel.FAILED,
-                summaryArabic = "فشل الاختبار: لا توجد شريحة SIM نشطة بالهاتف."
-            )
-        }
-
-        if (requestedSubId > 0 && activeSims.isNotEmpty() && activeSims.none { it.subscriptionId == requestedSubId }) {
-            return false to SettingsChangeDiagnostic(
-                actionTitle = "فحص الرقم والشريحة",
-                level = DiagnosticLevel.FAILED,
-                summaryArabic = "فشل الاختبار: الشريحة المختارة غير متاحة الآن."
+                summaryArabic = reason
             )
         }
 
@@ -235,13 +241,7 @@ object SettingsAnalyzer {
             )
         }
 
-        val simDesc = if (requestedSubId <= 0) {
-            "تلقائي"
-        } else {
-            activeSims.firstOrNull { it.subscriptionId == requestedSubId }
-                ?.let { "SIM ${it.slotIndex} (${it.displayName})" }
-                ?: "SIM #$requestedSubId"
-        }
+        val simDesc = "شريحة ${sim.slotIndex} (${sim.displayName})"
 
         return true to SettingsChangeDiagnostic(
             actionTitle = "فحص الرقم والشريحة",
@@ -264,16 +264,9 @@ object SettingsAnalyzer {
         }
 
         val failures = mutableListOf<String>()
-        // Destination requirements follow the selected channels; source requirements do not.
-        if (persisted.channelSelection.usesSms && !permissions.sendSms) failures += "صلاحية إرسال SMS"
-        if (persisted.channelSelection.usesSms &&
-            (!persisted.targetVerified || persisted.targetPhoneNumber.count { it.isDigit() } !in 8..16)
-        ) {
-            failures += "حفظ واختبار رقم الهاتف"
-        }
-        if (persisted.channelSelection.usesTelegram && !persisted.telegramConnected) {
-            failures += "ربط محادثة تليجرام"
-        }
+        if (persisted.needsSmsSendPermission && !permissions.sendSms) failures += "صلاحية إرسال SMS"
+        if (persisted.needsSmsSendPermission && !permissions.readPhoneState) failures += "صلاحية معلومات الشريحة"
+        if (!persisted.isDestinationReady) failures += "إعداد وتفعيل وجهة واحدة على الأقل"
         if (!persisted.smsForwardingEnabled && !persisted.notificationForwardingEnabled) {
             failures += "تفعيل مصدر واحد (SMS أو الإشعارات)"
         }

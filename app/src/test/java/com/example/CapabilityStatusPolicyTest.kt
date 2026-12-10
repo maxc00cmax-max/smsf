@@ -79,4 +79,32 @@ class CapabilityStatusPolicyTest {
         assertTrue(CapabilityStatusPolicy.telegram(true, true, true).ready)
         assertTrue(CapabilityStatusPolicy.smsDelivery(true, true, true, true).ready)
     }
+
+    @Test
+    fun captureAllIsReadyWithNoAppSelected() {
+        val state = CapabilityStatusPolicy.notifications(
+            captureEnabled = true,
+            listenerConnected = true,
+            selectedApps = emptySet(),
+            ruleVerified = true,
+            destinationReady = true,
+            captureAll = true
+        )
+        assertTrue(state.ready)
+        assertNull(state.blockingReason)
+    }
+
+    @Test
+    fun withoutCaptureAllAnEmptySelectionStillBlocks() {
+        val state = CapabilityStatusPolicy.notifications(
+            captureEnabled = true,
+            listenerConnected = true,
+            selectedApps = emptySet(),
+            ruleVerified = true,
+            destinationReady = true,
+            captureAll = false
+        )
+        assertFalse(state.ready)
+        assertEquals("لم تختر أي تطبيق لقراءة إشعاراته", state.blockingReason)
+    }
 }

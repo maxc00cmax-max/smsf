@@ -32,13 +32,14 @@ object CapabilityStatusPolicy {
         listenerConnected: Boolean,
         selectedApps: Set<String>,
         ruleVerified: Boolean,
-        destinationReady: Boolean
+        destinationReady: Boolean,
+        captureAll: Boolean = false
     ): CapabilityState = evaluate(
         Capability.NOTIFICATIONS,
         enabled = captureEnabled,
         checks = listOf(
             !listenerConnected to "لم يُمنح إذن قراءة الإشعارات",
-            selectedApps.isEmpty() to "لم تختر أي تطبيق لقراءة إشعاراته",
+            (!captureAll && selectedApps.isEmpty()) to "لم تختر أي تطبيق لقراءة إشعاراته",
             !ruleVerified to "قاعدة الإشعارات غير مختبرة",
             !destinationReady to "رقم الهدف أو قناة الإرسال غير جاهزة"
         )

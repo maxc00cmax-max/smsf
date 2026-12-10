@@ -54,6 +54,12 @@ class SmsForwardService : Service() {
         }
 
         serviceScope.launch {
+            val app = applicationContext as HisnApplication
+            val config = app.securityRepository.getForwardingConfig()
+            val license = app.securityRepository.evaluateActiveLicense()
+            if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
+                runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
+            }
             refreshNotificationAsync()
             drainWithWakeLock()
         }
@@ -133,6 +139,7 @@ class SmsForwardService : Service() {
         license: LicenseSessionState.ActiveUser,
         nowMs: Long
     ) {
+        if (license.isUngated) return
         if (!repo.isCloudBackendConfigured()) return
         val state = repo.getHeartbeatState()
         if (!LicenseHeartbeatPolicy.isDue(state, nowMs, jitteredIntervalMs(state))) return
@@ -167,13 +174,13 @@ class SmsForwardService : Service() {
     private suspend fun runInboxCatchUpIfDue(app: HisnApplication, config: ForwardingConfig, nowMs: Long) {
         if (nowMs - lastInboxCatchUpAtMs < INBOX_CATCH_UP_INTERVAL_MS) return
         lastInboxCatchUpAtMs = nowMs
-        if (!config.isForwardingEnabled || !config.smsForwardingEnabled || !config.isDestinationReady) return
+        if (!config.isForwardingEnabled || !config.isSmsSourceReady || !config.isDestinationReady) return
         runCatching {
             SmsInboxCatchUp.run(
                 context = this,
                 securityRepo = app.securityRepository,
                 config = config,
-                dispatchDao = app.database.smsDispatchDao(),
+                database = app.database,
                 nowMs = nowMs
             )
         }
@@ -217,6 +224,8 @@ class SmsForwardService : Service() {
                 LicenseHeartbeatPolicy.reasonArabic(decision)
             !config.isForwardingEnabled || !config.isReadyToForward ->
                 getString(R.string.service_notification_text_paused)
+            config.isNotificationSourceReady && !config.isSmsSourceReady && config.notificationCaptureAll ->
+                getString(R.string.service_notification_text_notif_all, destination)
             config.isNotificationSourceReady && !config.isSmsSourceReady ->
                 getString(R.string.service_notification_text_notif, config.notificationPackages.size, destination)
             config.matchMode == SectionMatchMode.ALL_SMS ->

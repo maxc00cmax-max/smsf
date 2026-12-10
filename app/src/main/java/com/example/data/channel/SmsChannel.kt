@@ -7,9 +7,11 @@ package com.example.data.channel
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import com.example.R
 import com.example.data.ForwardedText
 import com.example.data.SmsDispatchEntity
+import com.example.sms.SimSendTargetLabel
 import com.example.sms.SimSlotHelper
 import com.example.sms.SmsFailureNotifier
 import com.example.sms.SmsStatusReceiver
@@ -23,7 +25,6 @@ import com.example.sms.SmsStatusReceiver
  */
 class SmsChannel(
     private val context: Context,
-    private val defaultSubscriptionId: Int,
     private val includeSenderHeader: Boolean
 ) : DispatchChannel {
 
@@ -34,7 +35,12 @@ class SmsChannel(
             return ChannelSendResult.Rejected("invalid_target_phone")
         }
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-        val subId = if (item.subscriptionId > 0) item.subscriptionId else defaultSubscriptionId
+        // The row carries both: the SIM that received the message and the SIM the shop chose for
+        // sending. Sending on the receiving SIM was the bug this fixes, so only the send choice is
+        // read here.
+        val activeSims = SimSlotHelper.getActiveSims(context)
+        val subId = SimSendTargetLabel.resolve(item.sendSubscriptionId, activeSims)?.subscriptionId
+            ?: return ChannelSendResult.Rejected("sim_unavailable")
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
 
         val bodyToSend = when {
@@ -60,27 +66,31 @@ class SmsChannel(
             val partCount = parts.size.coerceAtLeast(1)
             val sentIntents = ArrayList<PendingIntent>(partCount)
             val deliveredIntents = ArrayList<PendingIntent>(partCount)
-            val reqBase = ((item.id % 50_000L).toInt() * 400)
+            val attempt = item.retryCount
 
             for (i in 0 until partCount) {
-                val isLastPart = i == partCount - 1
                 val sentIntent = Intent(context, SmsStatusReceiver::class.java).apply {
                     action = SmsStatusReceiver.ACTION_SMS_SENT
                     putExtra(SmsStatusReceiver.EXTRA_DISPATCH_ID, item.id)
-                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    data = Uri.parse("hisn-sms:${item.id}:$attempt:$i")
+                    putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_COUNT, partCount)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, i)
                     putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
                 }
                 val deliveredIntent = Intent(context, SmsStatusReceiver::class.java).apply {
                     action = SmsStatusReceiver.ACTION_SMS_DELIVERED
                     putExtra(SmsStatusReceiver.EXTRA_DISPATCH_ID, item.id)
-                    putExtra(SmsStatusReceiver.EXTRA_IS_LAST_PART, isLastPart)
+                    data = Uri.parse("hisn-sms:${item.id}:$attempt:$i")
+                    putExtra(SmsStatusReceiver.EXTRA_ATTEMPT, attempt)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_COUNT, partCount)
+                    putExtra(SmsStatusReceiver.EXTRA_PART_INDEX, i)
                     putExtra(SmsStatusReceiver.EXTRA_IS_SIM_TEST, isSimTest)
                 }
-                val partOffset = (i.coerceAtMost(199) * 2)
                 sentIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        reqBase + partOffset,
+                        0,
                         sentIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -88,7 +98,7 @@ class SmsChannel(
                 deliveredIntents.add(
                     PendingIntent.getBroadcast(
                         context,
-                        reqBase + partOffset + 1,
+                        0,
                         deliveredIntent,
                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                     )
@@ -103,9 +113,8 @@ class SmsChannel(
                 deliveredIntents
             )
             ChannelSendResult.Accepted
-        } catch (e: Exception) {
-            val message = e.localizedMessage ?: "تعذر إرسال الرسالة: تحقق من الرصيد وصلاحية الشريحة"
-            ChannelSendResult.Retry(message, cause = e)
+        } catch (_: Exception) {
+            ChannelSendResult.Unconfirmed("unconfirmed_delivery")
         }
     }
 }

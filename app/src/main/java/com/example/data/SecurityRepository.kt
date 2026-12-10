@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
 import com.example.BuildConfig
+import com.example.data.channel.TelegramCredentialStore
 import com.example.security.AdminSessionPolicy
 import com.example.security.ClockGuard
 import com.example.security.ClockStatus
@@ -38,7 +39,23 @@ class SecurityRepository(
 ) {
     val deviceId: String by lazy { DeviceFingerprintProvider.getDeviceId(context) }
 
+    /** The destination list, in the vault next to the rest of the settings. */
+    val destinationStore: DispatchDestinationStore by lazy { DispatchDestinationStore(vault) }
+
+    private val legacyTelegramCredentials: TelegramCredentialStore by lazy { TelegramCredentialStore(vault) }
+
     fun evaluateActiveLicense(): LicenseSessionState {
+        // The ungated build: no token, no clock anchor, no server. The licence code below is
+        // untouched and still runs in every other build; this is the one switch.
+        if (!BuildConfig.LICENSE_GATE_ENABLED) {
+            return LicenseSessionState.ActiveUser(
+                token = "",
+                issuedAtMs = 0L,
+                expiresAtMs = Long.MAX_VALUE,
+                isDeviceBound = false,
+                isUngated = true
+            )
+        }
         val clockStatus = clockGuard.checkAndAdvanceClock()
         if (clockStatus is ClockStatus.Tampered) {
             return LicenseSessionState.ClockTampered
@@ -205,6 +222,8 @@ class SecurityRepository(
         val smsVerified = vault.getBoolean(KEY_CFG_SMS_VERIFIED, false)
 
         val notifEnabled = vault.getBoolean(KEY_CFG_NOTIF_ENABLED, false)
+        val notifCaptureAll = vault.getBoolean(KEY_CFG_NOTIF_ALL, false)
+        val notifCaptureOngoing = vault.getBoolean(KEY_CFG_NOTIF_ONGOING, true)
         val notifPkgs = vault.getString(KEY_CFG_NOTIF_PKGS)
             .orEmpty()
             .split(",")
@@ -225,6 +244,11 @@ class SecurityRepository(
         val targetVerified = vault.getBoolean(KEY_CFG_TARGET_VERIFIED, false)
         val enabled = vault.getBoolean(KEY_CFG_ENABLED, false)
 
+        // An upgraded phone has one bot and one number and no list yet: the migration copies them
+        // in, token and all, so nothing has to be entered a second time.
+        val destinations = destinationStore.migrateLegacyIfEmpty(phone, legacyTelegramCredentials.load())
+        val telegramReady = destinations.any { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+
         return ForwardingConfig(
             smsForwardingEnabled = smsEnabled,
             sectionName = section,
@@ -233,20 +257,30 @@ class SecurityRepository(
             smsRuleVerified = smsVerified,
             notificationForwardingEnabled = notifEnabled,
             notificationPackages = notifPkgs,
+            notificationCaptureAll = notifCaptureAll,
+            notificationCaptureOngoing = notifCaptureOngoing,
             notificationFormatMode = notifMode,
             notificationPattern = notifPattern,
             notificationRuleVerified = notifVerified,
             targetPhoneNumber = phone,
             preferredSubscriptionId = subId,
+            receiveSubscriptionId = vault.getInt(KEY_CFG_RECEIVE_SUB_ID, -1),
             includeSenderHeader = includeHeader,
             targetVerified = targetVerified,
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
-            telegramConnected = vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
+            destinations = destinations,
+            hasDestinationStore = true,
+            telegramConnected = telegramReady || vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
             bodyRetentionDays = RetentionPolicy.normalizedDays(
                 vault.getInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.DEFAULT_RETENTION_DAYS)
             ),
             isForwardingEnabled = enabled
         )
+    }
+
+    fun saveReceiveSubscriptionId(subscriptionId: Int) {
+        vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
+        vault.flushWrites()
     }
 
     fun saveForwardingConfig(config: ForwardingConfig) {
@@ -258,6 +292,8 @@ class SecurityRepository(
 
         vault.putBoolean(KEY_CFG_NOTIF_ENABLED, config.notificationForwardingEnabled)
         vault.putString(KEY_CFG_NOTIF_PKGS, config.notificationPackages.joinToString(","))
+        vault.putBoolean(KEY_CFG_NOTIF_ALL, config.notificationCaptureAll)
+        vault.putBoolean(KEY_CFG_NOTIF_ONGOING, config.notificationCaptureOngoing)
         vault.putString(KEY_CFG_NOTIF_MODE, config.notificationFormatMode.name)
         vault.putString(KEY_CFG_NOTIF_PATTERN, config.notificationPattern.trim())
         vault.putBoolean(KEY_CFG_NOTIF_VERIFIED, config.notificationRuleVerified)
@@ -270,6 +306,7 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
         vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
+        vault.flushWrites()
 
         // The notification listener cannot open the vault on every notification, so it reads this
         // plain snapshot instead. Writing it here, in the one place the configuration is saved,
@@ -277,14 +314,22 @@ class SecurityRepository(
         NotificationCapturePolicy.save(
             context = context,
             enabled = config.notificationForwardingEnabled,
-            packages = config.notificationPackages
+            packages = config.notificationPackages,
+            captureAll = config.notificationCaptureAll,
+            captureOngoing = config.notificationCaptureOngoing
         )
     }
 
     /** Rewrites the plain capture snapshot from the encrypted configuration. Run at startup. */
     fun refreshNotificationCapturePolicy() {
         val config = getForwardingConfig()
-        NotificationCapturePolicy.save(context, config.notificationForwardingEnabled, config.notificationPackages)
+        NotificationCapturePolicy.save(
+            context,
+            config.notificationForwardingEnabled,
+            config.notificationPackages,
+            config.notificationCaptureAll,
+            config.notificationCaptureOngoing
+        )
     }
 
     /**
@@ -296,11 +341,16 @@ class SecurityRepository(
         clockGuard.resetAnchor()
     }
 
-    /** How far the inbox catch-up has read. Zero means it has never run. */
-    fun inboxWatermarkMs(): Long = vault.getLong(KEY_INBOX_WATERMARK_MS, 0L)
+    /** A single encrypted value keeps both cursor fields together across process restarts. */
+    fun inboxWatermarkMs(): Long = vault.getString(INBOX_POSITION_PREF)?.substringBefore(':')?.toLongOrNull()
+        ?: vault.getLong(KEY_INBOX_WATERMARK_MS, 0L)
 
-    fun saveInboxWatermarkMs(value: Long) {
-        vault.putLong(KEY_INBOX_WATERMARK_MS, value)
+    fun inboxWatermarkId(): Long = vault.getString(INBOX_POSITION_PREF)?.substringAfter(':')?.toLongOrNull()
+        ?: Long.MAX_VALUE
+
+    fun saveInboxPosition(date: Long, id: Long) {
+        vault.putString(INBOX_POSITION_PREF, "$date:$id")
+        vault.flushWrites()
     }
 
     /** The licence issue the admin asked for and has not had answered yet, if any. */
@@ -397,12 +447,15 @@ class SecurityRepository(
 
         private const val KEY_CFG_NOTIF_ENABLED = "cfg_notif_enabled"
         private const val KEY_CFG_NOTIF_PKGS = "cfg_notif_pkgs"
+        private const val KEY_CFG_NOTIF_ALL = "cfg_notif_all"
+        private const val KEY_CFG_NOTIF_ONGOING = "cfg_notif_ongoing"
         private const val KEY_CFG_NOTIF_MODE = "cfg_notif_mode"
         private const val KEY_CFG_NOTIF_PATTERN = "cfg_notif_pattern"
         private const val KEY_CFG_NOTIF_VERIFIED = "cfg_notif_verified"
 
         private const val KEY_CFG_PHONE = "cfg_target_phone"
         private const val KEY_CFG_SUB_ID = "cfg_sub_id"
+        private const val KEY_CFG_RECEIVE_SUB_ID = "cfg_receive_sub_id"
         private const val KEY_CFG_ENABLED = "cfg_enabled"
         private const val KEY_CFG_HEADER = "cfg_header"
         private const val KEY_CFG_TARGET_VERIFIED = "cfg_target_verified"
@@ -415,6 +468,7 @@ class SecurityRepository(
         private const val KEY_HB_LAST_STATUS = "hb_last_status"
         private const val KEY_HB_FAILURES = "hb_failures"
         private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
+        private const val INBOX_POSITION_PREF = "sms_inbox_pos"
         private const val KEY_INBOX_WATERMARK_MS = "inbox_catch_up_watermark_ms"
     }
 }

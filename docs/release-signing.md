@@ -1,5 +1,12 @@
 # Release signing
 
+The repository is now public. Signed Actions artifacts expire after one day,
+but during that window anyone signed into GitHub with read access can download
+them. The ungated APK is for the owner's pilot only and must not be distributed
+to customers. Use the normal gated build for customer distribution. Before
+building an ungated APK here, confirm the owner accepts the artifact audience
+or use a private delivery route.
+
 The release APK is signed with the project's own upload key, not with a debug
 key and not with a key that lives in git.
 
@@ -77,3 +84,21 @@ Rotating means: generate the keystore, `tools vault update` the vault entry with
 the new password, replace the three repository secrets, update the fingerprint in
 `.github/workflows/release.yml` and this document, and run the release workflow
 once to prove the new signature.
+
+## Two variants of the release build
+
+The release workflow takes a `license_gate` input:
+
+* `on` (default) is the normal build. A licence token is required to use the app, and the
+  admin panel opens with the Master Admin Token.
+* `off` builds the ungated variant and names the file `app-release-nogate.apk`. There is no
+  activation screen, no token prompt, and the settings dashboard opens straight away. The
+  licence code is still compiled in and still works; it is simply not required.
+
+Both are signed with the same release key, so either installs over the other. Switching back to
+the gated build is a rebuild with the input set to `on`, not a revert: nothing in the licensing
+path was removed to make the ungated variant.
+
+The switch is one Gradle property, `-PlicenseGate=false`, which becomes
+`BuildConfig.LICENSE_GATE_ENABLED`. `SecurityRepository.evaluateActiveLicense` reads it in one
+place, which is why every service, receiver and screen follows it without further changes.

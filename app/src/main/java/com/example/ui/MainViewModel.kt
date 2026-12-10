@@ -3,17 +3,21 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.ChannelSelection
+import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
-import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.DispatchChannelNames
+import com.example.data.channel.TelegramDirectConnector
 import com.example.data.cloud.CloudLicenseModel
 import com.example.data.cloud.CloudRepository
 import com.example.data.cloud.SupportConfigModel
@@ -25,13 +29,17 @@ import com.example.security.PendingLicenseRequest
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.CaptureDecision
 import com.example.sms.CapturedNotificationPreview
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
+import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
 import com.example.sms.OemBackgroundGuide
+import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
 import com.example.sms.PermissionsSnapshot
+import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SectionAnalysisResult
 import com.example.sms.SettingsAnalyzer
 import com.example.sms.SettingsChangeDiagnostic
@@ -45,6 +53,7 @@ import com.example.sms.SmsForwardService
 import com.example.sms.SmsInboxAnalyzer
 import com.example.sms.SmsWatchdogJobService
 import com.example.sms.UrgentFailureAlert
+import com.example.ui.user.DestinationCommand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -85,6 +94,8 @@ data class MainUiState(
     val installedApps: List<InstalledAppInfo> = emptyList(),
     val isLoadingApps: Boolean = false,
     val recentNotifications: List<CapturedNotificationPreview> = emptyList(),
+    /** Every notification the listener saw, newest first, with the reason it did or did not go out. */
+    val captureLog: List<CaptureDecision> = emptyList(),
     /** Messages that arrived while forwarding could not happen. Metadata only, newest first. */
     val missedInbound: List<MissedInboundEntity> = emptyList(),
     val sectionAnalysis: SectionAnalysisResult? = null,
@@ -133,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val securityRepo = app.securityRepository
     private val cloudRepo = app.cloudRepository
     private val dispatchDao = app.database.smsDispatchDao()
+    private val telegramDirect = TelegramDirectConnector()
 
     private var adminSessionId: String? = null
     private var refreshJob: Job? = null
@@ -140,6 +152,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MainUiState(
+            // The ungated build opens on the settings dashboard: there is no token to ask for, so
+            // it must not flash the activation screen while the first refresh runs.
+            currentScreen = if (BuildConfig.LICENSE_GATE_ENABLED) AppScreen.ACTIVATION else AppScreen.USER_DASHBOARD,
             supportConfig = cloudRepo.getCachedSupportConfig(),
             cloudBackendUrl = securityRepo.getCloudBackendUrl(),
             isServerConfigured = cloudRepo.isServerConfigured(),
@@ -187,6 +202,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             NotificationRelayService.recentPreviews.collectLatest { previews ->
                 _uiState.update { it.copy(recentNotifications = previews) }
+            }
+        }
+        viewModelScope.launch {
+            NotificationCaptureLog.warm(app)
+            NotificationCaptureLog.entries.collectLatest { decisions ->
+                _uiState.update { it.copy(captureLog = decisions) }
             }
         }
         viewModelScope.launch {
@@ -289,7 +310,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isLoadingApps = true) }
         viewModelScope.launch {
             val apps = withContext(Dispatchers.IO) {
-                InstalledAppsHelper.loadLaunchableApps(app)
+                InstalledAppsHelper.loadInstalledApps(app)
             }
             _uiState.update { it.copy(installedApps = apps, isLoadingApps = false) }
         }
@@ -490,31 +511,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveAndTestNotificationRule(
-        notifEnabled: Boolean,
-        selectedPackages: Set<String>,
-        mode: NotificationFormatMode,
-        pattern: String,
-        sampleTitle: String,
-        sampleBody: String
-    ) {
+    fun saveAndTestNotificationRule(draft: NotificationRuleDraft) {
         viewModelScope.launch {
             val (persisted, perms, diagnostic) = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
-                    enabled = notifEnabled,
-                    selectedPackages = selectedPackages,
-                    mode = mode,
-                    pattern = pattern,
-                    sampleTitle = sampleTitle,
-                    sampleBody = sampleBody,
+                    enabled = draft.enabled,
+                    selectedPackages = draft.selectedPackages,
+                    captureAll = draft.captureAll,
+                    mode = draft.mode,
+                    pattern = draft.pattern,
+                    sampleTitle = draft.sampleTitle,
+                    sampleBody = draft.sampleBody,
                     permissions = curPerms
                 )
                 val updatedBase = securityRepo.getForwardingConfig().copy(
-                    notificationForwardingEnabled = notifEnabled,
-                    notificationPackages = selectedPackages,
-                    notificationFormatMode = mode,
-                    notificationPattern = pattern.trim(),
+                    notificationForwardingEnabled = draft.enabled,
+                    notificationPackages = draft.selectedPackages,
+                    notificationCaptureAll = draft.captureAll,
+                    notificationCaptureOngoing = draft.captureOngoing,
+                    notificationFormatMode = draft.mode,
+                    notificationPattern = draft.pattern.trim(),
                     notificationRuleVerified = verified
                 )
                 val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {
@@ -550,7 +567,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val (persisted, perms, sims, diagnostic) = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val curSims = SimSlotHelper.getActiveSims(app)
-                val candidate = securityRepo.getForwardingConfig().copy(
+                val current = securityRepo.getForwardingConfig()
+                val sms = DispatchDestination.sms(cleanPhone).copy(
+                    enabled = current.destinations.firstOrNull { it.id == DispatchDestination.SMS_ID }?.enabled ?: true
+                )
+                val candidate = current.copy(
+                    destinations = current.destinations.filterNot { it.id == DispatchDestination.SMS_ID } + sms,
                     targetPhoneNumber = cleanPhone,
                     preferredSubscriptionId = subscriptionId,
                     includeSenderHeader = includeHeader
@@ -567,6 +589,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
                 }
                 securityRepo.saveForwardingConfig(verifiedConfig)
+                if (verified) {
+                    securityRepo.destinationStore.upsert(sms)
+                } else {
+                    securityRepo.destinationStore.remove(DispatchDestination.SMS_ID)
+                }
                 if (!verifiedConfig.isForwardingEnabled) {
                     SmsForwardService.stop(app)
                     SmsWatchdogJobService.cancel(app)
@@ -591,12 +618,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val curCfg = securityRepo.getForwardingConfig()
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val curAudit = securityRepo.runSecurityAudit()
-                val hasActiveSourcePerm = (!curCfg.smsForwardingEnabled || curPerms.allSmsCoreGranted) &&
-                    (!curCfg.notificationForwardingEnabled || curPerms.notificationAccessGranted)
+                val allowed = PermissionGatePolicy.allowsForwarding(curCfg, curPerms)
 
-                if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
+                if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !allowed)) {
                     Triple(curCfg, curPerms, curAudit)
                 } else {
+                    if (enable && (!curCfg.isForwardingEnabled || securityRepo.inboxWatermarkMs() <= 0L)) {
+                        securityRepo.saveInboxPosition(System.currentTimeMillis(), Long.MAX_VALUE)
+                    }
                     val updated = curCfg.copy(isForwardingEnabled = enable)
                     securityRepo.saveForwardingConfig(updated)
                     Triple(securityRepo.getForwardingConfig(), curPerms, curAudit)
@@ -631,6 +660,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Connects a bot with no backend at all: the ungated build has no licence token, so the
+     * server-mediated path cannot identify the shop. The token is proved with getMe, the chat is
+     * found from getUpdates, and nothing is saved until a real test message arrives.
+     */
+    fun connectTelegramDirect(botToken: String, chatId: String = "") {
+        if (_uiState.value.telegramBusy) {
+            _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
+            return
+        }
+        _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) { telegramDirect.connect(botToken, chatId) }
+            _uiState.update { it.copy(telegramBusy = false) }
+            when (outcome) {
+                is TelegramDirectConnector.Outcome.Connected -> {
+                    val credentials = outcome.credentials
+                    withContext(Dispatchers.IO) { app.telegramCredentials.save(credentials) }
+                    applyTelegramState(
+                        connected = true,
+                        label = credentials.destinationLabel(),
+                        botUsername = credentials.botUsername,
+                        startLink = buildStartLink(credentials.botUsername),
+                        message = "تم ربط المحادثة وإرسال رسالة تأكيد"
+                    )
+                    _uiState.update { it.copy(telegramCandidates = emptyList()) }
+                }
+
+                is TelegramDirectConnector.Outcome.NeedsSelection -> {
+                    _uiState.update {
+                        it.copy(
+                            telegramCandidates = outcome.candidates,
+                            telegramStatusMessage = "وجدنا أكثر من محادثة. اختر المحادثة الصحيحة"
+                        )
+                    }
+                }
+
+                is TelegramDirectConnector.Outcome.Failed -> {
+                    _uiState.update { it.copy(telegramStatusMessage = outcome.message) }
+                }
+            }
+        }
+    }
+
+    /**
      * Sends one real message through the Telegram channel, so a shop can re-check the connection
      * months after setup. It goes through the same queue as a forwarded message: same credential
      * store, same error mapping, same log row.
@@ -643,9 +716,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (securityRepo.runSecurityAudit().hasCriticalThreat) {
                     return@withContext "تعذر الاختبار: تم رصد بيئة غير آمنة."
                 }
-                if (app.telegramCredentials.load() == null) {
-                    return@withContext "تليجرام غير مربوط على هذا الهاتف"
-                }
+                val destination = securityRepo.getForwardingConfig().enabledDestinations()
+                    .filter { it.kind == DestinationKind.TELEGRAM }.singleOrNull()
+                    ?: return@withContext "اختر بوت تليجرام واحداً قبل اختبار الإرسال"
+
                 val now = System.currentTimeMillis()
                 val id = dispatchDao.insert(
                     SmsDispatchEntity(
@@ -655,6 +729,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         targetPhone = "",
                         subscriptionId = -1,
                         dedupeHash = "TG_TEST_$now",
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
                         channel = DispatchChannelNames.TELEGRAM,
                         status = DispatchStatus.PENDING,
                         createdAtMs = now,
@@ -669,6 +745,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             _uiState.update { it.copy(isTestingTelegram = false, telegramTestMessage = message) }
+        }
+    }
+
+    /**
+     * One entry point for the destinations card: add a bot, add a number, switch one off, remove one.
+     *
+     * Every change re-reads the configuration so the rest of the app sees the new list, and a list
+     * that no longer has a ready destination switches forwarding off rather than leaving a service
+     * running that cannot deliver anything.
+     */
+    fun handleDestinationCommand(command: DestinationCommand) {
+        when (command) {
+            is DestinationCommand.SetEnabled -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    SmsDispatcher.withDestinationMutation {
+                        securityRepo.destinationStore.setEnabled(command.id, command.enabled)
+                        if (!command.enabled) failUnsentForDestination(command.id)
+                    }
+                }
+                refreshAfterDestinationChange()
+            }
+
+            is DestinationCommand.Remove -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    SmsDispatcher.withDestinationMutation {
+                        securityRepo.destinationStore.remove(command.id)
+                        failUnsentForDestination(command.id)
+                    }
+                }
+                refreshAfterDestinationChange("تم حذف الوجهة")
+            }
+
+            is DestinationCommand.AddTelegram -> viewModelScope.launch {
+                _uiState.update { it.copy(isTestingTelegram = true) }
+                val outcome = withContext(Dispatchers.IO) {
+                    runCatching { telegramDirect.connect(command.botToken, command.chatId) }.getOrNull()
+                }
+                val message = when (outcome) {
+                    is TelegramDirectConnector.Outcome.Connected -> {
+                        withContext(Dispatchers.IO) {
+                            val credentials = outcome.credentials
+                            app.securityRepository.destinationStore.upsert(
+                                DispatchDestination.telegram(
+                                    botToken = credentials.botToken,
+                                    chatId = credentials.chatId,
+                                    label = command.name.trim(),
+                                    chatTitle = credentials.chatTitle
+                                )
+                            )
+                        }
+                        "أُضيف البوت إلى الوجهات"
+                    }
+
+                    is TelegramDirectConnector.Outcome.NeedsSelection ->
+                        "هذا البوت في أكثر من محادثة. أرسل له رسالة من المحادثة المطلوبة فقط ثم أعد المحاولة، أو الصق معرّف المحادثة."
+
+                    is TelegramDirectConnector.Outcome.Failed -> outcome.message
+
+                    null -> "تعذر الاتصال بتليجرام. تحقق من الإنترنت وأعد المحاولة."
+                }
+                _uiState.update { it.copy(isTestingTelegram = false, telegramStatusMessage = message) }
+                refreshAfterDestinationChange()
+            }
+        }
+    }
+
+    private suspend fun failUnsentForDestination(id: String) {
+        dispatchDao.failUnsentForDestination(
+            id,
+            SmsDispatcher.reasonArabic(DispatchChannelNames.SMS, "destination_unavailable"),
+            System.currentTimeMillis()
+        )
+    }
+
+    private suspend fun refreshAfterDestinationChange(message: String? = null) {
+        val refreshed = withContext(Dispatchers.IO) {
+            val current = securityRepo.getForwardingConfig()
+            if (!current.isDestinationReady && current.isForwardingEnabled) {
+                val safe = current.copy(isForwardingEnabled = false)
+                securityRepo.saveForwardingConfig(safe)
+                SmsForwardService.stop(app)
+                securityRepo.getForwardingConfig()
+            } else {
+                current
+            }
+        }
+        _uiState.update {
+            it.copy(
+                forwardingConfig = refreshed,
+                telegramConnected = refreshed.destinations.any { d ->
+                    d.kind == DestinationKind.TELEGRAM && d.isComplete
+                },
+                telegramStatusMessage = message ?: it.telegramStatusMessage
+            )
         }
     }
 
@@ -715,7 +885,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         matchedSection = SmsFailureNotifier.SECTION_SIM_TEST,
                         messageBody = "اختبار رصيد وشبكة - حصن الرسائل",
                         targetPhone = phone,
-                        subscriptionId = subId,
+                        subscriptionId = -1,
+                        sendSubscriptionId = subId,
                         dedupeHash = "SIM_TEST_$now",
                         status = DispatchStatus.PENDING,
                         createdAtMs = now,
@@ -1046,6 +1217,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         updateConfig { it.copy(smsForwardingEnabled = enabled) }
     }
 
+    fun setReceiveSubscriptionId(subscriptionId: Int) {
+        viewModelScope.launch {
+            val (persisted, activeSims) = withContext(Dispatchers.IO) {
+                val sims = SimSlotHelper.getActiveSims(app)
+                if (subscriptionId == ReceiveSimPolicy.ALL || sims.any { it.subscriptionId == subscriptionId }) {
+                    securityRepo.saveReceiveSubscriptionId(subscriptionId)
+                }
+                securityRepo.getForwardingConfig() to sims
+            }
+            _uiState.update { it.copy(forwardingConfig = persisted, activeSims = activeSims) }
+        }
+    }
+
     private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {
         viewModelScope.launch {
             val persisted = withContext(Dispatchers.IO) {
@@ -1133,8 +1317,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Shop-side connect: open the bot, press Start, then this records the chat. */
     fun connectTelegram(chatId: String? = null) {
-        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser ?: return
-        if (_uiState.value.telegramBusy) return
+        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
+        if (active == null) {
+            // This used to return silently, so a tap before the first refresh looked like a dead
+            // button. Say what happened instead.
+            _uiState.update {
+                it.copy(telegramStatusMessage = "لم يكتمل تحميل حالة التطبيق بعد — أعد المحاولة بعد لحظة")
+            }
+            return
+        }
+        if (_uiState.value.telegramBusy) {
+            _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
+            return
+        }
         _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {

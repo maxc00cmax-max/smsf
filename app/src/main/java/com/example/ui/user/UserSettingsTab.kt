@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
@@ -78,16 +79,23 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ChannelSelection
+import com.example.data.DestinationKind
 import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
+import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
+import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SettingsChangeDiagnostic
+import com.example.sms.SimSendTargetLabel
 import com.example.sms.SimTestState
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -113,10 +121,13 @@ fun LazyListScope.userSettingsSections(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
+    onSetReceiveSubscriptionId: (Int) -> Unit,
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
+    onDestinationCommand: (DestinationCommand) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
@@ -136,7 +147,9 @@ fun LazyListScope.userSettingsSections(
         CompactSmsRuleCard(
             state = state,
             onAnalyzeSection = onAnalyzeSection,
-            onSaveAndTestSmsRule = onSaveAndTestSmsRule
+            onSaveAndTestSmsRule = onSaveAndTestSmsRule,
+            onSetReceiveSubscriptionId = onSetReceiveSubscriptionId,
+            onRefreshPermissions = onRefreshPermissions
         )
     }
 
@@ -156,13 +169,190 @@ fun LazyListScope.userSettingsSections(
         )
     }
 
+    item(key = "destinations_section") {
+        CompactDestinationsCard(
+            state = state,
+            onDestinationCommand = onDestinationCommand
+        )
+    }
+
     item(key = "telegram_channel_section") {
         CompactTelegramChannelCard(
             state = state,
             onSetChannelSelection = onSetChannelSelection,
             onConnectTelegram = onConnectTelegram,
+            onConnectTelegramDirect = onConnectTelegramDirect,
             onTestTelegram = onTestTelegram
         )
+    }
+}
+
+/**
+ * The list of places a forwarded message goes.
+ *
+ * One row per destination, each with its own switch, so a shop can run two bots and the SMS number
+ * at once and see which of them is on. A bot is added by pasting the token BotFather gave her; the
+ * chat is found for her, and the token never leaves the encrypted vault.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactDestinationsCard(
+    state: MainUiState,
+    onDestinationCommand: (DestinationCommand) -> Unit
+) {
+    val destinations = state.forwardingConfig.destinations
+    var showAddBot by remember { mutableStateOf(false) }
+    var newBotName by rememberSaveable { mutableStateOf("") }
+    var newBotToken by remember { mutableStateOf("") }
+    var newBotChat by rememberSaveable { mutableStateOf("") }
+
+    if (showAddBot) {
+        AlertDialog(
+            onDismissRequest = {
+                newBotToken = ""
+                showAddBot = false
+            },
+            containerColor = ObsidianSurface,
+            title = { Text("إضافة بوت تليجرام", color = TextPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = newBotName,
+                        onValueChange = { newBotName = it },
+                        label = { Text("اسم الوجهة (مثال: بوت المحل)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_name_input")
+                    )
+                    OutlinedTextField(
+                        value = newBotToken,
+                        onValueChange = { newBotToken = it },
+                        visualTransformation = PasswordVisualTransformation(),
+                        label = { Text("توكن البوت من BotFather") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_token_input")
+                    )
+                    OutlinedTextField(
+                        value = newBotChat,
+                        onValueChange = { newBotChat = it },
+                        label = { Text("معرّف المحادثة (اتركه فارغاً لنجده تلقائياً)") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_bot_chat_input")
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDestinationCommand(
+                            DestinationCommand.AddTelegram(
+                                name = newBotName,
+                                botToken = newBotToken,
+                                chatId = newBotChat
+                            )
+                        )
+                        newBotToken = ""
+                        showAddBot = false
+                    },
+                    modifier = Modifier.testTag("confirm_add_bot_button")
+                ) {
+                    Text("إضافة", color = EmeraldBright)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    newBotToken = ""
+                    showAddBot = false
+                }) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(
+            1.dp,
+            if (destinations.any { it.enabled && it.isComplete }) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Icon(Icons.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Text("الوجهات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+
+            Text(
+                text = if (destinations.isEmpty()) {
+                    "لا توجد وجهات بعد. أضف رقماً أو بوتاً."
+                } else {
+                    "لكل وجهة حالة مستقلة في سجل الإرسال."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+
+            destinations.forEach { destination ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = destination.displayLabel(),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = when {
+                                !destination.isComplete -> "ناقصة الإعداد"
+                                destination.kind == DestinationKind.SMS -> "رسالة SMS إلى ${destination.phone}"
+                                else -> "بوت تليجرام"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (destination.isComplete) TextSecondary else AmberAccent
+                        )
+                    }
+                    HisnSwitch(
+                        checked = destination.enabled,
+                        onCheckedChange = {
+                            onDestinationCommand(DestinationCommand.SetEnabled(destination.id, it))
+                        },
+                        modifier = Modifier.testTag("destination_switch_${destination.id}")
+                    )
+                    TextButton(
+                        onClick = { onDestinationCommand(DestinationCommand.Remove(destination.id)) },
+                        modifier = Modifier.testTag("destination_remove_${destination.id}")
+                    ) {
+                        Text("حذف", style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = { showAddBot = true },
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("add_bot_button")
+            ) {
+                Icon(Icons.Filled.Add, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text("إضافة بوت تليجرام", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
@@ -174,6 +364,8 @@ private fun CompactPermissionsCard(
 ) {
     val context = LocalContext.current
     val perms = state.permissions
+    val config = state.forwardingConfig
+    val missingRuntime = PermissionsHelper.missingRuntimePermissions(config, perms)
     val oem = state.oemGuide
     var expanded by rememberSaveable(perms.allSystemImmunityGranted) {
         mutableStateOf(!perms.allSystemImmunityGranted)
@@ -255,9 +447,9 @@ private fun CompactPermissionsCard(
                         CompactPermChip("منع السحب", perms.autoRevokeWhitelisted)
                     }
 
-                    if (!perms.allSmsCoreGranted || !perms.readPhoneState || !perms.postNotifications) {
+                    if (missingRuntime.isNotEmpty()) {
                         Button(
-                            onClick = { permissionLauncher.launch(PermissionsHelper.requiredRuntimePermissions()) },
+                            onClick = { permissionLauncher.launch(missingRuntime) },
                             colors = ButtonDefaults.buttonColors(containerColor = AmberAccent, contentColor = ObsidianBg),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -270,7 +462,7 @@ private fun CompactPermissionsCard(
                         }
                     }
 
-                    if (!perms.notificationAccessGranted) {
+                    if (config.notificationForwardingEnabled && !perms.notificationAccessGranted) {
                         OutlinedButton(
                             onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
                             border = BorderStroke(1.dp, AmberAccent),
@@ -374,10 +566,41 @@ private fun CompactPermissionsCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun IncomingSimSelector(state: MainUiState, onSelect: (Int) -> Unit, onRefreshPermissions: () -> Unit) {
+    val selected = state.forwardingConfig.receiveSubscriptionId
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        onRefreshPermissions()
+    }
+    Text("شريحة الاستقبال", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+    Text(
+        ReceiveSimPolicy.describe(selected, state.activeSims),
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+        modifier = Modifier.testTag("incoming_sim_active_choice")
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        CompactModeChip("كل الشرائح", selected == ReceiveSimPolicy.ALL) { onSelect(ReceiveSimPolicy.ALL) }
+        state.activeSims.forEach { sim ->
+            CompactModeChip("شريحة ${sim.slotIndex}: ${sim.displayName}", selected == sim.subscriptionId) {
+                onSelect(sim.subscriptionId)
+            }
+        }
+    }
+    if (!state.permissions.readPhoneState) {
+        TextButton(onClick = { permissionLauncher.launch(android.Manifest.permission.READ_PHONE_STATE) }) {
+            Text("منح إذن عرض الشرائح", color = EmeraldBright)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun CompactSmsRuleCard(
     state: MainUiState,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
-    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit
+    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
+    onSetReceiveSubscriptionId: (Int) -> Unit,
+    onRefreshPermissions: () -> Unit
 ) {
     val cfg = state.forwardingConfig
     var smsEnabled by rememberSaveable(cfg.smsForwardingEnabled) { mutableStateOf(cfg.smsForwardingEnabled) }
@@ -414,6 +637,7 @@ private fun CompactSmsRuleCard(
             }
 
             if (smsEnabled) {
+                IncomingSimSelector(state, onSetReceiveSubscriptionId, onRefreshPermissions)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     CompactModeChip("المرسل", selectedMode == SectionMatchMode.SENDER_ONLY) { selectedMode = SectionMatchMode.SENDER_ONLY }
                     CompactModeChip("المرسل/النص", selectedMode == SectionMatchMode.SENDER_OR_BODY) { selectedMode = SectionMatchMode.SENDER_OR_BODY }
@@ -558,12 +782,16 @@ private fun CompactSmsRuleCard(
 private fun CompactNotificationRuleCard(
     state: MainUiState,
     onLoadInstalledApps: () -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit
 ) {
     val context = LocalContext.current
     val cfg = state.forwardingConfig
     var notifEnabled by rememberSaveable(cfg.notificationForwardingEnabled) { mutableStateOf(cfg.notificationForwardingEnabled) }
     var selectedPackages by remember(cfg.notificationPackages) { mutableStateOf(cfg.notificationPackages) }
+    var captureAll by rememberSaveable(cfg.notificationCaptureAll) { mutableStateOf(cfg.notificationCaptureAll) }
+    var captureOngoing by rememberSaveable(cfg.notificationCaptureOngoing) {
+        mutableStateOf(cfg.notificationCaptureOngoing)
+    }
     var notifMode by rememberSaveable(cfg.notificationFormatMode) { mutableStateOf(cfg.notificationFormatMode) }
     var notifPattern by rememberSaveable(cfg.notificationPattern) { mutableStateOf(cfg.notificationPattern) }
     var notifSampleTitle by rememberSaveable { mutableStateOf("") }
@@ -600,6 +828,8 @@ private fun CompactNotificationRuleCard(
                     Text("٣. إشعارات التطبيقات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     val notifDirty = notifEnabled != cfg.notificationForwardingEnabled ||
                         selectedPackages != cfg.notificationPackages ||
+                        captureAll != cfg.notificationCaptureAll ||
+                        captureOngoing != cfg.notificationCaptureOngoing ||
                         notifMode != cfg.notificationFormatMode ||
                         (notifMode != NotificationFormatMode.ALL_FROM_APP && notifPattern.trim() != cfg.notificationPattern)
                     VerifiedPill(verified = !cfg.notificationForwardingEnabled || cfg.notificationRuleVerified, dirty = notifDirty)
@@ -625,37 +855,102 @@ private fun CompactNotificationRuleCard(
                     }
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        onLoadInstalledApps()
-                        showAppsPicker = true
-                    },
-                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("pick_apps_button")
+                // One switch for "read every app". While it is on, the selection below is ignored,
+                // and the line under it says which mode the shop is in, so there is no guesswork.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(
-                        text = if (selectedPackages.isEmpty()) "اختيار التطبيقات" else "التطبيقات (${selectedPackages.size})",
-                        color = EmeraldBright,
-                        style = MaterialTheme.typography.labelLarge
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "التقاط إشعارات كل التطبيقات",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "عند تشغيله تُقرأ إشعارات كل تطبيق على الهاتف، وتُتجاهل قائمة الاختيار.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    HisnSwitch(
+                        checked = captureAll,
+                        onCheckedChange = { captureAll = it },
+                        modifier = Modifier.testTag("capture_all_switch")
                     )
                 }
 
-                if (selectedPackages.isNotEmpty()) {
-                    val labelByPkg = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.appLabel } }
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        selectedPackages.forEach { pkg ->
-                            AssistChip(
-                                onClick = { selectedPackages = selectedPackages - pkg },
-                                label = { Text("${labelByPkg[pkg] ?: pkg.substringAfterLast('.')} ✕", style = MaterialTheme.typography.labelMedium) },
-                                colors = AssistChipDefaults.assistChipColors(containerColor = EmeraldContainer, labelColor = EmeraldBright)
-                            )
+                Text(
+                    text = if (captureAll) {
+                        "الوضع الحالي: كل التطبيقات"
+                    } else if (selectedPackages.isEmpty()) {
+                        "الوضع الحالي: لم تختر أي تطبيق"
+                    } else {
+                        "الوضع الحالي: ${selectedPackages.size} تطبيق مختار"
+                    },
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (captureAll || selectedPackages.isNotEmpty()) EmeraldBright else AmberAccent,
+                    modifier = Modifier.testTag("capture_mode_label")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "التقاط الإشعارات المستمرة",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextPrimary
+                        )
+                        Text(
+                            "الإشعارات التي تبقى في الستارة: البنوك والتوصيل وتطبيقات الشحن.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    HisnSwitch(
+                        checked = captureOngoing,
+                        onCheckedChange = { captureOngoing = it },
+                        modifier = Modifier.testTag("capture_ongoing_switch")
+                    )
+                }
+
+                if (!captureAll) {
+                    OutlinedButton(
+                        onClick = {
+                            onLoadInstalledApps()
+                            showAppsPicker = true
+                        },
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("pick_apps_button")
+                    ) {
+                        Icon(Icons.Filled.Apps, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = if (selectedPackages.isEmpty()) "اختيار التطبيقات" else "التطبيقات (${selectedPackages.size})",
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    if (selectedPackages.isNotEmpty()) {
+                        val labelByPkg = remember(state.installedApps) { state.installedApps.associate { it.packageName to it.appLabel } }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            selectedPackages.forEach { pkg ->
+                                AssistChip(
+                                    onClick = { selectedPackages = selectedPackages - pkg },
+                                    label = { Text("${labelByPkg[pkg] ?: pkg.substringAfterLast('.')} ✕", style = MaterialTheme.typography.labelMedium) },
+                                    colors = AssistChipDefaults.assistChipColors(containerColor = EmeraldContainer, labelColor = EmeraldBright)
+                                )
+                            }
                         }
                     }
                 }
@@ -749,9 +1044,43 @@ private fun CompactNotificationRuleCard(
                 }
             }
 
+            if (state.captureLog.isNotEmpty()) {
+                Text(
+                    "آخر ما التُقط ولماذا",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextPrimary
+                )
+                state.captureLog.take(6).forEach { entry ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${entry.appLabel} · ${entry.reasonArabic()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (entry.forwarded) EmeraldBright else TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
             Button(
                 onClick = {
-                    onSaveAndTestNotificationRule(notifEnabled, selectedPackages, notifMode, notifPattern, notifSampleTitle, notifSampleBody)
+                    onSaveAndTestNotificationRule(
+                        NotificationRuleDraft(
+                            enabled = notifEnabled,
+                            selectedPackages = selectedPackages,
+                            captureAll = captureAll,
+                            captureOngoing = captureOngoing,
+                            mode = notifMode,
+                            pattern = notifPattern,
+                            sampleTitle = notifSampleTitle,
+                            sampleBody = notifSampleBody
+                        )
+                    )
                 },
                 colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
                 shape = RoundedCornerShape(8.dp),
@@ -817,7 +1146,9 @@ private fun CompactTargetAndBalanceCard(
 
             if (state.activeSims.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    CompactModeChip("تلقائي", selectedSubId == -1) { selectedSubId = -1 }
+                    if (state.activeSims.size == 1) {
+                        CompactModeChip("الشريحة الوحيدة", selectedSubId == -1) { selectedSubId = -1 }
+                    }
                     state.activeSims.forEach { sim ->
                         CompactModeChip("SIM ${sim.slotIndex}: ${sim.displayName}", selectedSubId == sim.subscriptionId) {
                             selectedSubId = sim.subscriptionId
@@ -825,6 +1156,13 @@ private fun CompactTargetAndBalanceCard(
                     }
                 }
             }
+
+            Text(
+                text = SimSendTargetLabel.describe(selectedSubId, state.activeSims),
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selectedSubId > 0) EmeraldBright else TextSecondary,
+                modifier = Modifier.testTag("sim_send_target_label")
+            )
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -912,12 +1250,16 @@ private fun InstalledAppsPickerDialog(
     onConfirm: (Set<String>) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var showSystemApps by rememberSaveable { mutableStateOf(false) }
     var tempSelected by remember(initialSelected) { mutableStateOf(initialSelected) }
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) apps
-        else {
-            val q = query.trim().lowercase()
-            apps.filter { it.appLabel.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
+    val filtered = remember(apps, query, showSystemApps) {
+        InstalledAppsHelper.filterForPicker(apps, query, showSystemApps)
+    }
+    val hiddenSystemCount = remember(apps, query, showSystemApps) {
+        if (showSystemApps) {
+            0
+        } else {
+            InstalledAppsHelper.filterForPicker(apps, query, true).size - filtered.size
         }
     }
 
@@ -941,10 +1283,35 @@ private fun InstalledAppsPickerDialog(
                         unfocusedTextColor = TextPrimary
                     )
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("إظهار تطبيقات النظام", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                    HisnSwitch(
+                        checked = showSystemApps,
+                        onCheckedChange = { showSystemApps = it },
+                        modifier = Modifier.testTag("show_system_apps_toggle")
+                    )
+                }
+                if (hiddenSystemCount > 0) {
+                    Text(
+                        "$hiddenSystemCount تطبيق نظام مخفي — شغّل المفتاح لعرضه",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextMuted
+                    )
+                }
                 if (isLoading) {
                     Row(modifier = Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.Center) {
                         CircularProgressIndicator(modifier = Modifier.size(22.dp), color = EmeraldPrimary)
                     }
+                } else if (filtered.isEmpty()) {
+                    Text(
+                        "لا توجد نتائج مطابقة",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextMuted
+                    )
                 } else {
                     LazyColumn(modifier = Modifier.heightIn(max = 300.dp)) {
                         items(filtered, key = { it.packageName }) { app ->
@@ -1139,6 +1506,7 @@ private fun CompactTelegramChannelCard(
     state: MainUiState,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit
 ) {
     val context = LocalContext.current
@@ -1213,7 +1581,56 @@ private fun CompactTelegramChannelCard(
                     }
                 }
 
-                if (!connected) {
+                // The ungated build has no licence token, so the server-mediated connect below
+                // cannot identify the shop. It connects straight to Telegram instead: the token is
+                // proved with getMe, the chat is found from getUpdates, and nothing is saved until
+                // a real test message arrives.
+                var directToken by rememberSaveable { mutableStateOf("") }
+
+                if (!connected && !BuildConfig.LICENSE_GATE_ENABLED) {
+                    Text(
+                        "الصق توكن البوت من BotFather. لا حاجة لمعرف المحادثة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = directToken,
+                        onValueChange = { directToken = it },
+                        label = { Text("توكن البوت", style = MaterialTheme.typography.bodySmall) },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("telegram_direct_token_input")
+                    )
+                    Button(
+                        onClick = { onConnectTelegramDirect(directToken, "") },
+                        enabled = !state.telegramBusy && directToken.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("telegram_direct_connect_button")
+                    ) {
+                        if (state.telegramBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = ObsidianBg,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text("تحقق واحفظ", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Text(
+                        "افتح البوت في تليجرام واضغط Start أولاً، وإلا لن يجد التطبيق محادثة.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent
+                    )
+                }
+
+                if (!connected && BuildConfig.LICENSE_GATE_ENABLED) {
                     Text(
                         "١) افتح البوت واضغط Start  ٢) ارجع هنا واضغط «تحققت، اربط المحادثة»",
                         style = MaterialTheme.typography.bodySmall,
@@ -1260,7 +1677,13 @@ private fun CompactTelegramChannelCard(
                     )
                     state.telegramCandidates.forEach { candidate ->
                         OutlinedButton(
-                            onClick = { onConnectTelegram(candidate.chatId) },
+                            onClick = {
+                                if (BuildConfig.LICENSE_GATE_ENABLED) {
+                                    onConnectTelegram(candidate.chatId)
+                                } else {
+                                    onConnectTelegramDirect(directToken, candidate.chatId)
+                                }
+                            },
                             border = BorderStroke(1.dp, ObsidianBorder),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier

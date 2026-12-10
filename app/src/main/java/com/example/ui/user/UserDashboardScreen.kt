@@ -40,9 +40,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
-import com.example.data.NotificationFormatMode
+import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.ui.FormatUtils
@@ -69,12 +70,15 @@ fun UserDashboardScreen(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
-    onSaveAndTestNotificationRule: (Boolean, Set<String>, NotificationFormatMode, String, String, String) -> Unit,
+    onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
+    onDestinationCommand: (DestinationCommand) -> Unit,
     onSetNotificationCapture: (Boolean) -> Unit,
     onSetSmsCapture: (Boolean) -> Unit,
+    onSetReceiveSubscriptionId: (Int) -> Unit,
     onConnectTelegram: (String?) -> Unit,
+    onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
@@ -176,13 +180,17 @@ fun UserDashboardScreen(
                             ) {
                                 Icon(Icons.Filled.Refresh, "تحديث", tint = TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                            IconButton(
-                                onClick = onLockApp,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("lock_app_button")
-                            ) {
-                                Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                            // Nothing to lock in the ungated build, and tapping it would land on a
+                            // screen that asks for a token, which that build must never do.
+                            if (BuildConfig.LICENSE_GATE_ENABLED) {
+                                IconButton(
+                                    onClick = onLockApp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("lock_app_button")
+                                ) {
+                                    Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }
@@ -230,10 +238,13 @@ fun UserDashboardScreen(
                         onLoadInstalledApps = onLoadInstalledApps,
                         onAnalyzeSection = onAnalyzeSection,
                         onSaveAndTestSmsRule = onSaveAndTestSmsRule,
+                        onSetReceiveSubscriptionId = onSetReceiveSubscriptionId,
                         onSaveAndTestNotificationRule = onSaveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
                         onSetChannelSelection = onSetChannelSelection,
+                        onDestinationCommand = onDestinationCommand,
                         onConnectTelegram = onConnectTelegram,
+                        onConnectTelegramDirect = onConnectTelegramDirect,
                         onTestTelegram = onTestTelegram,
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissDiagnostic = onDismissSettingsDiagnostic
@@ -274,7 +285,8 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
             listenerConnected = permissions.notificationAccessGranted,
             selectedApps = config.notificationPackages,
             ruleVerified = config.notificationRuleVerified,
-            destinationReady = config.isDestinationReady
+            destinationReady = config.isDestinationReady,
+            captureAll = config.notificationCaptureAll
         ),
         CapabilityStatusPolicy.smsInbox(
             forwardingEnabled = config.isForwardingEnabled,

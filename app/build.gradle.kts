@@ -23,6 +23,14 @@ android {
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     val cloudUrl = (project.findProperty("CLOUD_BACKEND_URL") ?: System.getenv("CLOUD_BACKEND_URL") ?: "").toString().replace("\"", "")
     buildConfigField("String", "CLOUD_BACKEND_URL", "\"$cloudUrl\"")
+
+    // The licence gate. Build with -PlicenseGate=false for the ungated variant: the audited
+    // licensing code is still compiled in and still works, it is simply not required to use the
+    // app. Default is on, so a normal build is the gated one.
+    val licenseGateEnabled = (project.findProperty("licenseGate") ?: "true")
+      .toString()
+      .lowercase() != "false"
+    buildConfigField("boolean", "LICENSE_GATE_ENABLED", licenseGateEnabled.toString())
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

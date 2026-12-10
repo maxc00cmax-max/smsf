@@ -1,8 +1,10 @@
 package com.example.sms
 
 import android.content.Context
+import android.net.ConnectivityManager
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
+import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
@@ -29,7 +31,6 @@ class SmsDispatcher(private val context: Context) {
 
     private val app = context.applicationContext as HisnApplication
     private val securityRepo = app.securityRepository
-    private val telegramCredentials = app.telegramCredentials
     private val dispatchDao: SmsDispatchDao = app.database.smsDispatchDao()
     private val missedDao = app.database.missedInboundDao()
 
@@ -40,6 +41,7 @@ class SmsDispatcher(private val context: Context) {
             val config = securityRepo.getForwardingConfig()
 
             val now = System.currentTimeMillis()
+            recoverStaleSending(now)
             val batch = dispatchDao.getActionableBatch(now)
             if (batch.isEmpty()) return@withLock 0
 
@@ -96,12 +98,19 @@ class SmsDispatcher(private val context: Context) {
             }
 
             var processed = 0
+            val blockedChannels = mutableSetOf<String>()
             for (item in sendable) {
-                val sent = dispatchOne(item, config.preferredSubscriptionId, config.includeSenderHeader)
-                if (sent) {
+                // A message that is going to be retried holds back the ones behind it for the same
+                // destination: when the network comes back that destination receives the shop's
+                // messages in the order they arrived, and no other destination waits for it.
+                val queueKey = item.destinationId.ifBlank { item.channel }
+                if (queueKey in blockedChannels) continue
+                val outcome = dispatchOne(item, securityRepo.getForwardingConfig())
+                if (outcome == AttemptOutcome.SENT) {
                     processed++
                     if (batch.size > 1) delay(1500L)
                 }
+                if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += queueKey
             }
             processed
         }
@@ -110,10 +119,13 @@ class SmsDispatcher(private val context: Context) {
     suspend fun sendSingleDispatchNow(dispatchId: Long): Boolean {
         return dispatchMutex.withLock {
             val entity = dispatchDao.getById(dispatchId) ?: return@withLock false
+            if (entity.status != DispatchStatus.PENDING) return@withLock false
             val isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
             val config = securityRepo.getForwardingConfig()
 
-            if (!PermissionsHelper.getSnapshot(context).sendSms) {
+            // A Telegram destination needs no SMS permission, so the gate is per row, not per app.
+            val needsSmsPermission = entity.channel == DispatchChannelNames.SMS
+            if (needsSmsPermission && !PermissionsHelper.getSnapshot(context).sendSms) {
                 val reason = "صلاحية إرسال SMS غير ممنوحة على هذا الهاتف"
                 dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
                 SmsFailureNotifier.reportFailure(
@@ -127,7 +139,7 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock false
             }
 
-            dispatchOne(entity, config.preferredSubscriptionId, config.includeSenderHeader)
+            dispatchOne(entity, config) == AttemptOutcome.SENT
         }
     }
 
@@ -138,11 +150,10 @@ class SmsDispatcher(private val context: Context) {
     suspend fun recoverStaleSending(nowMs: Long = System.currentTimeMillis()): Int {
         val stale = dispatchDao.getStaleSending(nowMs - SENT_CALLBACK_WINDOW_MS)
         if (stale.isEmpty()) return 0
-        val reason = "لم يصل تأكيد الشبكة بعد الإرسال — لم تُعد المحاولة تجنباً لتكرار الرسالة"
-        stale.forEach { entity ->
-            dispatchDao.updateStatus(entity.id, DispatchStatus.SENT_UNCONFIRMED, reason, nowMs)
+        val reason = "تعذر تأكيد الإرسال. لم تُعد المحاولة لتجنب التكرار."
+        return stale.sumOf { entity ->
+            dispatchDao.markSendingUnconfirmed(entity.id, nowMs - SENT_CALLBACK_WINDOW_MS, reason, nowMs)
         }
-        return stale.size
     }
 
     /** Drops stored message bodies older than the retention window and keeps the metadata. */
@@ -151,23 +162,41 @@ class SmsDispatcher(private val context: Context) {
         // The missed-inbound list carries no bodies, so it follows the same window and is trimmed
         // in the same pass: it exists to explain a recent gap, not to become a permanent record.
         missedDao.deleteOlderThan(cutoffMs)
-        return dispatchDao.pruneBodiesBefore(
+        val redacted = dispatchDao.pruneBodiesBefore(
             cutoffMs = cutoffMs,
             placeholder = RetentionPolicy.REDACTED_BODY,
             nowMs = nowMs
         )
+        // The rows themselves are trimmed in the same pass, so a phone that forwards all day does
+        // not grow a delivery log and a dedupe history without end.
+        dispatchDao.deleteTerminalBefore(cutoffMs)
+        return redacted
     }
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,
-        defaultSubId: Int,
-        includeSenderHeader: Boolean
-    ): Boolean {
+        config: ForwardingConfig
+    ): AttemptOutcome {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
         val result = when (item.channel) {
-            DispatchChannelNames.TELEGRAM -> sendViaTelegram(item)
-            else -> SmsChannel(context, defaultSubId, includeSenderHeader).send(item)
+            DispatchChannelNames.TELEGRAM -> TelegramDestinationDispatch.send(item, config) { credentials ->
+                val connectivity = context.getSystemService(ConnectivityManager::class.java)
+                if (connectivity != null && connectivity.activeNetwork == null) {
+                    ChannelSendResult.Deferred("no_network", 60_000L)
+                } else {
+                    TelegramChannel(credentials).send(item)
+                }
+            }
+            else -> {
+                val recipientStillEnabled = isSimTest ||
+                    config.enabledDestinations().any { it.id == item.destinationId && it.phone == item.targetPhone }
+                if (recipientStillEnabled) {
+                    SmsChannel(context, config.includeSenderHeader).send(item)
+                } else {
+                    ChannelSendResult.Rejected("destination_unavailable")
+                }
+            }
         }
 
         val now = System.currentTimeMillis()
@@ -177,7 +206,7 @@ class SmsDispatcher(private val context: Context) {
                     // Telegram accepted the message for the chat; there is no later callback.
                     dispatchDao.updateStatus(item.id, DispatchStatus.DELIVERED, null, now)
                 }
-                true
+                AttemptOutcome.SENT
             }
 
             is ChannelSendResult.Retry -> {
@@ -192,38 +221,38 @@ class SmsDispatcher(private val context: Context) {
                     scheduleRetryOrFail(dispatchDao, item, reason)
                 }
                 if (gaveUp) reportFailure(item, -2, reason, isSimTest)
-                false
+                if (gaveUp) AttemptOutcome.FAILED else AttemptOutcome.RETRY_LATER
             }
 
             is ChannelSendResult.Deferred -> {
                 val reason = reasonArabic(item.channel, result.reason)
-                if (deferOrFail(item, reason, result.delayMs, now)) {
+                val gaveUp = deferOrFail(item, reason, result.delayMs, now)
+                if (gaveUp) {
                     reportFailure(item, -4, reason, isSimTest)
                 }
-                false
+                if (gaveUp) AttemptOutcome.FAILED else AttemptOutcome.DEFERRED
+            }
+
+            is ChannelSendResult.Unconfirmed -> {
+                val reason = reasonArabic(item.channel, result.reason)
+                dispatchDao.updateStatus(item.id, DispatchStatus.SENT_UNCONFIRMED, reason, now)
+                AttemptOutcome.FAILED
             }
 
             is ChannelSendResult.Rejected -> {
                 val reason = reasonArabic(item.channel, result.reason)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
                 reportFailure(item, -3, reason, isSimTest)
-                false
+                AttemptOutcome.FAILED
             }
 
             is ChannelSendResult.CredentialInvalid -> {
                 val reason = reasonArabic(item.channel, result.reason)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
-                onTelegramCredentialInvalid()
                 reportFailure(item, -5, reason, isSimTest)
-                false
+                AttemptOutcome.FAILED
             }
         }
-    }
-
-    private suspend fun sendViaTelegram(item: SmsDispatchEntity): ChannelSendResult {
-        val credentials = telegramCredentials.load()
-            ?: return ChannelSendResult.CredentialInvalid("not_connected")
-        return TelegramChannel(credentials).send(item)
     }
 
     /**
@@ -248,17 +277,9 @@ class SmsDispatcher(private val context: Context) {
         return false
     }
 
-    private suspend fun onTelegramCredentialInvalid() {
-        telegramCredentials.clear()
-        val config = securityRepo.getForwardingConfig()
-        if (config.telegramConnected) {
-            securityRepo.saveForwardingConfig(config.copy(telegramConnected = false))
-        }
-    }
-
     private fun reportFailure(item: SmsDispatchEntity, code: Int, reason: String, isSimTest: Boolean) {
         val target = if (item.channel == DispatchChannelNames.TELEGRAM) {
-            telegramCredentials.load()?.destinationLabel().orEmpty()
+            item.destinationLabel.ifBlank { "تليجرام" }
         } else {
             item.targetPhone
         }
@@ -274,6 +295,10 @@ class SmsDispatcher(private val context: Context) {
 
     companion object {
         private val dispatchMutex = Mutex()
+
+        /** A queued send cannot resolve a destination while a removal is being committed. */
+        internal suspend fun <T> withDestinationMutation(change: suspend () -> T): T =
+            dispatchMutex.withLock { change() }
 
         /**
          * When a deferred (environment) failure should be retried, or null when the 24h horizon
@@ -322,6 +347,10 @@ class SmsDispatcher(private val context: Context) {
 
         /** Operator-facing Arabic text for a channel failure, keyed by the raw reason code. */
         internal fun reasonArabic(channel: String, reason: String): String {
+            if (reason == "unconfirmed_delivery") return "تعذر تأكيد الإرسال. لم تُعد المحاولة لتجنب التكرار."
+            if (reason == "sim_unavailable") return "شريحة الإرسال غير متاحة. اختر شريحة نشطة."
+            if (reason == "invalid_target_phone") return "رقم الاستلام غير صحيح."
+            if (reason == "destination_unavailable") return "الوجهة لم تعد مفعلة أو تغيّرت. لم تُرسل الرسالة."
             if (channel != DispatchChannelNames.TELEGRAM) return reason
             return when (reason) {
                 "not_connected" -> "تليجرام غير مربوط على هذا الهاتف"

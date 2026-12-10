@@ -15,6 +15,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
+import java.net.ConnectException
+import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 
 /**
@@ -45,7 +47,7 @@ class TelegramChannel(
                 // A partially delivered multi-part message is reported as rejected on purpose:
                 // retrying it would duplicate the chunks that already landed.
                 return@withContext if (sent > 0) {
-                    ChannelSendResult.Rejected("partial_delivery")
+                    ChannelSendResult.Unconfirmed("partial_delivery")
                 } else {
                     result
                 }
@@ -87,10 +89,12 @@ class TelegramChannel(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: IOException) {
+        } catch (e: UnknownHostException) {
             ChannelSendResult.Deferred("no_network", 60_000L, e)
-        } catch (e: Exception) {
-            ChannelSendResult.Deferred("send_failed", 60_000L, e)
+        } catch (e: ConnectException) {
+            ChannelSendResult.Deferred("no_network", 60_000L, e)
+        } catch (_: IOException) {
+            ChannelSendResult.Unconfirmed("unconfirmed_delivery")
         }
     }
 
@@ -119,7 +123,7 @@ class TelegramChannel(
             code == 400 -> ChannelSendResult.Rejected(
                 if (description.contains("chat not found")) "chat_not_found" else "bad_request"
             )
-            code >= 500 -> ChannelSendResult.Deferred("telegram_unavailable", 30_000L)
+            code >= 500 -> ChannelSendResult.Unconfirmed("unconfirmed_delivery")
             else -> ChannelSendResult.Rejected("unexpected_status_$code")
         }
 
@@ -134,6 +138,7 @@ class TelegramChannel(
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .writeTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(false)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()

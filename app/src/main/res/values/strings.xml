@@ -7,6 +7,7 @@
     <string name="service_notification_text_section">مراقبة (%1$s) ← %2$s</string>
     <string name="service_notification_text_all">تحويل كل SMS ← %1$s</string>
     <string name="service_notification_text_notif">إشعارات (%1$d تطبيق) ← %2$s</string>
+    <string name="service_notification_text_notif_all">إشعارات (كل التطبيقات) ← %1$s</string>
     <string name="service_notification_text_paused">الخدمة متوقفة</string>
     <string name="service_notification_locked">الترخيص متوقف</string>
     <string name="forwarded_prefix_section">[%1$s | %2$s]\n%3$s</string>

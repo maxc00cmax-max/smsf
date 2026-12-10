@@ -125,9 +125,8 @@ working for the owner. `enforce_admins` is false, so the owner can still bypass 
 red gate; set it to true once the pipeline is trusted. Run it without `--apply`
 to print the exact payload first.
 
-**It is not applied, and that is a decision, not an oversight.** The repository
-is private on the free GitHub plan, and the branch-protection API rejects every
-attempt with HTTP 403:
+**It is not applied, and that is a decision, not an oversight.** At the time of the original decision, the repository
+was private on the free GitHub plan and the branch-protection API returned HTTP 403:
 
 ```
 {"message":"Upgrade to GitHub Pro or make this repository public to enable this feature."}
@@ -140,7 +139,11 @@ is a habit, not an enforcement. A red run is visible, but nothing blocks a push
 to `main`, so treat a green `ci-required` as the condition for merging and never
 merge a red one.
 
-If the plan ever changes, the script is ready to run once and the rule is in
+On December 10 the owner made the repository public. Branch protection has not
+been changed as part of the SMS release. The pre-merge `ci-required` check still
+applies.
+
+If branch protection is requested, the script is ready to apply and the rule is in
 force. A paid plan is the only route that keeps the repository private; making it
 public would also enable protection, which is not advisable while it carries
 shop-facing logic and release configuration.

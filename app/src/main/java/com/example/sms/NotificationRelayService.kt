@@ -5,6 +5,7 @@ import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.HisnApplication
+import com.example.data.DestinationKind
 import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationCapturePolicy
@@ -30,6 +31,7 @@ data class CapturedNotificationPreview(
 class NotificationRelayService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val labelCache = HashMap<String, String>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -47,101 +49,196 @@ class NotificationRelayService : NotificationListenerService() {
         if (pkg == packageName) return
 
         // Read nothing from an app the shop has not chosen, and nothing at all while notification
-        // forwarding is off. This used to happen after the title and body were already extracted,
-        // which meant every app's notification text was read and kept on the dashboard whether or
-        // not the shop had selected it.
-        if (!NotificationCapturePolicy.load(applicationContext).allows(pkg)) return
+        // forwarding is off. This happens before any text is extracted, so an app that was not
+        // chosen never has its notification read.
+        val policy = NotificationCapturePolicy.load(applicationContext)
+        if (!policy.allows(pkg)) return
 
         val notification = item.notification ?: return
-        if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
-        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
+        val flags = notification.flags
+        val isOngoing = (flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
+        val now = System.currentTimeMillis()
 
-        val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+        // Ongoing notifications are where banks and delivery apps post, so they are captured when
+        // the shop asked for them and recorded as skipped when it did not.
+        if (isOngoing && !policy.captureOngoing) {
+            recordDecision(item, pkg, "", CaptureOutcome.ONGOING_SKIPPED, "التقاط الإشعارات المستمرة متوقف")
+            return
+        }
+
+        val extras = notification.extras
+        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+        val body = extractBody(extras)
+        val combined = NotificationMatcher.extractNotificationText(title, body)
+        if (combined.isBlank()) {
+            recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
+            return
+        }
+
+        // The notification carries the group key; StatusBarNotification has no Kotlin property for it.
+        val groupKey = notification.group ?: pkg
+        if (isGroupSummary) {
+            if (NotificationGroupTracker.shouldSkipSummary(groupKey, now)) {
+                recordDecision(item, pkg, title, CaptureOutcome.GROUP_SUMMARY_SKIPPED, "وصل محتوى المجموعة قبله")
+                return
+            }
+        } else {
+            NotificationGroupTracker.noteChild(groupKey, now)
+        }
+
+        serviceScope.launch {
+            handleCaptured(item, pkg, title, body, combined)
+        }
+    }
+
+    /** Big text, then text, then the text lines, then the sub text: whichever the app filled in. */
+    private fun extractBody(extras: android.os.Bundle?): String {
+        if (extras == null) return ""
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty().trim()
         val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
+        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty().trim()
         val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
             ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
             ?.joinToString("\n")
             .orEmpty()
-        val body = bigText.ifBlank { plainText }.ifBlank { textLines }
-        val combined = NotificationMatcher.extractNotificationText(title, body)
-        if (combined.isBlank()) return
+        return bigText.ifBlank { plainText }.ifBlank { textLines }.ifBlank { subText }
+    }
 
-        serviceScope.launch {
-            try {
-                val app = applicationContext as? HisnApplication ?: return@launch
-                val securityRepo = app.securityRepository
-                val dispatchDao = app.database.smsDispatchDao()
+    /**
+     * Everything after the text is in hand, off the listener thread. Every exit records why, so a
+     * notification that did not go out is visible in the app instead of vanishing.
+     */
+    private suspend fun handleCaptured(
+        item: StatusBarNotification,
+        pkg: String,
+        title: String,
+        body: String,
+        combined: String
+    ) {
+        try {
+            val app = applicationContext as? HisnApplication ?: return
+            val securityRepo = app.securityRepository
+            val dispatchDao = app.database.smsDispatchDao()
 
-                val license = securityRepo.evaluateActiveLicense()
-                if (license !is LicenseSessionState.ActiveUser) return@launch
-
-                val audit = securityRepo.runSecurityAudit()
-                if (audit.hasCriticalThreat) return@launch
-
-                val appLabel = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
-                recordRecentPreview(
-                    CapturedNotificationPreview(
-                        packageName = pkg,
-                        appLabel = appLabel,
-                        title = title,
-                        body = body,
-                        timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
-                    )
-                )
-
-                val config = securityRepo.getForwardingConfig()
-                if (!config.isForwardingEnabled ||
-                    !config.notificationForwardingEnabled ||
-                    !config.notificationRuleVerified ||
-                    !config.isDestinationReady
-                ) {
-                    return@launch
-                }
-
-                val matched = NotificationMatcher.matches(
-                    selectedPackages = config.notificationPackages,
-                    mode = config.notificationFormatMode,
-                    pattern = config.notificationPattern,
-                    packageName = pkg,
-                    title = title,
-                    body = body
-                )
-                if (!matched) return@launch
-
-                val now = System.currentTimeMillis()
-                val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
-                var enqueuedAny = false
-                for (channel in config.channelSelection.enabledChannels()) {
-                    if (dispatchDao.countRecentWithHash(dedupeHash, channel, now - 30_000L) > 0) continue
-                    dispatchDao.insert(
-                        SmsDispatchEntity(
-                            originalSender = "إشعار: $appLabel",
-                            matchedSection = appLabel,
-                            messageBody = combined.take(1200),
-                            targetPhone = config.targetPhoneNumber,
-                            subscriptionId = config.preferredSubscriptionId,
-                            dedupeHash = dedupeHash,
-                            channel = channel,
-                            status = DispatchStatus.PENDING,
-                            createdAtMs = now,
-                            updatedAtMs = now
-                        )
-                    )
-                    enqueuedAny = true
-                }
-                if (!enqueuedAny) return@launch
-
-                val startedFgs = SmsForwardService.startOrKick(applicationContext)
-                if (!startedFgs) {
-                    SmsDispatcher(applicationContext).drainQueue()
-                }
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Keep NotificationListenerService resilient on unexpected OEM payload quirks
+            val license = securityRepo.evaluateActiveLicense()
+            if (license !is LicenseSessionState.ActiveUser) {
+                recordDecision(item, pkg, title, CaptureOutcome.LICENSE_INACTIVE, "")
+                return
             }
+
+            val audit = securityRepo.runSecurityAudit()
+            if (audit.hasCriticalThreat) {
+                recordDecision(item, pkg, title, CaptureOutcome.SECURITY_BLOCKED, "")
+                return
+            }
+
+            val appLabel = appLabel(pkg)
+            recordRecentPreview(
+                CapturedNotificationPreview(
+                    packageName = pkg,
+                    appLabel = appLabel,
+                    title = title,
+                    body = body,
+                    timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            )
+
+            val config = securityRepo.getForwardingConfig()
+            val blocked = when {
+                !config.isForwardingEnabled -> CaptureOutcome.SOURCE_OFF
+                !config.notificationForwardingEnabled -> CaptureOutcome.SOURCE_OFF
+                !config.notificationRuleVerified -> CaptureOutcome.RULE_NOT_VERIFIED
+                !config.isDestinationReady -> CaptureOutcome.DESTINATION_NOT_READY
+                else -> null
+            }
+            if (blocked != null) {
+                recordDecision(item, pkg, title, blocked, "")
+                return
+            }
+
+            val matched = NotificationMatcher.matches(
+                selectedPackages = config.notificationPackages,
+                mode = config.notificationFormatMode,
+                pattern = config.notificationPattern,
+                packageName = pkg,
+                title = title,
+                body = body,
+                captureAll = config.notificationCaptureAll
+            )
+            if (!matched) {
+                recordDecision(item, pkg, title, CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name)
+                return
+            }
+
+            val now = System.currentTimeMillis()
+            val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
+            var enqueuedAny = false
+            for (destination in InboundQueueWriter.targetsFor(config)) {
+                if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) continue
+                dispatchDao.insert(
+                    SmsDispatchEntity(
+                        originalSender = "إشعار: $appLabel",
+                        matchedSection = appLabel,
+                        messageBody = combined.take(1200),
+                        targetPhone = destination.phone,
+                        subscriptionId = -1,
+                        sendSubscriptionId = config.preferredSubscriptionId,
+                        dedupeHash = dedupeHash,
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
+                        channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
+                        status = DispatchStatus.PENDING,
+                        createdAtMs = now,
+                        updatedAtMs = now
+                    )
+                )
+                enqueuedAny = true
+            }
+            if (!enqueuedAny) {
+                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "")
+                return
+            }
+
+            recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, appLabel)
+            val startedFgs = SmsForwardService.startOrKick(applicationContext)
+            if (!startedFgs) {
+                SmsDispatcher(applicationContext).drainQueue()
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (_: Throwable) {
+            // Keep NotificationListenerService resilient on unexpected OEM payload quirks
+        }
+    }
+
+    /** Labels change only on install, so one lookup per app is enough even at notification rates. */
+    private fun appLabel(pkg: String): String {
+        labelCache[pkg]?.let { return it }
+        val label = InstalledAppsHelper.resolveAppLabel(applicationContext, pkg)
+        labelCache[pkg] = label
+        return label
+    }
+
+    private fun recordDecision(
+        item: StatusBarNotification,
+        pkg: String,
+        title: String,
+        outcome: CaptureOutcome,
+        detail: String
+    ) {
+        runCatching {
+            NotificationCaptureLog.record(
+                applicationContext,
+                CaptureDecision(
+                    packageName = pkg,
+                    appLabel = appLabel(pkg),
+                    title = title,
+                    outcome = outcome,
+                    detail = detail,
+                    timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
+                )
+            )
         }
     }
 

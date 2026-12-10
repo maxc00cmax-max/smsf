@@ -10,10 +10,10 @@ import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundDao
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
-import com.example.data.SmsDispatchDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class SmsBroadcastReceiver : BroadcastReceiver() {
@@ -24,12 +24,16 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
 
-        val grouped = LinkedHashMap<String, StringBuilder>()
-        for (sms in messages) {
-            val sender = sms.displayOriginatingAddress ?: sms.originatingAddress.orEmpty()
-            val body = sms.displayMessageBody ?: sms.messageBody.orEmpty()
-            grouped.getOrPut(sender) { StringBuilder() }.append(body)
-        }
+        // One broadcast carries every part of a long SMS. They are joined into one message here,
+        // so a multipart message is forwarded once, whole, in the order the carrier sent it.
+        val grouped = SmsMultipartAssembler.assemble(
+            messages.map { sms ->
+                SmsMultipartAssembler.Part(
+                    sender = sms.displayOriginatingAddress ?: sms.originatingAddress.orEmpty(),
+                    body = sms.displayMessageBody ?: sms.messageBody.orEmpty()
+                )
+            }
+        )
         if (grouped.isEmpty()) return
 
         val pendingResult = goAsync()
@@ -49,11 +53,10 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     private suspend fun handleInbound(
         context: Context,
         intent: Intent,
-        grouped: Map<String, StringBuilder>
+        grouped: Map<String, String>
     ) {
         val app = context.applicationContext as? HisnApplication ?: return
         val securityRepo = app.securityRepository
-        val dispatchDao = app.database.smsDispatchDao()
         val missedDao = app.database.missedInboundDao()
         val now = System.currentTimeMillis()
         val subIdFromIntent = intent.getIntExtra("subscription", -1)
@@ -99,38 +102,28 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 subscriptionId = subIdFromIntent,
                 nowMs = now
             )
-            InboundOutcome.FORWARD -> enqueue(
-                context = context,
-                grouped = grouped,
-                config = config,
-                subId = subIdFromIntent.takeIf { it > 0 } ?: config.preferredSubscriptionId,
-                dispatchDao = dispatchDao,
-                now = now
-            )
+            InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now)
         }
     }
 
-    private suspend fun enqueue(
+    private suspend fun captureFromInbox(
         context: Context,
-        grouped: Map<String, StringBuilder>,
+        app: HisnApplication,
         config: ForwardingConfig,
-        subId: Int,
-        dispatchDao: SmsDispatchDao,
         now: Long
     ) {
-        val written = InboundQueueWriter.write(
-            config = config,
-            messages = grouped.map { (sender, body) ->
-                InboundQueueWriter.InboundMessage(sender, body.toString())
-            },
-            subId = subId,
-            dispatchDao = dispatchDao,
-            nowMs = now
-        )
-        if (written <= 0) return
-
+        // Some default SMS apps commit to the provider after SMS_RECEIVED is delivered.
+        // Re-read the same source briefly rather than sending from PDUs under a second identity.
+        var written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+        repeat(PROVIDER_RECHECKS) {
+            if (written == 0) {
+                delay(PROVIDER_RECHECK_DELAY_MS)
+                written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+            }
+        }
+        SmsWatchdogJobService.schedule(context)
         val startedFgs = SmsForwardService.startOrKick(context)
-        if (!startedFgs) {
+        if (!startedFgs && written > 0) {
             SmsDispatcher(context).drainQueue()
         }
     }
@@ -175,6 +168,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     }
 
     private companion object {
+        const val PROVIDER_RECHECKS = 3
+        const val PROVIDER_RECHECK_DELAY_MS = 750L
         const val MISSED_DEDUPE_WINDOW_MS = 60_000L
     }
 }

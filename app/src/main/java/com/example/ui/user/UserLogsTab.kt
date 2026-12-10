@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.DispatchStatus
+import com.example.data.DispatchStatusLabel
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
 import com.example.data.SmsDispatchEntity
@@ -163,12 +164,17 @@ private fun CompactDispatchCard(
     onRetry: () -> Unit
 ) {
     val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-    val (statusLabel, statusColor) = when (item.status) {
-        DispatchStatus.DELIVERED -> "مُسلّمة" to EmeraldBright
-        DispatchStatus.SENT -> "أُرسلت" to EmeraldPrimary
-        DispatchStatus.PENDING, DispatchStatus.SENDING -> "جاري..." to AmberAccent
-        DispatchStatus.RETRY_SCHEDULED -> "محاولة (${item.retryCount})" to AmberAccent
-        else -> "فشل" to CrimsonAlert
+    val statusLabel = DispatchStatusLabel.arabic(item.status, item.retryCount)
+    val statusColor = when (item.status) {
+        DispatchStatus.DELIVERED -> EmeraldBright
+        DispatchStatus.SENT -> EmeraldPrimary
+        DispatchStatus.PENDING,
+        DispatchStatus.SENDING,
+        DispatchStatus.RETRY_SCHEDULED,
+        DispatchStatus.DEFERRED -> AmberAccent
+        DispatchStatus.SENT_UNCONFIRMED -> AmberAccent
+        DispatchStatus.FAILED -> CrimsonAlert
+        else -> CrimsonAlert
     }
 
     Surface(
@@ -184,7 +190,11 @@ private fun CompactDispatchCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isSimTest) "اختبار ← ${item.targetPhone}" else "${item.originalSender} ← ${item.targetPhone}",
+                    text = if (isSimTest) {
+                        "اختبار ← ${item.targetPhone}"
+                    } else {
+                        "${item.originalSender} ← ${item.destinationLabel.ifBlank { item.targetPhone }}"
+                    },
                     style = MaterialTheme.typography.labelMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -219,7 +229,7 @@ private fun CompactDispatchCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = TextMuted
                 )
-                if (item.status == DispatchStatus.FAILED || item.status == DispatchStatus.RETRY_SCHEDULED) {
+                if (DispatchStatusLabel.canRetry(item.status)) {
                     TextButton(
                         onClick = onRetry,
                         modifier = Modifier.testTag("retry_dispatch_button_${item.id}")
