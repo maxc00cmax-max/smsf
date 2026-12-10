@@ -31,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Key
@@ -61,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -104,7 +106,8 @@ import kotlinx.coroutines.delay
 fun ActivationScreen(
     state: MainUiState,
     onInputChange: (String) -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    onSaveBackendUrl: (String) -> Unit
 ) {
     val context = LocalContext.current
     var copiedBanner by remember { mutableStateOf(false) }
@@ -450,7 +453,99 @@ fun ActivationScreen(
                     }
                 }
 
+                ServerConfigCard(
+                    configuredUrl = state.cloudBackendUrl,
+                    isConfigured = state.isServerConfigured,
+                    onSave = onSaveBackendUrl
+                )
+
                 TelegramSupportCard(supportConfig = state.supportConfig)
+            }
+        }
+    }
+}
+
+// The backend URL has to be settable here, before anyone is logged in.
+//
+// It used to live only inside the admin panel, and opening that panel needs a backend URL, so a
+// fresh install could not reach the field that would have made the panel work. This card is the
+// one home for the setting; the copy in the admin panel is gone.
+@Composable
+private fun ServerConfigCard(
+    configuredUrl: String,
+    isConfigured: Boolean,
+    onSave: (String) -> Unit
+) {
+    var urlInput by rememberSaveable(configuredUrl) { mutableStateOf(configuredUrl) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(
+            1.dp,
+            if (isConfigured) EmeraldPrimary.copy(alpha = 0.55f) else AmberAccent.copy(alpha = 0.55f)
+        ),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(
+                        Icons.Filled.Cloud,
+                        null,
+                        tint = if (isConfigured) EmeraldBright else AmberAccent,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text("رابط السيرفر", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                }
+                Text(
+                    text = if (isConfigured) "مضبوط ✓" else "غير مضبوط",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = if (isConfigured) EmeraldBright else AmberAccent,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Text(
+                text = "افتح لوحة الأدمن برابط السيرفر هذا. يُحفظ على هذا الجهاز فقط.",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextMuted
+            )
+
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                OutlinedTextField(
+                    value = urlInput,
+                    onValueChange = { urlInput = it },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("activation_backend_url_input"),
+                    label = { Text("https://example.workers.dev", style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = EmeraldPrimary,
+                        unfocusedBorderColor = ObsidianBorder,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary
+                    )
+                )
+            }
+
+            Button(
+                onClick = { onSave(urlInput) },
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("activation_save_backend_url_button")
+            ) {
+                Text("حفظ رابط السيرفر", style = MaterialTheme.typography.labelLarge)
             }
         }
     }

@@ -18,7 +18,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,11 +49,8 @@ import androidx.compose.ui.unit.dp
 import com.example.data.cloud.SupportConfigModel
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
-import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldBright
-import com.example.ui.theme.EmeraldPrimary
-import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TelegramBlue
@@ -64,14 +60,12 @@ import com.example.ui.theme.TextPrimary
 @Composable
 fun AdminSupportAndSecurityTab(
     state: MainUiState,
-    onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onResetClockAnchor: () -> Unit
 ) {
     val context = LocalContext.current
-    var backendUrlInput by rememberSaveable(state.cloudBackendUrl) { mutableStateOf(state.cloudBackendUrl) }
     var tgUrlInput by rememberSaveable(state.supportConfig.telegramUrl) { mutableStateOf(state.supportConfig.telegramUrl) }
     var tgTitleInput by rememberSaveable(state.supportConfig.buttonTitle) {
         mutableStateOf(state.supportConfig.buttonTitle.ifBlank { "تواصل مع الدعم" })
@@ -87,69 +81,6 @@ fun AdminSupportAndSecurityTab(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         contentPadding = PaddingValues(vertical = 8.dp)
     ) {
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                border = BorderStroke(
-                    1.dp,
-                    if (state.isServerConfigured) EmeraldPrimary.copy(alpha = 0.55f) else AmberAccent.copy(alpha = 0.55f)
-                ),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Icon(Icons.Filled.Cloud, null, tint = if (state.isServerConfigured) EmeraldBright else AmberAccent, modifier = Modifier.size(16.dp))
-                            Text("سيرفر Firebase (اختياري)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                        }
-                        Text(
-                            text = if (state.isServerConfigured) "متصل ✓" else "تلقائي بدون سيرفر",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (state.isServerConfigured) EmeraldBright else AmberAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        OutlinedTextField(
-                            value = backendUrlInput,
-                            onValueChange = { backendUrlInput = it },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("admin_backend_url_input"),
-                            label = { Text("https://region-project.cloudfunctions.net/api", style = MaterialTheme.typography.bodySmall) },
-                            singleLine = true,
-                            textStyle = MaterialTheme.typography.bodySmall,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedBorderColor = EmeraldPrimary,
-                                unfocusedBorderColor = ObsidianBorder,
-                                focusedTextColor = TextPrimary,
-                                unfocusedTextColor = TextPrimary
-                            )
-                        )
-                    }
-
-                    Button(
-                        onClick = { onSaveCloudBackendUrl(backendUrlInput) },
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_save_backend_url_button")
-                    ) {
-                        Text("حفظ رابط السيرفر", style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-            }
-        }
-
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = ObsidianSurface),

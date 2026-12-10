@@ -37,7 +37,8 @@ class MainActivity : ComponentActivity() {
                     AppScreen.ACTIVATION -> ActivationScreen(
                         state = uiState,
                         onInputChange = viewModel::updateActivationInput,
-                        onSubmit = viewModel::submitActivation
+                        onSubmit = viewModel::submitActivation,
+                        onSaveBackendUrl = viewModel::saveCloudBackendUrl
                     )
 
                     AppScreen.USER_DASHBOARD -> UserDashboardScreen(
@@ -78,7 +79,7 @@ class MainActivity : ComponentActivity() {
                         onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
                         onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,
                         onAttachBotToLicense = viewModel::attachTelegramBotToLicenseAsAdmin,
-                        onSaveCloudBackendUrl = viewModel::saveCloudBackendUrlAsAdmin,
+                        onSaveCloudBackendUrl = viewModel::saveCloudBackendUrl,
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
