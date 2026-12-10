@@ -2,99 +2,80 @@ package com.example.sms
 
 import android.content.Context
 import android.provider.Telephony
+import androidx.room.withTransaction
+import com.example.data.AppDatabase
 import com.example.data.ForwardingConfig
-import com.example.data.MissedInboundDao
 import com.example.data.SecurityRepository
-import com.example.data.SmsDispatchDao
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
-/**
- * Catches up on messages that arrived while the app was not listening.
- *
- * Forwarding used to depend entirely on the SMS_RECEIVED broadcast: a message that arrived while
- * the phone was off, the app was force-stopped or the permission had not been granted yet was never
- * seen, and nothing looked back. For a shop whose whole point is not missing a payment notice, that
- * is the same silent gap the missed-inbound card now reports; this closes it.
- *
- * A watermark keeps it from forwarding anything twice, and a fresh install sets the watermark to
- * now instead of sending months of history to the shop's phone. Each message keeps the SIM it
- * arrived on, so the log can say which line a payment came through.
- */
+/** Both live SMS broadcasts and recovery scan the same stored inbox; neither writes from PDUs. */
 object SmsInboxCatchUp {
 
-    /** Newest rows first; enough to cover a long outage without reading the whole inbox. */
-    const val MAX_ROWS = 200
-
-    /** Column the platform stores the receiving subscription in on the SMS provider. */
+    private const val MAX_ROWS = 200
     private const val COLUMN_SUBSCRIPTION_ID = "sub_id"
+    private val scanMutex = Mutex()
+
+    private data class InboxRow(val date: Long, val id: Long, val message: InboundQueueWriter.InboundMessage)
 
     suspend fun run(
         context: Context,
         securityRepo: SecurityRepository,
         config: ForwardingConfig,
-        dispatchDao: SmsDispatchDao,
-        missedDao: MissedInboundDao,
+        database: AppDatabase,
         nowMs: Long = System.currentTimeMillis()
-    ): Int {
-        if (!PermissionsHelper.hasSmsReadPermission(context)) return 0
-
-        val stored = securityRepo.inboxWatermarkMs()
-        val watermark = InboxCatchUpPolicy.watermarkFor(stored, nowMs)
-        if (stored <= 0L) {
-            // First run: remember where "now" is and forward nothing that predates the install.
-            securityRepo.saveInboxWatermarkMs(watermark)
-            return 0
+    ): Int = scanMutex.withLock {
+        if (!PermissionsHelper.hasSmsReadPermission(context)) return@withLock 0
+        var date = securityRepo.inboxWatermarkMs()
+        var id = securityRepo.inboxWatermarkId()
+        if (date <= 0L) {
+            securityRepo.saveInboxPosition(nowMs, Long.MAX_VALUE)
+            return@withLock 0
         }
-
-        val messages = readSince(context, watermark) ?: return 0
-        if (messages.isEmpty()) {
-            securityRepo.saveInboxWatermarkMs(InboxCatchUpPolicy.nextWatermark(watermark, nowMs))
-            return 0
+        val rows = readSince(context, date, id) ?: return@withLock 0
+        if (rows.isEmpty()) return@withLock 0
+        val written = database.withTransaction {
+            InboundQueueWriter.write(
+                config = config,
+                messages = rows.map { it.message },
+                subId = -1,
+                dispatchDao = database.smsDispatchDao(),
+                missedDao = database.missedInboundDao(),
+                nowMs = nowMs
+            )
         }
-
-        val written = InboundQueueWriter.write(
-            config = config,
-            messages = messages,
-            subId = config.preferredSubscriptionId,
-            dispatchDao = dispatchDao,
-            missedDao = missedDao,
-            nowMs = nowMs,
-            dedupeWindowMs = InboundQueueWriter.CATCH_UP_DEDUPE_WINDOW_MS
-        )
-        securityRepo.saveInboxWatermarkMs(InboxCatchUpPolicy.nextWatermark(watermark, nowMs))
-        return written
+        date = rows.last().date
+        id = rows.last().id
+        securityRepo.saveInboxPosition(date, id)
+        written
     }
 
-    /** Sender, body and receiving SIM of every inbox message newer than the watermark. */
-    private fun readSince(context: Context, watermarkMs: Long): List<InboundQueueWriter.InboundMessage>? =
-        runCatching {
-            val rows = mutableListOf<InboundQueueWriter.InboundMessage>()
-            context.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, COLUMN_SUBSCRIPTION_ID),
-                "${Telephony.Sms.DATE} > ?",
-                arrayOf(watermarkMs.toString()),
-                "${Telephony.Sms.DATE} DESC LIMIT $MAX_ROWS"
-            )?.use { cursor ->
-                val addressIdx = cursor.getColumnIndex(Telephony.Sms.ADDRESS)
-                val bodyIdx = cursor.getColumnIndex(Telephony.Sms.BODY)
-                val subIdx = cursor.getColumnIndex(COLUMN_SUBSCRIPTION_ID)
-                while (cursor.moveToNext()) {
-                    val sender = if (addressIdx >= 0) cursor.getString(addressIdx).orEmpty() else ""
-                    val body = if (bodyIdx >= 0) cursor.getString(bodyIdx).orEmpty() else ""
-                    val subId = if (subIdx >= 0 && !cursor.isNull(subIdx)) cursor.getInt(subIdx) else -1
-                    if (body.isNotBlank()) {
-                        rows.add(
-                            InboundQueueWriter.InboundMessage(
-                                sender = sender,
-                                body = body,
-                                sourceSubscriptionId = subId
-                            )
-                        )
-                    }
-                }
+    private fun readSince(context: Context, date: Long, id: Long): List<InboxRow>? =
+        context.contentResolver.query(
+            Telephony.Sms.Inbox.CONTENT_URI,
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, COLUMN_SUBSCRIPTION_ID),
+            "(${Telephony.Sms.DATE} > ? OR (${Telephony.Sms.DATE} = ? AND _id > ?))",
+            arrayOf(date.toString(), date.toString(), id.toString()),
+            "${Telephony.Sms.DATE} ASC, _id ASC"
+        )?.use { cursor ->
+            val rows = mutableListOf<InboxRow>()
+            while (rows.size < MAX_ROWS && cursor.moveToNext()) {
+                val rowId = cursor.getLong(0)
+                val rowDate = cursor.getLong(3)
+                val subId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
+                rows += InboxRow(
+                    date = rowDate,
+                    id = rowId,
+                    message = InboundQueueWriter.InboundMessage(
+                        sender = cursor.getString(1).orEmpty(),
+                        body = cursor.getString(2).orEmpty(),
+                        sourceSubscriptionId = subId,
+                        providerIdentity = "inbox:$rowDate:$rowId:$subId"
+                    )
+                )
             }
             rows
-        }.getOrNull()
+        }
 }
 
 /**

@@ -565,7 +565,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val (persisted, perms, sims, diagnostic) = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val curSims = SimSlotHelper.getActiveSims(app)
-                val candidate = securityRepo.getForwardingConfig().copy(
+                val current = securityRepo.getForwardingConfig()
+                val sms = DispatchDestination.sms(cleanPhone).copy(
+                    enabled = current.destinations.firstOrNull { it.id == DispatchDestination.SMS_ID }?.enabled ?: true
+                )
+                val candidate = current.copy(
+                    destinations = current.destinations.filterNot { it.id == DispatchDestination.SMS_ID } + sms,
                     targetPhoneNumber = cleanPhone,
                     preferredSubscriptionId = subscriptionId,
                     includeSenderHeader = includeHeader
@@ -582,8 +587,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
                 }
                 securityRepo.saveForwardingConfig(verifiedConfig)
-                if (cleanPhone.count { it.isDigit() } in 8..16) {
-                    securityRepo.destinationStore.upsert(DispatchDestination.sms(cleanPhone))
+                if (verified) {
+                    securityRepo.destinationStore.upsert(sms)
+                } else {
+                    securityRepo.destinationStore.remove(DispatchDestination.SMS_ID)
                 }
                 if (!verifiedConfig.isForwardingEnabled) {
                     SmsForwardService.stop(app)
@@ -615,6 +622,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !curPerms.sendSms || !hasActiveSourcePerm)) {
                     Triple(curCfg, curPerms, curAudit)
                 } else {
+                    if (enable && (!curCfg.isForwardingEnabled || securityRepo.inboxWatermarkMs() <= 0L)) {
+                        securityRepo.saveInboxPosition(System.currentTimeMillis(), Long.MAX_VALUE)
+                    }
                     val updated = curCfg.copy(isForwardingEnabled = enable)
                     securityRepo.saveForwardingConfig(updated)
                     Triple(securityRepo.getForwardingConfig(), curPerms, curAudit)
@@ -705,9 +715,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (securityRepo.runSecurityAudit().hasCriticalThreat) {
                     return@withContext "تعذر الاختبار: تم رصد بيئة غير آمنة."
                 }
-                if (app.telegramCredentials.load() == null) {
-                    return@withContext "تليجرام غير مربوط على هذا الهاتف"
-                }
+                val destination = securityRepo.getForwardingConfig().enabledDestinations()
+                    .filter { it.kind == DestinationKind.TELEGRAM }.singleOrNull()
+                    ?: return@withContext "اختر بوت تليجرام واحداً قبل اختبار الإرسال"
+
                 val now = System.currentTimeMillis()
                 val id = dispatchDao.insert(
                     SmsDispatchEntity(
@@ -717,6 +728,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         targetPhone = "",
                         subscriptionId = -1,
                         dedupeHash = "TG_TEST_$now",
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
                         channel = DispatchChannelNames.TELEGRAM,
                         status = DispatchStatus.PENDING,
                         createdAtMs = now,
@@ -743,16 +756,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun handleDestinationCommand(command: DestinationCommand) {
         when (command) {
-            is DestinationCommand.AddSms -> viewModelScope.launch {
-                withContext(Dispatchers.IO) {
-                    val phone = command.phone.trim()
-                    if (phone.count { it.isDigit() } in 8..16) {
-                        app.securityRepository.destinationStore.upsert(DispatchDestination.sms(phone, command.name.trim()))
-                    }
-                }
-                refreshAfterDestinationChange()
-            }
-
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
                 withContext(Dispatchers.IO) {
                     app.securityRepository.destinationStore.setEnabled(command.id, command.enabled)

@@ -54,6 +54,12 @@ class SmsForwardService : Service() {
         }
 
         serviceScope.launch {
+            val app = applicationContext as HisnApplication
+            val config = app.securityRepository.getForwardingConfig()
+            val license = app.securityRepository.evaluateActiveLicense()
+            if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
+                runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
+            }
             refreshNotificationAsync()
             drainWithWakeLock()
         }
@@ -168,14 +174,13 @@ class SmsForwardService : Service() {
     private suspend fun runInboxCatchUpIfDue(app: HisnApplication, config: ForwardingConfig, nowMs: Long) {
         if (nowMs - lastInboxCatchUpAtMs < INBOX_CATCH_UP_INTERVAL_MS) return
         lastInboxCatchUpAtMs = nowMs
-        if (!config.isForwardingEnabled || !config.smsForwardingEnabled || !config.isDestinationReady) return
+        if (!config.isForwardingEnabled || !config.isSmsSourceReady || !config.isDestinationReady) return
         runCatching {
             SmsInboxCatchUp.run(
                 context = this,
                 securityRepo = app.securityRepository,
                 config = config,
-                dispatchDao = app.database.smsDispatchDao(),
-                missedDao = app.database.missedInboundDao(),
+                database = app.database,
                 nowMs = nowMs
             )
         }

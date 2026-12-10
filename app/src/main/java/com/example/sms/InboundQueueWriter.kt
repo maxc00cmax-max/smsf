@@ -29,25 +29,12 @@ object InboundQueueWriter {
         val sender: String,
         val body: String,
         /** The SIM that received this message, for the log. Never the SIM it is sent on. */
-        val sourceSubscriptionId: Int = -1
+        val sourceSubscriptionId: Int = -1,
+        val providerIdentity: String
     )
-
-    /** Live broadcasts dedupe inside half a minute; a catch-up looks back much further. */
-    const val LIVE_DEDUPE_WINDOW_MS = 30_000L
-    const val CATCH_UP_DEDUPE_WINDOW_MS = 24L * 60L * 60L * 1000L
-
-    /**
-     * How much of a body is stored and forwarded. Ten 153-character parts is the largest multipart
-     * SMS a carrier sends, so this holds a full message without letting a malformed one grow the
-     * queue without limit. The dedupe hash is taken from the whole body, before this cap.
-     */
-    const val MAX_STORED_BODY = 1600
 
     /** A sender that keeps missing the rule collapses into one visible row per minute. */
     private const val SKIPPED_DEDUPE_WINDOW_MS = 60_000L
-
-    /** The id the single-bot build's Telegram rows carry, kept so their history lines up. */
-    internal const val LEGACY_TELEGRAM_ID = "telegram"
 
     private val writeMutex = Mutex()
 
@@ -63,10 +50,9 @@ object InboundQueueWriter {
         subId: Int,
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
-        nowMs: Long,
-        dedupeWindowMs: Long = LIVE_DEDUPE_WINDOW_MS
+        nowMs: Long
     ): Int = writeMutex.withLock {
-        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs, dedupeWindowMs)
+        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs)
     }
 
     private suspend fun writeLocked(
@@ -75,8 +61,7 @@ object InboundQueueWriter {
         subId: Int,
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
-        nowMs: Long,
-        dedupeWindowMs: Long
+        nowMs: Long
     ): Int {
         var written = 0
 
@@ -102,9 +87,7 @@ object InboundQueueWriter {
                 continue
             }
 
-            // Hashed from the whole body: two long messages that share a first 1600 characters are
-            // different messages, and hashing the capped text dropped the second one as a duplicate.
-            val dedupeHash = SectionMatcher.computeDedupeHash(sender, fullBody)
+            val dedupeHash = message.providerIdentity
             val sectionLabel = if (config.matchMode == SectionMatchMode.ALL_SMS) {
                 "الكل"
             } else {
@@ -117,7 +100,7 @@ object InboundQueueWriter {
                 val recentDupes = dispatchDao.countRecentWithHash(
                     hash = dedupeHash,
                     destinationId = destination.id,
-                    sinceMs = nowMs - dedupeWindowMs
+                    sinceMs = Long.MIN_VALUE
                 )
                 if (recentDupes > 0) continue
 
@@ -125,7 +108,7 @@ object InboundQueueWriter {
                     SmsDispatchEntity(
                         originalSender = sender,
                         matchedSection = sectionLabel,
-                        messageBody = fullBody.take(MAX_STORED_BODY),
+                        messageBody = fullBody,
                         targetPhone = destination.phone,
                         // Which SIM received it is history; which SIM sends it is the shop's choice.
                         subscriptionId = sourceSubId,
@@ -149,29 +132,7 @@ object InboundQueueWriter {
         return written
     }
 
-    /**
-     * The destinations to write a row for.
-     *
-     * A phone that has not been through the destination migration yet has an empty list, and it
-     * still has to forward: the single number and the single bot stand in, under the same ids the
-     * migration will give them, so no row is written twice when the list arrives.
-     */
-    internal fun targetsFor(config: ForwardingConfig): List<DispatchDestination> {
-        val ready = config.enabledDestinations()
-        if (ready.isNotEmpty()) return ready
-        if (config.destinations.isNotEmpty()) return emptyList()
-        return config.channelSelection.enabledChannels().map { channel ->
-            if (channel == DispatchChannelNames.SMS) {
-                DispatchDestination.sms(config.targetPhoneNumber)
-            } else {
-                DispatchDestination(
-                    id = LEGACY_TELEGRAM_ID,
-                    kind = DestinationKind.TELEGRAM,
-                    label = "تليجرام"
-                )
-            }
-        }
-    }
+    internal fun targetsFor(config: ForwardingConfig): List<DispatchDestination> = config.enabledDestinations()
 
     /** Metadata only: the reason a message was seen and not forwarded, never its text. */
     private suspend fun recordSkipped(

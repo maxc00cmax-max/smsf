@@ -39,6 +39,7 @@ class SmsWatchdogJobService : JobService() {
                 ) {
                     val started = SmsForwardService.startOrKick(applicationContext)
                     if (!started) {
+                        if (config.isSmsSourceReady) SmsInboxCatchUp.run(applicationContext, repo, config, app.database)
                         SmsDispatcher(applicationContext).drainQueue()
                     }
                 }

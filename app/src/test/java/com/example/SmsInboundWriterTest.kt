@@ -39,8 +39,8 @@ class SmsInboundWriterTest {
         override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
         override suspend fun getActionableBatch(nowMs: Long): List<SmsDispatchEntity> = rows.toList()
         override suspend fun getById(id: Long): SmsDispatchEntity? = rows.firstOrNull { it.id == id }
-        override suspend fun countRecentWithHash(hash: String, channel: String, sinceMs: Long): Int =
-            rows.count { it.dedupeHash == hash && it.channel == channel && it.createdAtMs >= sinceMs }
+        override suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int =
+            rows.count { it.dedupeHash == hash && it.destinationId == destinationId && it.createdAtMs >= sinceMs }
 
         override suspend fun insert(entity: SmsDispatchEntity): Long {
             rows += entity.copy(id = rows.size + 1L)
@@ -98,6 +98,7 @@ class SmsInboundWriterTest {
         smsRuleVerified = true,
         targetPhoneNumber = "01012345678",
         targetVerified = true,
+        destinations = listOf(com.example.data.DispatchDestination.sms("01012345678")),
         preferredSubscriptionId = sendSubId,
         channelSelection = ChannelSelection.SMS_ONLY,
         isForwardingEnabled = true
@@ -127,7 +128,7 @@ class SmsInboundWriterTest {
         // queue, both found it empty, both inserted: one message, two forwards.
         val dispatchDao = InMemoryDispatchDao()
         val missedDao = InMemoryMissedDao()
-        val message = InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه")
+        val message = InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه", providerIdentity = "inbox:5280")
 
         val written = runBlocking {
             listOf(
@@ -152,7 +153,7 @@ class SmsInboundWriterTest {
         val written = write(
             dispatchDao,
             missedDao,
-            messages = listOf(InboundQueueWriter.InboundMessage("OTHER-SENDER", "عرض تخفيضات"))
+            messages = listOf(InboundQueueWriter.InboundMessage("OTHER-SENDER", "عرض تخفيضات", providerIdentity = "inbox:6103"))
         )
 
         assertEquals(0, written)
@@ -171,7 +172,7 @@ class SmsInboundWriterTest {
             dispatchDao,
             missedDao,
             cfg = config(mode = SectionMatchMode.ALL_SMS),
-            messages = listOf(InboundQueueWriter.InboundMessage("01012345678", "أي نص"))
+            messages = listOf(InboundQueueWriter.InboundMessage("01012345678", "أي نص", providerIdentity = "inbox:6794"))
         )
 
         assertEquals(0, written)
@@ -182,7 +183,7 @@ class SmsInboundWriterTest {
     fun aChattySkippedSenderCollapsesIntoOneRowPerMinute() {
         val dispatchDao = InMemoryDispatchDao()
         val missedDao = InMemoryMissedDao()
-        val messages = listOf(InboundQueueWriter.InboundMessage("ADS", "عرض"))
+        val messages = listOf(InboundQueueWriter.InboundMessage("ADS", "عرض", providerIdentity = "inbox:7175"))
 
         write(dispatchDao, missedDao, messages = messages, nowMs = now)
         write(dispatchDao, missedDao, messages = messages, nowMs = now + 10_000L)
@@ -196,8 +197,8 @@ class SmsInboundWriterTest {
         val dispatchDao = InMemoryDispatchDao()
         val missedDao = InMemoryMissedDao()
         val prefix = "أ".repeat(1_500)
-        val first = InboundQueueWriter.InboundMessage("VF-Cash", prefix + " الأولى")
-        val second = InboundQueueWriter.InboundMessage("VF-Cash", prefix + " الثانية")
+        val first = InboundQueueWriter.InboundMessage("VF-Cash", prefix + " الأولى", providerIdentity = "inbox:7752")
+        val second = InboundQueueWriter.InboundMessage("VF-Cash", prefix + " الثانية", providerIdentity = "inbox:7838")
 
         write(dispatchDao, missedDao, messages = listOf(first), nowMs = now)
         write(dispatchDao, missedDao, messages = listOf(second), nowMs = now + 1_000L)
@@ -219,7 +220,8 @@ class SmsInboundWriterTest {
                 InboundQueueWriter.InboundMessage(
                     sender = "VF-Cash",
                     body = "تم استلام 250 جنيه",
-                    sourceSubscriptionId = 3
+                    sourceSubscriptionId = 3,
+                    providerIdentity = "inbox:sim"
                 )
             )
         )
@@ -238,7 +240,7 @@ class SmsInboundWriterTest {
         val written = write(
             dispatchDao,
             missedDao,
-            messages = listOf(InboundQueueWriter.InboundMessage("VF-Cash", "   "))
+            messages = listOf(InboundQueueWriter.InboundMessage("VF-Cash", "   ", providerIdentity = "inbox:9273"))
         )
 
         assertEquals(0, written)

@@ -71,14 +71,14 @@ data class DispatchDestination(
             phone = phone
         )
 
-        /** A bot's id is derived from its chat, so re-adding the same bot replaces it. */
+        /** A destination binds both the Telegram bot account and the chat. Token rotation keeps the ID. */
         fun telegram(
             botToken: String,
             chatId: String,
             label: String = "",
             chatTitle: String = ""
         ): DispatchDestination = DispatchDestination(
-            id = "tg-" + chatId.trim(),
+            id = "tg-${botToken.trim().substringBefore(':')}-${chatId.trim()}",
             kind = DestinationKind.TELEGRAM,
             label = label,
             botToken = botToken.trim(),

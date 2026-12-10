@@ -130,4 +130,12 @@ class DispatchDestinationStoreTest {
         assertTrue(store.migrateLegacyIfEmpty(phone = "", legacyTelegram = null).isEmpty())
         assertTrue(store.load().isEmpty())
     }
+
+    @Test
+    fun removingTheOnlyBotDoesNotBringBackTheLegacyBot() {
+        val store = DispatchDestinationStore(FakeVault())
+        val destination = store.migrateLegacyIfEmpty("", legacy).single()
+        store.remove(destination.id)
+        assertTrue(store.migrateLegacyIfEmpty("", legacy).isEmpty())
+    }
 }

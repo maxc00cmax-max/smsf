@@ -79,6 +79,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
@@ -198,12 +199,15 @@ private fun CompactDestinationsCard(
     val destinations = state.forwardingConfig.destinations
     var showAddBot by remember { mutableStateOf(false) }
     var newBotName by rememberSaveable { mutableStateOf("") }
-    var newBotToken by rememberSaveable { mutableStateOf("") }
+    var newBotToken by remember { mutableStateOf("") }
     var newBotChat by rememberSaveable { mutableStateOf("") }
 
     if (showAddBot) {
         AlertDialog(
-            onDismissRequest = { showAddBot = false },
+            onDismissRequest = {
+                newBotToken = ""
+                showAddBot = false
+            },
             containerColor = ObsidianSurface,
             title = { Text("إضافة بوت تليجرام", color = TextPrimary) },
             text = {
@@ -220,6 +224,7 @@ private fun CompactDestinationsCard(
                     OutlinedTextField(
                         value = newBotToken,
                         onValueChange = { newBotToken = it },
+                        visualTransformation = PasswordVisualTransformation(),
                         label = { Text("توكن البوت من BotFather") },
                         singleLine = true,
                         modifier = Modifier
@@ -247,6 +252,7 @@ private fun CompactDestinationsCard(
                                 chatId = newBotChat
                             )
                         )
+                        newBotToken = ""
                         showAddBot = false
                     },
                     modifier = Modifier.testTag("confirm_add_bot_button")
@@ -255,7 +261,10 @@ private fun CompactDestinationsCard(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddBot = false }) {
+                TextButton(onClick = {
+                    newBotToken = ""
+                    showAddBot = false
+                }) {
                     Text("إلغاء", color = TextSecondary)
                 }
             }
@@ -281,7 +290,7 @@ private fun CompactDestinationsCard(
                 text = if (destinations.isEmpty()) {
                     "لا توجد وجهات بعد. أضف رقماً أو بوتاً."
                 } else {
-                    "كل وجهة تُرسل إليها الرسالة مرة واحدة، ولكل واحدة حالتها في السجل."
+                    "لكل وجهة حالة مستقلة في سجل الإرسال."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
@@ -1099,7 +1108,9 @@ private fun CompactTargetAndBalanceCard(
 
             if (state.activeSims.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    CompactModeChip("تلقائي", selectedSubId == -1) { selectedSubId = -1 }
+                    if (state.activeSims.size == 1) {
+                        CompactModeChip("الشريحة الوحيدة", selectedSubId == -1) { selectedSubId = -1 }
+                    }
                     state.activeSims.forEach { sim ->
                         CompactModeChip("SIM ${sim.slotIndex}: ${sim.displayName}", selectedSubId == sim.subscriptionId) {
                             selectedSubId = sim.subscriptionId

@@ -13,21 +13,20 @@ import org.json.JSONObject
  */
 class DispatchDestinationStore(private val vault: VaultStore) {
 
+    @Synchronized
     fun load(): List<DispatchDestination> {
         val raw = vault.getString(DESTINATIONS_PREF).orEmpty()
         if (raw.isBlank()) return emptyList()
         return runCatching { decode(raw) }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun save(destinations: List<DispatchDestination>) {
-        if (destinations.isEmpty()) {
-            vault.remove(DESTINATIONS_PREF)
-            return
-        }
         vault.putString(DESTINATIONS_PREF, encode(destinations))
     }
 
     /** Adds or replaces one destination and returns the whole list. */
+    @Synchronized
     fun upsert(destination: DispatchDestination): List<DispatchDestination> {
         val current = load()
         val next = current.filterNot { it.id == destination.id } + destination
@@ -35,12 +34,14 @@ class DispatchDestinationStore(private val vault: VaultStore) {
         return next
     }
 
+    @Synchronized
     fun remove(id: String): List<DispatchDestination> {
         val next = load().filterNot { it.id == id }
         save(next)
         return next
     }
 
+    @Synchronized
     fun setEnabled(id: String, enabled: Boolean): List<DispatchDestination> {
         val next = load().map { if (it.id == id) it.copy(enabled = enabled) else it }
         save(next)
@@ -54,9 +55,9 @@ class DispatchDestinationStore(private val vault: VaultStore) {
      * across. The SMS number becomes a destination too, which is what makes "one row per message per
      * destination" true for a shop that only ever had one of each.
      */
+    @Synchronized
     fun migrateLegacyIfEmpty(phone: String, legacyTelegram: TelegramCredentials?): List<DispatchDestination> {
-        val existing = load()
-        if (existing.isNotEmpty()) return existing
+        if (vault.getString(DESTINATIONS_PREF) != null) return load()
 
         val migrated = mutableListOf<DispatchDestination>()
         if (phone.count { it.isDigit() } in 8..16) {

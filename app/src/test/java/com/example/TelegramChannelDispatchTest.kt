@@ -97,10 +97,8 @@ class TelegramChannelDispatchTest {
     }
 
     @Test
-    fun `telegram being down defers without spending the retry ladder`() {
-        val deferred = classify(502) as ChannelSendResult.Deferred
-        assertEquals("telegram_unavailable", deferred.reason)
-        assertEquals(30_000L, deferred.delayMs)
+    fun `a server error leaves delivery uncertain rather than retrying the request`() {
+        assertEquals(ChannelSendResult.Unconfirmed("unconfirmed_delivery"), classify(502))
     }
 
     @Test

@@ -5,6 +5,7 @@ import android.content.Intent
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.example.HisnApplication
+import com.example.data.DestinationKind
 import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationCapturePolicy
@@ -173,17 +174,20 @@ class NotificationRelayService : NotificationListenerService() {
             val now = System.currentTimeMillis()
             val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
             var enqueuedAny = false
-            for (channel in config.channelSelection.enabledChannels()) {
-                if (dispatchDao.countRecentWithHash(dedupeHash, channel, now - 30_000L) > 0) continue
+            for (destination in InboundQueueWriter.targetsFor(config)) {
+                if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) continue
                 dispatchDao.insert(
                     SmsDispatchEntity(
                         originalSender = "إشعار: $appLabel",
                         matchedSection = appLabel,
                         messageBody = combined.take(1200),
-                        targetPhone = config.targetPhoneNumber,
-                        subscriptionId = config.preferredSubscriptionId,
+                        targetPhone = destination.phone,
+                        subscriptionId = -1,
+                        sendSubscriptionId = config.preferredSubscriptionId,
                         dedupeHash = dedupeHash,
-                        channel = channel,
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
+                        channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
                         status = DispatchStatus.PENDING,
                         createdAtMs = now,
                         updatedAtMs = now

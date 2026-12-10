@@ -68,6 +68,7 @@ data class ForwardingConfig(
      * upgraded phone working before its destinations have been migrated.
      */
     val destinations: List<DispatchDestination> = emptyList(),
+    val hasDestinationStore: Boolean = false,
     /** Cached mirror of the Telegram credential store, so the queue gates stay cheap. */
     val telegramConnected: Boolean = false,
 
@@ -103,7 +104,7 @@ data class ForwardingConfig(
      */
     fun enabledDestinations(): List<DispatchDestination> = destinations.filter { destination ->
         destination.enabled && destination.isComplete && when (destination.kind) {
-            DestinationKind.SMS -> channelSelection.usesSms
+            DestinationKind.SMS -> channelSelection.usesSms && isSmsTargetReady && destination.phone == targetPhoneNumber
             DestinationKind.TELEGRAM -> channelSelection.usesTelegram
         }
     }
@@ -111,7 +112,7 @@ data class ForwardingConfig(
     /** True when at least one destination can receive a message. */
     val isDestinationReady: Boolean
         get() {
-            if (destinations.isNotEmpty()) return enabledDestinations().isNotEmpty()
+            if (hasDestinationStore || destinations.isNotEmpty()) return enabledDestinations().isNotEmpty()
             val selection = channelSelection
             return when {
                 selection.usesSms && selection.usesTelegram -> isSmsTargetReady && isTelegramReady

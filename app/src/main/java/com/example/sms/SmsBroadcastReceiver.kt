@@ -10,7 +10,6 @@ import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundDao
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
-import com.example.data.SmsDispatchDao
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -57,7 +56,6 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     ) {
         val app = context.applicationContext as? HisnApplication ?: return
         val securityRepo = app.securityRepository
-        val dispatchDao = app.database.smsDispatchDao()
         val missedDao = app.database.missedInboundDao()
         val now = System.currentTimeMillis()
         val subIdFromIntent = intent.getIntExtra("subscription", -1)
@@ -103,41 +101,18 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 subscriptionId = subIdFromIntent,
                 nowMs = now
             )
-            InboundOutcome.FORWARD -> enqueue(
-                context = context,
-                grouped = grouped,
-                config = config,
-                subId = subIdFromIntent,
-                missedDao = missedDao,
-                dispatchDao = dispatchDao,
-                now = now
-            )
+            InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now)
         }
     }
 
-    private suspend fun enqueue(
+    private suspend fun captureFromInbox(
         context: Context,
-        grouped: Map<String, String>,
+        app: HisnApplication,
         config: ForwardingConfig,
-        subId: Int,
-        missedDao: MissedInboundDao,
-        dispatchDao: SmsDispatchDao,
         now: Long
     ) {
-        val written = InboundQueueWriter.write(
-            config = config,
-            messages = grouped.map { (sender, body) ->
-                InboundQueueWriter.InboundMessage(
-                    sender = sender,
-                    body = body,
-                    sourceSubscriptionId = subId
-                )
-            },
-            subId = subId,
-            dispatchDao = dispatchDao,
-            missedDao = missedDao,
-            nowMs = now
-        )
+        val written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+        SmsWatchdogJobService.schedule(context)
         if (written <= 0) return
 
         val startedFgs = SmsForwardService.startOrKick(context)

@@ -113,7 +113,14 @@ class DispatchQueueDatabaseTest {
         dao.insert(row("failed", createdAtMs = now - 900L, status = DispatchStatus.FAILED))
 
         val batch = dao.getActionableBatch(now)
-        assertEquals(listOf("pending", "retry-due", "deferred-due"), batch.map { it.dedupeHash })
+        assertEquals(listOf("pending"), batch.map { it.dedupeHash })
+        dao.updateStatus(batch.single().id, DispatchStatus.SENT, null, now)
+        val retry = dao.getActionableBatch(now).single()
+        assertEquals("retry-due", retry.dedupeHash)
+        dao.updateStatus(retry.id, DispatchStatus.SENT, null, now)
+        assertTrue(dao.getActionableBatch(now).isEmpty())
+        dao.insert(row("independent", createdAtMs = now, destinationId = "other"))
+        assertEquals(listOf("independent"), dao.getActionableBatch(now).map { it.dedupeHash })
     }
 
     @Test

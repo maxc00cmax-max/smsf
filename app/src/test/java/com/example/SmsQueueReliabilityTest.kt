@@ -58,6 +58,7 @@ class SmsQueueReliabilityTest {
         sendSubscriptionId = sendSubscriptionId,
         dedupeHash = hash,
         channel = DispatchChannelNames.SMS,
+        destinationId = "sms",
         status = status,
         createdAtMs = createdAtMs,
         updatedAtMs = createdAtMs
@@ -113,14 +114,14 @@ class SmsQueueReliabilityTest {
         val cutoff = RetentionPolicy.cutoffMs(now, RetentionPolicy.DEFAULT_RETENTION_DAYS)
 
         dao.insert(row("ancient", DispatchStatus.DELIVERED, createdAtMs = now - 40L * RetentionPolicy.DAY_MS))
-        assertEquals(1, dao.countRecentWithHash("ancient", DispatchChannelNames.SMS, sinceMs = 0L))
+        assertEquals(1, dao.countRecentWithHash("ancient", "sms", sinceMs = 0L))
 
         dao.deleteTerminalBefore(cutoff)
 
         assertEquals(
             "a pruned row must not keep blocking a message that arrives again",
             0,
-            dao.countRecentWithHash("ancient", DispatchChannelNames.SMS, sinceMs = 0L)
+            dao.countRecentWithHash("ancient", "sms", sinceMs = 0L)
         )
     }
 

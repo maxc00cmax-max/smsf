@@ -22,7 +22,7 @@ class SimSendTargetLabelTest {
     @Test
     fun theChosenSimIsNamedWithItsSlotAndCarrier() {
         assertEquals(
-            "سيتم الإرسال عبر: شريحة 1: Vodafone — VF EG",
+            "سيتم الإرسال عبر: شريحة 1: Vodafone / VF EG",
             SimSendTargetLabel.describe(preferredSubscriptionId = 3, activeSims = sims)
         )
     }

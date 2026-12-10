@@ -268,6 +268,7 @@ class SecurityRepository(
             targetVerified = targetVerified,
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
             destinations = destinations,
+            hasDestinationStore = true,
             telegramConnected = telegramReady || vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
             bodyRetentionDays = RetentionPolicy.normalizedDays(
                 vault.getInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.DEFAULT_RETENTION_DAYS)
@@ -297,11 +298,6 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TARGET_VERIFIED, config.targetVerified)
         vault.putString(KEY_CFG_CHANNEL_SELECTION, config.channelSelection.name)
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
-        // Only a list that was actually read and edited is written back; an empty one means the
-        // caller built the config from scratch, and saving it would wipe the shop's destinations.
-        if (config.destinations.isNotEmpty()) {
-            destinationStore.save(config.destinations)
-        }
         vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
 
@@ -338,11 +334,15 @@ class SecurityRepository(
         clockGuard.resetAnchor()
     }
 
-    /** How far the inbox catch-up has read. Zero means it has never run. */
-    fun inboxWatermarkMs(): Long = vault.getLong(KEY_INBOX_WATERMARK_MS, 0L)
+    /** A single encrypted value keeps both cursor fields together across process restarts. */
+    fun inboxWatermarkMs(): Long = vault.getString(INBOX_POSITION_PREF)?.substringBefore(':')?.toLongOrNull()
+        ?: vault.getLong(KEY_INBOX_WATERMARK_MS, 0L)
 
-    fun saveInboxWatermarkMs(value: Long) {
-        vault.putLong(KEY_INBOX_WATERMARK_MS, value)
+    fun inboxWatermarkId(): Long = vault.getString(INBOX_POSITION_PREF)?.substringAfter(':')?.toLongOrNull()
+        ?: Long.MAX_VALUE
+
+    fun saveInboxPosition(date: Long, id: Long) {
+        vault.putString(INBOX_POSITION_PREF, "$date:$id")
     }
 
     /** The licence issue the admin asked for and has not had answered yet, if any. */
@@ -459,6 +459,7 @@ class SecurityRepository(
         private const val KEY_HB_LAST_STATUS = "hb_last_status"
         private const val KEY_HB_FAILURES = "hb_failures"
         private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
+        private const val INBOX_POSITION_PREF = "sms_inbox_pos"
         private const val KEY_INBOX_WATERMARK_MS = "inbox_catch_up_watermark_ms"
     }
 }

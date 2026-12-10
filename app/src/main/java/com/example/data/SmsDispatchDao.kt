@@ -23,10 +23,16 @@ interface SmsDispatchDao {
 
     @Query(
         """
-        SELECT * FROM sms_dispatches 
-        WHERE status = 'PENDING' 
-           OR (status IN ('RETRY_SCHEDULED', 'DEFERRED') AND nextRetryAtMs <= :nowMs)
-        ORDER BY createdAtMs ASC
+        SELECT q.* FROM sms_dispatches q
+        WHERE (q.status = 'PENDING'
+           OR (q.status IN ('RETRY_SCHEDULED', 'DEFERRED') AND q.nextRetryAtMs <= :nowMs))
+          AND NOT EXISTS (
+            SELECT 1 FROM sms_dispatches older
+            WHERE older.destinationId = q.destinationId AND older.channel = q.channel
+              AND (older.createdAtMs < q.createdAtMs OR (older.createdAtMs = q.createdAtMs AND older.id < q.id))
+              AND older.status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED')
+          )
+        ORDER BY q.createdAtMs ASC, q.id ASC
         LIMIT 20
         """
     )
@@ -80,7 +86,12 @@ interface SmsDispatchDao {
         nowMs: Long
     )
 
-    @Query("UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs WHERE id = :id")
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs
+        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED')
+        """
+    )
     suspend fun resetForManualRetry(id: Long, nowMs: Long)
 
     /**
@@ -114,6 +125,6 @@ interface SmsDispatchDao {
     )
     suspend fun deleteTerminalBefore(cutoffMs: Long): Int
 
-    @Query("DELETE FROM sms_dispatches")
+    @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')")
     suspend fun clearAll()
 }

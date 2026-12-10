@@ -8,13 +8,16 @@ package com.example.sms
  */
 object SimSendTargetLabel {
 
-    const val AUTOMATIC = "سيتم الإرسال عبر: الشريحة الافتراضية للهاتف (تلقائي)"
-    const val MISSING = "الشريحة المختارة غير موجودة الآن، سيُستخدم الافتراضي"
+    const val AUTOMATIC = "اختر شريحة الإرسال عند وجود أكثر من شريحة."
+    const val MISSING = "شريحة الإرسال المختارة غير متاحة. لن يُستخدم بديل."
 
     fun describe(preferredSubscriptionId: Int, activeSims: List<SimSlotInfo>): String {
-        if (preferredSubscriptionId <= 0) return AUTOMATIC
-        val sim = activeSims.firstOrNull { it.subscriptionId == preferredSubscriptionId } ?: return MISSING
-        val carrier = sim.carrierName.trim().takeIf { it.isNotEmpty() }?.let { " — $it" }.orEmpty()
+        val sim = if (preferredSubscriptionId <= 0) {
+            activeSims.singleOrNull() ?: return if (activeSims.isEmpty()) MISSING else AUTOMATIC
+        } else {
+            activeSims.firstOrNull { it.subscriptionId == preferredSubscriptionId } ?: return MISSING
+        }
+        val carrier = sim.carrierName.trim().takeIf { it.isNotEmpty() }?.let { " / $it" }.orEmpty()
         return "سيتم الإرسال عبر: شريحة ${sim.slotIndex}: ${sim.displayName}$carrier"
     }
 }

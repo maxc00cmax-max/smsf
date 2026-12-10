@@ -1,7 +1,6 @@
 package com.example
 
 import com.example.data.ChannelSelection
-import com.example.data.DestinationKind
 import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -10,7 +9,9 @@ import com.example.data.MissedInboundEntity
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.ChannelSendResult
 import com.example.sms.InboundQueueWriter
+import com.example.sms.TelegramDestinationDispatch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -79,7 +80,7 @@ class DispatchFanOutTest {
     }
 
     private val now = 1_700_000_000_000L
-    private val message = InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه")
+    private val message = InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه", providerIdentity = "inbox:3511")
 
     private val ownerBot = DispatchDestination.telegram(botToken = "1:owner", chatId = "111", label = "بوت المالك")
     private val shopBot = DispatchDestination.telegram(botToken = "2:shop", chatId = "222", label = "بوت المحل")
@@ -108,7 +109,7 @@ class DispatchFanOutTest {
 
         assertEquals(3, written)
         assertEquals(
-            setOf("tg-111", "tg-222", "sms"),
+            setOf("tg-1-111", "tg-2-222", "sms"),
             dao.rows.map { it.destinationId }.toSet()
         )
         assertEquals(
@@ -128,7 +129,7 @@ class DispatchFanOutTest {
         val dao = QueueDao()
         write(dao, MissedDao(), config(listOf(ownerBot, shopBot.copy(enabled = false), smsNumber)))
 
-        assertEquals(setOf("tg-111", "sms"), dao.rows.map { it.destinationId }.toSet())
+        assertEquals(setOf("tg-1-111", "sms"), dao.rows.map { it.destinationId }.toSet())
     }
 
     @Test
@@ -145,34 +146,41 @@ class DispatchFanOutTest {
     }
 
     @Test
-    fun aDestinationAddedLaterGetsTheNextMessageAndOnlyIt() {
+    fun replayingTheSameIdentityAWeekLaterDoesNotRequeueTheFirstDestination() {
         // Fan-out is idempotent per destination: a destination that has the message is skipped,
         // and one that does not yet have it is not, so retrying never doubles up anywhere.
         val dao = QueueDao()
         val missed = MissedDao()
         write(dao, missed, config(listOf(ownerBot)))
 
-        val added = write(dao, missed, config(listOf(ownerBot, shopBot)), nowMs = now + 60_000L)
+        val added = write(dao, missed, config(listOf(ownerBot, shopBot)), nowMs = now + 7 * 86_400_000L)
 
         assertEquals(1, added)
-        assertEquals(1, dao.rows.count { it.destinationId == "tg-111" })
-        assertEquals(1, dao.rows.count { it.destinationId == "tg-222" })
+        assertEquals(1, dao.rows.count { it.destinationId == "tg-1-111" })
+        assertEquals(1, dao.rows.count { it.destinationId == "tg-2-222" })
     }
 
     @Test
-    fun aPhoneWithoutAListStillFansOutToItsSingleNumberAndSingleBot() {
-        val targets = InboundQueueWriter.targetsFor(
-            ForwardingConfig(
-                channelSelection = ChannelSelection.BOTH,
-                targetPhoneNumber = "01012345678",
-                targetVerified = true
-            )
-        )
+    fun anotherProviderRowWithTheSameTextIsASeparateMessage() = runBlocking {
+        val dao = QueueDao()
+        val miss = MissedDao()
+        val cfg = config(listOf(ownerBot))
+        InboundQueueWriter.write(cfg, listOf(message), 1, dao, miss, now)
+        InboundQueueWriter.write(cfg, listOf(message.copy(providerIdentity = "inbox:another")), 1, dao, miss, now)
+        assertEquals(2, dao.rows.size)
+    }
 
-        assertEquals(listOf("sms", InboundQueueWriter.LEGACY_TELEGRAM_ID), targets.map { it.id })
-        assertEquals(
-            listOf(DestinationKind.SMS, DestinationKind.TELEGRAM),
-            targets.map { it.kind }
-        )
+    @Test
+    fun removingTheQueuedDestinationDoesNotSendToTheRemainingBot() = runBlocking {
+        val dao = QueueDao()
+        write(dao, MissedDao(), config(listOf(ownerBot)))
+        val row = dao.rows.single()
+        val addresses = mutableListOf<String>()
+        val result = TelegramDestinationDispatch.send(row, config(listOf(shopBot))) { credentials ->
+            addresses += credentials.chatId
+            ChannelSendResult.Accepted
+        }
+        assertEquals(ChannelSendResult.Rejected("destination_unavailable"), result)
+        assertTrue(addresses.isEmpty())
     }
 }

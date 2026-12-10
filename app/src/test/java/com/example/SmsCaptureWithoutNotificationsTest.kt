@@ -97,6 +97,7 @@ class SmsCaptureWithoutNotificationsTest {
         smsRuleVerified = true,
         targetPhoneNumber = "01012345678",
         targetVerified = true,
+        destinations = listOf(com.example.data.DispatchDestination.sms("01012345678")),
         channelSelection = com.example.data.ChannelSelection.SMS_ONLY,
         isForwardingEnabled = true
     )
@@ -132,7 +133,7 @@ class SmsCaptureWithoutNotificationsTest {
             InboundQueueWriter.write(
                 config = config,
                 messages = listOf(
-                    InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه من 01012345678")
+                    InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه من 01012345678", providerIdentity = "inbox:5659")
                 ),
                 subId = 1,
                 dispatchDao = dao,
@@ -158,13 +159,15 @@ class SmsCaptureWithoutNotificationsTest {
     fun theSameMessageReachesTelegramTooWhenBothChannelsAreOn() {
         val config = configuredForSms().copy(
             channelSelection = com.example.data.ChannelSelection.BOTH,
-            telegramConnected = true
+            telegramConnected = true,
+            destinations = configuredForSms().destinations +
+                com.example.data.DispatchDestination.telegram("42:example", "100")
         )
         val dao = RecordingDispatchDao()
         val written = runBlocking {
             InboundQueueWriter.write(
                 config = config,
-                messages = listOf(InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه")),
+                messages = listOf(InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام 250 جنيه", providerIdentity = "inbox:6934")),
                 subId = 1,
                 dispatchDao = dao,
                 missedDao = RecordingMissedDao(),
