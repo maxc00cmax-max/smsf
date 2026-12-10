@@ -28,7 +28,9 @@ data class PendingLicenseRequest(
         if (deviceBound) "1" else "0",
         durationDays.toString(),
         createdAtMs.toString(),
-        label.replace('|', ' ')
+        // The label is last and decode splits with a limit, so a label that contains the
+        // delimiter still round-trips exactly.
+        label
     ).joinToString("|")
 
     companion object {
