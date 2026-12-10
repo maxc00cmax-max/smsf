@@ -148,6 +148,26 @@ Once protection is in force, the next step is to require a pull request on
 can push: it turns "the tests passed" into "someone else read the change and the
 tests passed". A single owner pushing directly does not need it yet.
 
+## Dependency advisories
+
+`npm audit` in `functions/` reports eight moderate advisories with one root
+cause: `uuid < 11.1.1`, reached through `teeny-request` -> `retry-request` ->
+`google-gax` -> `@google-cloud/firestore` and `@google-cloud/storage` ->
+`firebase-admin`. The advisory is a missing buffer bounds check in the v3, v5 and
+v6 UUID generators when the caller supplies its own buffer. The Firebase SDKs do
+not.
+
+The gate fails on high and critical only, so this does not block CI, and `npm
+audit fix` reports zero packages changed: the only fix on offer is a semver
+major. Clearing it means `firebase-admin` 14, whose release notes list dropping
+support for Node.js 18 and 20, so it also means moving the functions runtime to
+Node 22 in `functions/package.json` and in the deploy configuration. That is a
+deploy-time change, not a lockfile bump, so it is parked until the Firebase
+deploy happens and is tracked there. `firebase-functions` 7 is the same story.
+
+Revisit this section when the runtime moves to Node 22: at that point the bump
+should be done in one commit and this section deleted.
+
 ## Known gaps
 
 - Instrumented tests (`app/src/androidTest`) run in the `android-instrumented`

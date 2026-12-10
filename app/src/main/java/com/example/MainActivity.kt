@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
                         onDismissSettingsDiagnostic = viewModel::clearSettingsDiagnostic,
                         onRetryDispatch = viewModel::retryDispatch,
                         onClearHistory = viewModel::clearDispatchHistory,
+                        onClearMissed = viewModel::clearMissedInbound,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
                         onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
                         onBannerShown = viewModel::clearBanner
