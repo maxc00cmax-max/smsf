@@ -79,7 +79,6 @@ class MainActivity : ComponentActivity() {
                         onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
                         onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,
                         onAttachBotToLicense = viewModel::attachTelegramBotToLicenseAsAdmin,
-                        onSaveCloudBackendUrl = viewModel::saveCloudBackendUrl,
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
