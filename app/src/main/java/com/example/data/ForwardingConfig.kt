@@ -111,6 +111,9 @@ sealed interface LicenseSessionState {
         val token: String,
         val issuedAtMs: Long,
         val expiresAtMs: Long,
-        val isDeviceBound: Boolean
+        val isDeviceBound: Boolean,
+        // True when the build has the licence gate switched off. Nothing is signed, nothing is
+        // sent to the server, and the heartbeat must not run: there is no licence to check.
+        val isUngated: Boolean = false
     ) : LicenseSessionState
 }

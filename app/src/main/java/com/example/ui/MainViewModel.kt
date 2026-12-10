@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.ChannelSelection
@@ -140,6 +141,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _uiState = MutableStateFlow(
         MainUiState(
+            // The ungated build opens on the settings dashboard: there is no token to ask for, so
+            // it must not flash the activation screen while the first refresh runs.
+            currentScreen = if (BuildConfig.LICENSE_GATE_ENABLED) AppScreen.ACTIVATION else AppScreen.USER_DASHBOARD,
             supportConfig = cloudRepo.getCachedSupportConfig(),
             cloudBackendUrl = securityRepo.getCloudBackendUrl(),
             isServerConfigured = cloudRepo.isServerConfigured(),

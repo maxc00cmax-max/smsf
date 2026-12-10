@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationFormatMode
@@ -176,13 +177,17 @@ fun UserDashboardScreen(
                             ) {
                                 Icon(Icons.Filled.Refresh, "تحديث", tint = TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                            IconButton(
-                                onClick = onLockApp,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("lock_app_button")
-                            ) {
-                                Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                            // Nothing to lock in the ungated build, and tapping it would land on a
+                            // screen that asks for a token, which that build must never do.
+                            if (BuildConfig.LICENSE_GATE_ENABLED) {
+                                IconButton(
+                                    onClick = onLockApp,
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .testTag("lock_app_button")
+                                ) {
+                                    Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                }
                             }
                         }
                     }

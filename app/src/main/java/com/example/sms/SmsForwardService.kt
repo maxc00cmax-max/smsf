@@ -133,6 +133,7 @@ class SmsForwardService : Service() {
         license: LicenseSessionState.ActiveUser,
         nowMs: Long
     ) {
+        if (license.isUngated) return
         if (!repo.isCloudBackendConfigured()) return
         val state = repo.getHeartbeatState()
         if (!LicenseHeartbeatPolicy.isDue(state, nowMs, jitteredIntervalMs(state))) return

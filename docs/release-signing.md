@@ -77,3 +77,21 @@ Rotating means: generate the keystore, `tools vault update` the vault entry with
 the new password, replace the three repository secrets, update the fingerprint in
 `.github/workflows/release.yml` and this document, and run the release workflow
 once to prove the new signature.
+
+## Two variants of the release build
+
+The release workflow takes a `license_gate` input:
+
+* `on` (default) is the normal build. A licence token is required to use the app, and the
+  admin panel opens with the Master Admin Token.
+* `off` builds the ungated variant and names the file `app-release-nogate.apk`. There is no
+  activation screen, no token prompt, and the settings dashboard opens straight away. The
+  licence code is still compiled in and still works; it is simply not required.
+
+Both are signed with the same release key, so either installs over the other. Switching back to
+the gated build is a rebuild with the input set to `on`, not a revert: nothing in the licensing
+path was removed to make the ungated variant.
+
+The switch is one Gradle property, `-PlicenseGate=false`, which becomes
+`BuildConfig.LICENSE_GATE_ENABLED`. `SecurityRepository.evaluateActiveLicense` reads it in one
+place, which is why every service, receiver and screen follows it without further changes.

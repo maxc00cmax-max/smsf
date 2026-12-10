@@ -219,4 +219,11 @@ class CloudAndDiagnosticsUnitTest {
         assertFalse(verified)
         assertEquals(DiagnosticLevel.FAILED, diag.level)
     }
+
+    @Test
+    fun `a normal build keeps the licence gate on`() {
+        // The ungated variant exists for one shop's pilot, built with -PlicenseGate=false. A
+        // normal release must never ship without the gate, so this fails if the default flips.
+        assertTrue(com.example.BuildConfig.LICENSE_GATE_ENABLED)
+    }
 }

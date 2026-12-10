@@ -39,6 +39,17 @@ class SecurityRepository(
     val deviceId: String by lazy { DeviceFingerprintProvider.getDeviceId(context) }
 
     fun evaluateActiveLicense(): LicenseSessionState {
+        // The ungated build: no token, no clock anchor, no server. The licence code below is
+        // untouched and still runs in every other build; this is the one switch.
+        if (!BuildConfig.LICENSE_GATE_ENABLED) {
+            return LicenseSessionState.ActiveUser(
+                token = "",
+                issuedAtMs = 0L,
+                expiresAtMs = Long.MAX_VALUE,
+                isDeviceBound = false,
+                isUngated = true
+            )
+        }
         val clockStatus = clockGuard.checkAndAdvanceClock()
         if (clockStatus is ClockStatus.Tampered) {
             return LicenseSessionState.ClockTampered
