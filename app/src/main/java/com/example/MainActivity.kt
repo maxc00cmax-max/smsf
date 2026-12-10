@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
                         onDestinationCommand = viewModel::handleDestinationCommand,
                         onSetNotificationCapture = viewModel::setNotificationCaptureEnabled,
                         onSetSmsCapture = viewModel::setSmsCaptureEnabled,
+                        onSetReceiveSubscriptionId = viewModel::setReceiveSubscriptionId,
                         onConnectTelegram = viewModel::connectTelegram,
                         onConnectTelegramDirect = viewModel::connectTelegramDirect,
                         onTestTelegram = viewModel::testTelegramChannelNow,

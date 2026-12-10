@@ -58,6 +58,8 @@ data class ForwardingConfig(
 
     val targetPhoneNumber: String = "",
     val preferredSubscriptionId: Int = -1,
+    /** -1 keeps the whole inbox; a specific choice never falls back to a different SIM. */
+    val receiveSubscriptionId: Int = -1,
     val includeSenderHeader: Boolean = true,
     val targetVerified: Boolean = false,
 

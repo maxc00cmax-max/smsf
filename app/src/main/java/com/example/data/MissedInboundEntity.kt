@@ -19,6 +19,8 @@ object MissedReason {
 
     /** The message arrived fine and the app was working: it simply does not match the shop's rule. */
     const val FILTERED = "FILTERED"
+    const val RECEIVE_SIM_FILTERED = "RECEIVE_SIM_FILTERED"
+    const val RECEIVE_SIM_UNKNOWN = "RECEIVE_SIM_UNKNOWN"
 
     /** The sender is the shop's own destination number, so forwarding it would be a loop. */
     const val OWN_NUMBER = "OWN_NUMBER"
@@ -29,6 +31,8 @@ object MissedReason {
         NOT_CONFIGURED -> "قاعدة التوجيه أو رقم الهدف غير جاهز"
         VAULT_UNAVAILABLE -> "تعذر فتح خزنة الإعدادات"
         FILTERED -> "لم يطابق قاعدة المرسل أو الكلمة المفتاحية"
+        RECEIVE_SIM_FILTERED -> "استُبعدت: وصلت على شريحة غير المختارة للاستقبال"
+        RECEIVE_SIM_UNKNOWN -> "استُبعدت: تعذر تحديد شريحة استقبال الرسالة"
         OWN_NUMBER -> "مرسل من رقمك المستهدف نفسه"
         else -> "سبب غير معروف"
     }

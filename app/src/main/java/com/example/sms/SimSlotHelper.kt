@@ -36,19 +36,13 @@ object SimSlotHelper {
 
     @Suppress("DEPRECATION")
     fun resolveSmsManager(context: Context, preferredSubscriptionId: Int): SmsManager {
-        if (preferredSubscriptionId > 0) {
-            return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val base = context.getSystemService(SmsManager::class.java)
-                base?.createForSubscriptionId(preferredSubscriptionId)
-                    ?: SmsManager.getSmsManagerForSubscriptionId(preferredSubscriptionId)
-            } else {
-                SmsManager.getSmsManagerForSubscriptionId(preferredSubscriptionId)
-            }
-        }
+        require(preferredSubscriptionId >= 0)
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            context.getSystemService(SmsManager::class.java) ?: SmsManager.getDefault()
+            val base = context.getSystemService(SmsManager::class.java)
+            base?.createForSubscriptionId(preferredSubscriptionId)
+                ?: SmsManager.getSmsManagerForSubscriptionId(preferredSubscriptionId)
         } else {
-            SmsManager.getDefault()
+            SmsManager.getSmsManagerForSubscriptionId(preferredSubscriptionId)
         }
     }
 }

@@ -93,6 +93,7 @@ import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
+import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SettingsChangeDiagnostic
 import com.example.sms.SimSendTargetLabel
 import com.example.sms.SimTestState
@@ -120,6 +121,7 @@ fun LazyListScope.userSettingsSections(
     onLoadInstalledApps: () -> Unit,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
+    onSetReceiveSubscriptionId: (Int) -> Unit,
     onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
@@ -145,7 +147,9 @@ fun LazyListScope.userSettingsSections(
         CompactSmsRuleCard(
             state = state,
             onAnalyzeSection = onAnalyzeSection,
-            onSaveAndTestSmsRule = onSaveAndTestSmsRule
+            onSaveAndTestSmsRule = onSaveAndTestSmsRule,
+            onSetReceiveSubscriptionId = onSetReceiveSubscriptionId,
+            onRefreshPermissions = onRefreshPermissions
         )
     }
 
@@ -562,10 +566,41 @@ private fun CompactPermissionsCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
+internal fun IncomingSimSelector(state: MainUiState, onSelect: (Int) -> Unit, onRefreshPermissions: () -> Unit) {
+    val selected = state.forwardingConfig.receiveSubscriptionId
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        onRefreshPermissions()
+    }
+    Text("شريحة الاستقبال", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+    Text(
+        ReceiveSimPolicy.describe(selected, state.activeSims),
+        style = MaterialTheme.typography.bodySmall,
+        color = TextSecondary,
+        modifier = Modifier.testTag("incoming_sim_active_choice")
+    )
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        CompactModeChip("كل الشرائح", selected == ReceiveSimPolicy.ALL) { onSelect(ReceiveSimPolicy.ALL) }
+        state.activeSims.forEach { sim ->
+            CompactModeChip("شريحة ${sim.slotIndex}: ${sim.displayName}", selected == sim.subscriptionId) {
+                onSelect(sim.subscriptionId)
+            }
+        }
+    }
+    if (!state.permissions.readPhoneState) {
+        TextButton(onClick = { permissionLauncher.launch(android.Manifest.permission.READ_PHONE_STATE) }) {
+            Text("منح إذن عرض الشرائح", color = EmeraldBright)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun CompactSmsRuleCard(
     state: MainUiState,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
-    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit
+    onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
+    onSetReceiveSubscriptionId: (Int) -> Unit,
+    onRefreshPermissions: () -> Unit
 ) {
     val cfg = state.forwardingConfig
     var smsEnabled by rememberSaveable(cfg.smsForwardingEnabled) { mutableStateOf(cfg.smsForwardingEnabled) }
@@ -602,6 +637,7 @@ private fun CompactSmsRuleCard(
             }
 
             if (smsEnabled) {
+                IncomingSimSelector(state, onSetReceiveSubscriptionId, onRefreshPermissions)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     CompactModeChip("المرسل", selectedMode == SectionMatchMode.SENDER_ONLY) { selectedMode = SectionMatchMode.SENDER_ONLY }
                     CompactModeChip("المرسل/النص", selectedMode == SectionMatchMode.SENDER_OR_BODY) { selectedMode = SectionMatchMode.SENDER_OR_BODY }

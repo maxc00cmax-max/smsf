@@ -125,6 +125,38 @@ class SmsInboundWriterTest {
     }
 
     @Test
+    fun selectedIncomingSimAndSenderBothHaveToMatch() {
+        val dispatchDao = InMemoryDispatchDao()
+        val missedDao = InMemoryMissedDao()
+        val incoming = listOf(
+            InboundQueueWriter.InboundMessage("VF-Cash", "correct", 0, "inbox:1"),
+            InboundQueueWriter.InboundMessage("VF-Cash", "wrong SIM", 3, "inbox:2"),
+            InboundQueueWriter.InboundMessage("VF-Cash", "another from wrong SIM", 3, "inbox:3"),
+            InboundQueueWriter.InboundMessage("VF-Cash", "unknown SIM", -1, "inbox:4"),
+            InboundQueueWriter.InboundMessage("other", "selected SIM but wrong sender", 0, "inbox:5")
+        )
+        val written = write(dispatchDao, missedDao, config(sendSubId = 1).copy(receiveSubscriptionId = 0), incoming, subId = -1)
+        assertEquals(1, written)
+        assertEquals("correct", dispatchDao.rows.single().messageBody)
+        assertEquals(0, dispatchDao.rows.single().subscriptionId)
+        assertEquals(1, dispatchDao.rows.single().sendSubscriptionId)
+        assertEquals(listOf(MissedReason.RECEIVE_SIM_FILTERED, MissedReason.RECEIVE_SIM_FILTERED,
+            MissedReason.RECEIVE_SIM_UNKNOWN, MissedReason.FILTERED), missedDao.rows.map { it.reason })
+    }
+
+    @Test
+    fun defaultKeepsBothSimsAndUnknownReceivingSim() {
+        val dispatchDao = InMemoryDispatchDao()
+        val missedDao = InMemoryMissedDao()
+        val incoming = listOf(0, 3, -1).map {
+            InboundQueueWriter.InboundMessage("VF-Cash", "message $it", it, "inbox:$it")
+        }
+        assertEquals(3, write(dispatchDao, missedDao, config(), incoming, subId = -1))
+        assertEquals(listOf(0, 3, -1), dispatchDao.rows.map { it.subscriptionId })
+        assertTrue(missedDao.rows.isEmpty())
+    }
+
+    @Test
     fun theSameMessageWrittenTwiceAtOnceIsQueuedOnce() {
         // The broadcast and the catch-up can fire in the same instant. Both used to check the
         // queue, both found it empty, both inserted: one message, two forwards.

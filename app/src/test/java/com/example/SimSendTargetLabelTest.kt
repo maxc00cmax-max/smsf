@@ -37,7 +37,12 @@ class SimSendTargetLabelTest {
     @Test
     fun automaticSaysSo() {
         assertEquals(SimSendTargetLabel.AUTOMATIC, SimSendTargetLabel.describe(-1, sims))
-        assertEquals(SimSendTargetLabel.AUTOMATIC, SimSendTargetLabel.describe(0, sims))
+        assertEquals(SimSendTargetLabel.MISSING, SimSendTargetLabel.describe(0, sims))
+        assertEquals(null, SimSendTargetLabel.resolve(-1, sims))
+        val first = sims.first().copy(subscriptionId = 0)
+        assertEquals(first, SimSendTargetLabel.resolve(0, listOf(first, sims.last())))
+        assertEquals(first, SimSendTargetLabel.resolve(-1, listOf(first)))
+        assertEquals(null, SimSendTargetLabel.resolve(0, listOf(sims.last())))
     }
 
     @Test

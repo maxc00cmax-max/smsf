@@ -39,6 +39,7 @@ import com.example.sms.OemBackgroundGuide
 import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
 import com.example.sms.PermissionsSnapshot
+import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SectionAnalysisResult
 import com.example.sms.SettingsAnalyzer
 import com.example.sms.SettingsChangeDiagnostic
@@ -1214,6 +1215,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** The SMS capture switch on the capability card. */
     fun setSmsCaptureEnabled(enabled: Boolean) {
         updateConfig { it.copy(smsForwardingEnabled = enabled) }
+    }
+
+    fun setReceiveSubscriptionId(subscriptionId: Int) {
+        viewModelScope.launch {
+            val (persisted, activeSims) = withContext(Dispatchers.IO) {
+                val sims = SimSlotHelper.getActiveSims(app)
+                if (subscriptionId == ReceiveSimPolicy.ALL || sims.any { it.subscriptionId == subscriptionId }) {
+                    securityRepo.saveReceiveSubscriptionId(subscriptionId)
+                }
+                securityRepo.getForwardingConfig() to sims
+            }
+            _uiState.update { it.copy(forwardingConfig = persisted, activeSims = activeSims) }
+        }
     }
 
     private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {

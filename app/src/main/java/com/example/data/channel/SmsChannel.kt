@@ -11,6 +11,7 @@ import android.net.Uri
 import com.example.R
 import com.example.data.ForwardedText
 import com.example.data.SmsDispatchEntity
+import com.example.sms.SimSendTargetLabel
 import com.example.sms.SimSlotHelper
 import com.example.sms.SmsFailureNotifier
 import com.example.sms.SmsStatusReceiver
@@ -38,11 +39,8 @@ class SmsChannel(
         // sending. Sending on the receiving SIM was the bug this fixes, so only the send choice is
         // read here.
         val activeSims = SimSlotHelper.getActiveSims(context)
-        val subId = if (item.sendSubscriptionId > 0) item.sendSubscriptionId else activeSims.singleOrNull()?.subscriptionId
+        val subId = SimSendTargetLabel.resolve(item.sendSubscriptionId, activeSims)?.subscriptionId
             ?: return ChannelSendResult.Rejected("sim_unavailable")
-        if (subId < 0 || activeSims.none { it.subscriptionId == subId }) {
-            return ChannelSendResult.Rejected("sim_unavailable")
-        }
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
 
         val bodyToSend = when {

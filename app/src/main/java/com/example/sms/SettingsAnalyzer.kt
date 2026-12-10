@@ -219,19 +219,14 @@ object SettingsAnalyzer {
             )
         }
 
-        if (permissions.readPhoneState && activeSims.isEmpty()) {
+        val sim = SimSendTargetLabel.resolve(requestedSubId, activeSims)
+        if (!permissions.readPhoneState || sim == null) {
+            val reason = if (!permissions.readPhoneState) "امنح إذن عرض الشرائح أولاً."
+            else SimSendTargetLabel.describe(requestedSubId, activeSims)
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الرقم والشريحة",
                 level = DiagnosticLevel.FAILED,
-                summaryArabic = "فشل الاختبار: لا توجد شريحة SIM نشطة بالهاتف."
-            )
-        }
-
-        if (requestedSubId > 0 && activeSims.isNotEmpty() && activeSims.none { it.subscriptionId == requestedSubId }) {
-            return false to SettingsChangeDiagnostic(
-                actionTitle = "فحص الرقم والشريحة",
-                level = DiagnosticLevel.FAILED,
-                summaryArabic = "فشل الاختبار: الشريحة المختارة غير متاحة الآن."
+                summaryArabic = reason
             )
         }
 
@@ -246,13 +241,7 @@ object SettingsAnalyzer {
             )
         }
 
-        val simDesc = if (requestedSubId <= 0) {
-            "تلقائي"
-        } else {
-            activeSims.firstOrNull { it.subscriptionId == requestedSubId }
-                ?.let { "SIM ${it.slotIndex} (${it.displayName})" }
-                ?: "SIM #$requestedSubId"
-        }
+        val simDesc = "شريحة ${sim.slotIndex} (${sim.displayName})"
 
         return true to SettingsChangeDiagnostic(
             actionTitle = "فحص الرقم والشريحة",

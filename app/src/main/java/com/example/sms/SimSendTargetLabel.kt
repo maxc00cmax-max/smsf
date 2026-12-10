@@ -11,12 +11,13 @@ object SimSendTargetLabel {
     const val AUTOMATIC = "اختر شريحة الإرسال عند وجود أكثر من شريحة."
     const val MISSING = "شريحة الإرسال المختارة غير متاحة. لن يُستخدم بديل."
 
+    fun resolve(preferredSubscriptionId: Int, activeSims: List<SimSlotInfo>): SimSlotInfo? =
+        if (preferredSubscriptionId < 0) activeSims.singleOrNull()
+        else activeSims.firstOrNull { it.subscriptionId == preferredSubscriptionId }
+
     fun describe(preferredSubscriptionId: Int, activeSims: List<SimSlotInfo>): String {
-        val sim = if (preferredSubscriptionId <= 0) {
-            activeSims.singleOrNull() ?: return if (activeSims.isEmpty()) MISSING else AUTOMATIC
-        } else {
-            activeSims.firstOrNull { it.subscriptionId == preferredSubscriptionId } ?: return MISSING
-        }
+        val sim = resolve(preferredSubscriptionId, activeSims)
+            ?: return if (preferredSubscriptionId < 0 && activeSims.size > 1) AUTOMATIC else MISSING
         val carrier = sim.carrierName.trim().takeIf { it.isNotEmpty() }?.let { " / $it" }.orEmpty()
         return "سيتم الإرسال عبر: شريحة ${sim.slotIndex}: ${sim.displayName}$carrier"
     }

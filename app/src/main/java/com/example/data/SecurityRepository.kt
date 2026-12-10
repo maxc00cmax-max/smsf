@@ -264,6 +264,7 @@ class SecurityRepository(
             notificationRuleVerified = notifVerified,
             targetPhoneNumber = phone,
             preferredSubscriptionId = subId,
+            receiveSubscriptionId = vault.getInt(KEY_CFG_RECEIVE_SUB_ID, -1),
             includeSenderHeader = includeHeader,
             targetVerified = targetVerified,
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
@@ -275,6 +276,10 @@ class SecurityRepository(
             ),
             isForwardingEnabled = enabled
         )
+    }
+
+    fun saveReceiveSubscriptionId(subscriptionId: Int) {
+        vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
     }
 
     fun saveForwardingConfig(config: ForwardingConfig) {
@@ -447,6 +452,7 @@ class SecurityRepository(
 
         private const val KEY_CFG_PHONE = "cfg_target_phone"
         private const val KEY_CFG_SUB_ID = "cfg_sub_id"
+        private const val KEY_CFG_RECEIVE_SUB_ID = "cfg_receive_sub_id"
         private const val KEY_CFG_ENABLED = "cfg_enabled"
         private const val KEY_CFG_HEADER = "cfg_header"
         private const val KEY_CFG_TARGET_VERIFIED = "cfg_target_verified"

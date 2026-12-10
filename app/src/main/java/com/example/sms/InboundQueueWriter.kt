@@ -71,6 +71,13 @@ object InboundQueueWriter {
             if (fullBody.isBlank()) continue
             val sourceSubId = message.sourceSubscriptionId.takeIf { it >= 0 } ?: subId
 
+            val simReason = ReceiveSimPolicy.skipReason(config.receiveSubscriptionId, sourceSubId)
+            if (simReason != null) {
+                missedDao.insert(MissedInboundEntity(sender = sender.ifBlank { "غير معروف" }, reason = simReason,
+                    subscriptionId = sourceSubId, createdAtMs = nowMs))
+                continue
+            }
+
             if (SectionMatcher.isSamePhoneNumber(sender, config.targetPhoneNumber)) {
                 recordSkipped(missedDao, sender, MissedReason.OWN_NUMBER, sourceSubId, nowMs)
                 continue
