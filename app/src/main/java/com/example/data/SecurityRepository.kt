@@ -287,6 +287,15 @@ class SecurityRepository(
         NotificationCapturePolicy.save(context, config.notificationForwardingEnabled, config.notificationPackages)
     }
 
+    /**
+     * Restarts the clock anchor after the device clock was set wrong. Only reachable from an admin
+     * session: it is the one way out of a forward clock jump, which the automatic recovery cannot
+     * undo.
+     */
+    fun resetClockAnchor() {
+        clockGuard.resetAnchor()
+    }
+
     /** The licence issue the admin asked for and has not had answered yet, if any. */
     fun pendingLicenseRequest(): PendingLicenseRequest? =
         PendingLicenseRequest.decode(vault.getString(KEY_PENDING_LICENSE_REQUEST))

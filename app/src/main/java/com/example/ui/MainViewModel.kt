@@ -957,6 +957,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return session
     }
 
+    fun resetClockAnchorAsAdmin() {
+        if (requireAdminSession() == null) return
+        securityRepo.resetClockAnchor()
+        refreshSystemState()
+        _uiState.update {
+            it.copy(statusBannerMessage = "تمت إعادة ضبط مرساة الساعة — أعد تشغيل التحويل")
+        }
+    }
+
     fun setScreenCaptureProtection(enabled: Boolean) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { securityRepo.setScreenCaptureProtectionOverride(enabled) }

@@ -127,6 +127,7 @@ fun AdminDashboardScreen(
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
+    onResetClockAnchor: () -> Unit,
     onOpenUserPreview: () -> Unit,
     onLogout: () -> Unit,
     onBannerShown: () -> Unit
@@ -292,7 +293,8 @@ fun AdminDashboardScreen(
                         onSaveCloudBackendUrl = onSaveCloudBackendUrl,
                         onSaveSupportConfig = onSaveSupportConfig,
                         onRefreshAudit = onRefreshAudit,
-                        onToggleScreenProtection = onToggleScreenProtection
+                        onToggleScreenProtection = onToggleScreenProtection,
+                        onResetClockAnchor = onResetClockAnchor
                     )
                 }
             }

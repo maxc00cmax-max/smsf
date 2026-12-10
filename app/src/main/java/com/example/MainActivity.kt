@@ -80,6 +80,7 @@ class MainActivity : ComponentActivity() {
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
+                        onResetClockAnchor = viewModel::resetClockAnchorAsAdmin,
                         onOpenUserPreview = viewModel::navigateToUserPreviewFromAdmin,
                         onLogout = viewModel::lockAndLogout,
                         onBannerShown = viewModel::clearBanner
