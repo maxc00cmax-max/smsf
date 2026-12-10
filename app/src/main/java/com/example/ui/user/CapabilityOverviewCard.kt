@@ -17,7 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.ObsidianBorder
@@ -48,12 +50,12 @@ fun CapabilityOverviewCard(
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = "القدرات الأربع",
+                text = stringResource(R.string.capability_card_title),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary
             )
             Text(
-                text = "كل قدرة بمفتاحها وحالتها الآن. الحالة تخبرك إن كانت تعمل فعلاً، لا إن كان المفتاح مفتوحاً فقط.",
+                text = stringResource(R.string.capability_card_subtitle),
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -94,17 +96,19 @@ private fun CapabilityRow(state: CapabilityState, onToggle: (Boolean) -> Unit) {
     }
 }
 
+@Composable
 private fun arabicLabel(capability: Capability): String = when (capability) {
-    Capability.NOTIFICATIONS -> "قراءة الإشعارات من شريط الهاتف"
-    Capability.SMS_INBOX -> "التقاط الرسائل الواردة"
-    Capability.TELEGRAM -> "الإرسال إلى تيليجرام"
-    Capability.SMS_DELIVERY -> "الإرسال برسالة SMS"
+    Capability.NOTIFICATIONS -> stringResource(R.string.capability_notifications)
+    Capability.SMS_INBOX -> stringResource(R.string.capability_sms_inbox)
+    Capability.TELEGRAM -> stringResource(R.string.capability_telegram)
+    Capability.SMS_DELIVERY -> stringResource(R.string.capability_sms_delivery)
 }
 
+@Composable
 private fun statusText(state: CapabilityState): String = when {
-    !state.enabled -> "متوقف"
-    state.ready -> "جاهز ويعمل"
-    else -> state.blockingReason ?: "غير جاهز"
+    !state.enabled -> stringResource(R.string.capability_state_off)
+    state.ready -> stringResource(R.string.capability_state_ready)
+    else -> state.blockingReason ?: stringResource(R.string.capability_state_unknown)
 }
 
 @Composable

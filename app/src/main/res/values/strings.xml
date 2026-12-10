@@ -15,4 +15,17 @@
     <string name="alert_channel_name">تنبيهات فشل الإرسال</string>
     <string name="alert_channel_desc">تنبيه فوري بالصوت والاهتزاز</string>
     <string name="notif_listener_label">حصن الرسائل - قراءة الإشعارات</string>
+    <string name="capability_card_title">القدرات الأربع</string>
+    <string name="capability_card_subtitle">كل قدرة بمفتاحها وحالتها الآن. الحالة تخبرك إن كانت تعمل فعلاً، لا إن كان المفتاح مفتوحاً فقط.</string>
+    <string name="capability_notifications">قراءة الإشعارات من شريط الهاتف</string>
+    <string name="capability_sms_inbox">التقاط الرسائل الواردة</string>
+    <string name="capability_telegram">الإرسال إلى تيليجرام</string>
+    <string name="capability_sms_delivery">الإرسال برسالة SMS</string>
+    <string name="capability_state_off">متوقف</string>
+    <string name="capability_state_ready">جاهز ويعمل</string>
+    <string name="capability_state_unknown">غير جاهز</string>
+    <string name="missed_inbound_title">رسائل وصلت ولم تُحوَّل (%1$d)</string>
+    <string name="missed_inbound_body">النص الأصلي موجود في صندوق رسائل الهاتف. راجع السبب ثم أصلحه ليعود التحويل.</string>
+    <string name="action_clear">مسح</string>
+    <string name="missed_inbound_more">و%1$d أخرى</string>
 </resources>

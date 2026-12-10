@@ -30,9 +30,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.DispatchStatus
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
@@ -268,18 +270,18 @@ fun UserMissedInboundCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                     Icon(Icons.Filled.Warning, null, tint = AmberAccent, modifier = Modifier.size(16.dp))
                     Text(
-                        text = "رسائل وصلت ولم تُحوَّل (${missed.size})",
+                        text = stringResource(R.string.missed_inbound_title, missed.size),
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary
                     )
                 }
                 TextButton(onClick = onClear, modifier = Modifier.testTag("clear_missed_inbound_button")) {
-                    Text(text = "مسح", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    Text(text = stringResource(R.string.action_clear), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 }
             }
 
             Text(
-                text = "النص الأصلي موجود في صندوق رسائل الهاتف. راجع السبب ثم أصلحه ليعود التحويل.",
+                text = stringResource(R.string.missed_inbound_body),
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -314,7 +316,7 @@ fun UserMissedInboundCard(
 
             if (missed.size > 5) {
                 Text(
-                    text = "و${missed.size - 5} أخرى",
+                    text = stringResource(R.string.missed_inbound_more, missed.size - 5),
                     style = MaterialTheme.typography.labelSmall,
                     color = TextMuted
                 )
