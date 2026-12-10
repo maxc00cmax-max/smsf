@@ -5,13 +5,14 @@
 // it to make a red build green. It was set at 10% when the gate was introduced,
 // against a measured 10.4% of app lines (695 of 6694), raised to 11% against a
 // measured 11.16% (741 of 6640) after the dispatch and matcher tests landed, and raised
-// to 11.5% against a measured 11.60% (783 of 6752) after the first audit round.
+// to 11.5% against a measured 11.60% (783 of 6752) after the first audit round, and
+// to 11.9% against a measured 12.02% (843 of 7016) after the second.
 // Override for a one-off local check with
 //   MIN_LINE_COVERAGE=0.4 node scripts/check-coverage.mjs path/to/jacocoTestReport.xml
 import { readFileSync } from "node:fs";
 
 const REPORT = process.argv[2] ?? "app/build/reports/jacoco/jacocoTestReport/jacocoTestReport.xml";
-const FLOOR = Number(process.env.MIN_LINE_COVERAGE ?? "0.115");
+const FLOOR = Number(process.env.MIN_LINE_COVERAGE ?? "0.119");
 
 let xml;
 try {
