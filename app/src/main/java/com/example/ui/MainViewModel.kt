@@ -768,7 +768,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveCloudBackendUrlAsAdmin(rawUrl: String) {
+    // Reachable before any admin session exists: the server URL has to be settable on the
+    // activation screen, or there is no way to log in to set it.
+    fun saveCloudBackendUrl(rawUrl: String) {
         viewModelScope.launch {
             val ok = withContext(Dispatchers.IO) { securityRepo.saveCloudBackendUrl(rawUrl) }
             if (ok) {
@@ -776,7 +778,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         cloudBackendUrl = securityRepo.getCloudBackendUrl(),
                         isServerConfigured = cloudRepo.isServerConfigured(),
-                        statusBannerMessage = if (cloudRepo.isServerConfigured()) "تم ربط سيرفر Firebase" else "تم مسح رابط السيرفر"
+                        statusBannerMessage = if (cloudRepo.isServerConfigured()) "تم حفظ رابط السيرفر" else "تم مسح رابط السيرفر"
                     )
                 }
                 refreshServerLicensesAsAdmin()

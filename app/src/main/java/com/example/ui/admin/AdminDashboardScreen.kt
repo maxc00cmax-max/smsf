@@ -123,7 +123,6 @@ fun AdminDashboardScreen(
     onRefreshServerLicenses: () -> Unit,
     onSetServerLicenseStatus: (String, String) -> Unit,
     onAttachBotToLicense: (String, String) -> Unit,
-    onSaveCloudBackendUrl: (String) -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
@@ -196,7 +195,7 @@ fun AdminDashboardScreen(
                                 Column {
                                     Text("لوحة الأدمن", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     Text(
-                                        text = if (state.isServerConfigured) "سيرفر Firebase متصل" else "وضع مباشر بدون سيرفر",
+                                        text = if (state.isServerConfigured) "السيرفر متصل" else "لم يُضبط رابط السيرفر بعد",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (state.isServerConfigured) EmeraldBright else AmberAccent,
                                         maxLines = 1,
@@ -290,7 +289,6 @@ fun AdminDashboardScreen(
                     )
                     3 -> AdminSupportAndSecurityTab(
                         state = state,
-                        onSaveCloudBackendUrl = onSaveCloudBackendUrl,
                         onSaveSupportConfig = onSaveSupportConfig,
                         onRefreshAudit = onRefreshAudit,
                         onToggleScreenProtection = onToggleScreenProtection,
