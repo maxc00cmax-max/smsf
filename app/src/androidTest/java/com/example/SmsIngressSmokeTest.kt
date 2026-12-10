@@ -40,6 +40,16 @@ class SmsIngressSmokeTest {
         app.securityRepository.saveInboxPosition(System.currentTimeMillis(), Long.MAX_VALUE)
         app.securityRepository.saveForwardingConfig(config)
         assertEquals(listOf(fixtureDestination.id), app.securityRepository.getForwardingConfig().enabledDestinations().map { it.id })
+        assertTrue("Settings could not be flushed to disk", app.vault.flushWrites())
+    }
+
+    @Test
+    fun checkArmedAfterRelaunch() {
+        assumeTrue(arguments.getString("smsIngress") == "verify")
+        val config = app.securityRepository.getForwardingConfig()
+        assertTrue("Forwarding settings did not survive the process restart", config.isForwardingEnabled && config.isReadyToForward)
+        assertTrue("The initial inbox cursor did not survive the process restart", app.securityRepository.inboxWatermarkMs() > 0)
+        assertEquals(listOf(fixtureDestination.id), config.enabledDestinations().map { it.id })
     }
 
     @Test

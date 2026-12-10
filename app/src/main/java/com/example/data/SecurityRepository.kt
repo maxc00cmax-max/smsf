@@ -280,6 +280,7 @@ class SecurityRepository(
 
     fun saveReceiveSubscriptionId(subscriptionId: Int) {
         vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
+        vault.flushWrites()
     }
 
     fun saveForwardingConfig(config: ForwardingConfig) {
@@ -305,6 +306,7 @@ class SecurityRepository(
         vault.putBoolean(KEY_CFG_TELEGRAM_CONNECTED, config.telegramConnected)
         vault.putInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.normalizedDays(config.bodyRetentionDays))
         vault.putBoolean(KEY_CFG_ENABLED, config.isForwardingEnabled)
+        vault.flushWrites()
 
         // The notification listener cannot open the vault on every notification, so it reads this
         // plain snapshot instead. Writing it here, in the one place the configuration is saved,
@@ -348,6 +350,7 @@ class SecurityRepository(
 
     fun saveInboxPosition(date: Long, id: Long) {
         vault.putString(INBOX_POSITION_PREF, "$date:$id")
+        vault.flushWrites()
     }
 
     /** The licence issue the admin asked for and has not had answered yet, if any. */

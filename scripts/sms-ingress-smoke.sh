@@ -53,6 +53,7 @@ python3 -c 'from pathlib import Path; assert Path("app/build/incoming-sim-verifi
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
+instrument checkArmedAfterRelaunch -e smsIngress verify
 # The Google APIs test image supports adb root, which can signal the process without
 # setting Android's force-stop bit. run-as is not sufficient on this image: /proc hides
 # the target from its shell domain even when pidof under adb shell can see it.
