@@ -91,6 +91,8 @@ data class MainUiState(
     val recentNotifications: List<CapturedNotificationPreview> = emptyList(),
     /** Every notification the listener saw, newest first, with the reason it did or did not go out. */
     val captureLog: List<CaptureDecision> = emptyList(),
+    /** Set only for this run when she chooses to continue without a permission she could not grant. */
+    val permissionGateBypassed: Boolean = false,
     /** Messages that arrived while forwarding could not happen. Metadata only, newest first. */
     val missedInbound: List<MissedInboundEntity> = emptyList(),
     val sectionAnalysis: SectionAnalysisResult? = null,
@@ -298,6 +300,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshTelegramCredentials()
             }
         }
+    }
+
+    /**
+     * The gate is mandatory, but a phone whose settings screen refuses a grant must not become a
+     * lockout. The bypass lasts for this run only: the next launch asks again.
+     */
+    fun bypassPermissionGate() {
+        _uiState.update { it.copy(permissionGateBypassed = true) }
     }
 
     fun loadInstalledApps() {
