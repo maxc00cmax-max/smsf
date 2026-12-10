@@ -18,7 +18,9 @@ enum class CaptureOutcome {
     DESTINATION_NOT_READY,
     LICENSE_INACTIVE,
     SECURITY_BLOCKED,
-    DUPLICATE_RECENT
+    DUPLICATE_RECENT,
+    DUPLICATE_OF_SMS,
+    BACKGROUND_SERVICE_SKIPPED
 }
 
 data class CaptureDecision(
@@ -45,5 +47,7 @@ data class CaptureDecision(
         CaptureOutcome.LICENSE_INACTIVE -> "الترخيص غير مفعّل"
         CaptureOutcome.SECURITY_BLOCKED -> "تم إيقافه: بيئة غير آمنة"
         CaptureOutcome.DUPLICATE_RECENT -> "مكرر خلال آخر ٣٠ ثانية"
+        CaptureOutcome.DUPLICATE_OF_SMS -> "مكرر من رسالة SMS"
+        CaptureOutcome.BACKGROUND_SERVICE_SKIPPED -> "إشعار خدمة في الخلفية، لم يُحوّل"
     }
 }
