@@ -1,5 +1,12 @@
 # Release signing
 
+The repository is now public. Signed Actions artifacts expire after one day,
+but during that window anyone signed into GitHub with read access can download
+them. The ungated APK is for the owner's pilot only and must not be distributed
+to customers. Use the normal gated build for customer distribution. Before
+building an ungated APK here, confirm the owner accepts the artifact audience
+or use a private delivery route.
+
 The release APK is signed with the project's own upload key, not with a debug
 key and not with a key that lives in git.
 

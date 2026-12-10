@@ -101,4 +101,5 @@ jobs:
         with:
           name: ${{ (github.event.inputs.license_gate == 'off') && 'release-apk-nogate' || 'release-apk' }}
           path: app/build/outputs/apk/release/*.apk
+          retention-days: 1
           if-no-files-found: error
