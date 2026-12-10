@@ -78,6 +78,21 @@ jobs:
       - name: Dependency audit
         run: npm audit --audit-level=high --omit=dev
 
+  worker:
+    name: worker api (tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          # node:sqlite, which the D1 test harness uses, is stable from 22.5.
+          node-version: '22'
+      - run: node --test
+
   firestore-rules:
     name: firestore rules (emulator)
     runs-on: ubuntu-latest
@@ -219,7 +234,7 @@ jobs:
   ci-required:
     name: ci-required
     if: always()
-    needs: [static-analysis, secret-scan, functions, firestore-rules, android, android-instrumented, android-lint]
+    needs: [static-analysis, secret-scan, functions, worker, firestore-rules, android, android-instrumented, android-lint]
     runs-on: ubuntu-latest
     steps:
       - name: Check every gate

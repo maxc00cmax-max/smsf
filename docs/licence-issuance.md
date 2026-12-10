@@ -1,5 +1,10 @@
 # Licence issuance: runbook
 
+> **The live backend is a Cloudflare Worker.** This runbook describes the Firebase functions,
+> which are kept as the fallback. For the deployed backend see
+> [worker-backend.md](worker-backend.md): the same token format and the same routes, different
+> deploy steps and different secrets.
+
 Licence tokens are signed on the server. The app verifies them and cannot create them. This file
 is the operator side: the two secrets, the key they come from, the deploy order and how to check
 it worked.

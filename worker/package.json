@@ -1,0 +1,11 @@
+{
+  "name": "hisn-sms-api",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Licence API for the SMS forwarder, on Cloudflare Workers with D1.",
+  "scripts": {
+    "test": "node --test",
+    "deploy": "wrangler deploy",
+    "schema": "wrangler d1 execute hisn_sms --remote --file schema.sql"
+  }
+}

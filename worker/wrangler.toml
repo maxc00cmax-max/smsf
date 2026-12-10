@@ -1,0 +1,32 @@
+# The backend on Cloudflare Workers with D1.
+#
+# Same API contract as the Firebase functions it replaces: the app keeps talking to
+# one base URL and the licence token format does not change, so no phone needs a new
+# build to keep working.
+name = "hisn-sms-api"
+main = "src/worker.mjs"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+
+# Serve on the account workers.dev subdomain (hisn-sms) until a custom domain exists.
+workers_dev = true
+
+# Worker secrets, never in this file:
+#   LICENSE_SIGNING_KEY  the ECDSA P-256 private key that signs licence tokens
+#   ADMIN_TOKEN_HMAC     "<keyHex>:<tagHex>" for the Master Admin Token
+#   CHANNEL_SECRET_KEY   32 random bytes, base64, protecting Telegram bot tokens at rest
+# Set them with:  npx wrangler secret put <NAME>
+
+[[d1_databases]]
+binding = "DB"
+database_name = "hisn_sms"
+# Filled in by the first deploy: npx wrangler d1 create hisn_sms prints the id.
+database_id = "6d0a258e-4247-41c6-9ea5-882c2db4cd55"
+
+[triggers]
+# Firestore ran TTL policies for sessions, throttle counters, audit rows and request markers.
+# On D1 the daily cron is the retention policy: 03:17 UTC.
+crons = ["17 3 * * *"]
+
+[observability]
+enabled = true
