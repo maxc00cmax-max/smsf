@@ -53,17 +53,19 @@ python3 -c 'from pathlib import Path; assert Path("app/build/incoming-sim-verifi
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
-# Ending instrumentation makes Android kill the test-host app. Clear the stopped bit by
-# launching it once; then kill it without a force-stop and assert the final package state.
+# The Google APIs test image supports adb root, which can signal the process without
+# setting Android's force-stop bit. run-as is not sufficient on this image: /proc hides
+# the target from its shell domain even when pidof under adb shell can see it.
+adb root
+timeout 30 adb wait-for-device
+[[ "$(adb shell id -u | tr -d '\r')" == 0 ]]
 adb shell am start -W -n "$app/com.example.MainActivity"
+adb shell input keyevent KEYCODE_HOME
+pid=$(adb shell pidof -s "$app" | tr -d '\r')
+[[ "$pid" =~ ^[0-9]+$ ]]
+adb shell /system/bin/kill -s KILL "$pid"
 for _ in {1..10}; do
-  pid=$(adb shell pidof -s "$app" | tr -d '\r' || true)
-  if [[ -z "$pid" ]]; then break; fi
-  [[ "$pid" =~ ^[0-9]+$ ]]
-  if ! adb shell run-as "$app" /system/bin/kill -s KILL "$pid"; then
-    # The activity or emulator sometimes exits between looking up and signaling the PID.
-    if adb shell pidof "$app"; then continue; fi
-  fi
+  if ! adb shell pidof "$app"; then break; fi
   sleep 1
 done
 if adb shell pidof "$app"; then
