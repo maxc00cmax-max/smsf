@@ -15,7 +15,7 @@ project: the Firestore rules job starts a local emulator on the runner.
 | `functions` | `npm ci`, `npm run lint`, `npm test`, `npm audit --audit-level=high --omit=dev` | an ESLint error, a failing `node --test` test, or a high/critical advisory in production dependencies |
 | `firestore-rules` | `npm run test:rules`: `firestore.test.js` against the Firestore emulator (`firebase-tools` 15 on JDK 21) | a rules test fails, or the emulator cannot start |
 | `android` | `./gradlew testDebugUnitTest jacocoTestReport` | a unit test fails, or the project does not compile |
-| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 11%) |
+| `android` | `scripts/check-coverage.mjs` | line coverage is below the floor (currently 11.5%) |
 | `android-instrumented` | `connectedDebugAndroidTest` on an API 30 emulator | a device test fails, or the emulator does not boot inside 15 minutes |
 | `android` | `./gradlew assembleDebug` | the debug APK does not build |
 | `android-lint` | `./gradlew lintDebug` | Android Lint reports an error-severity issue |
@@ -73,7 +73,7 @@ and Arabic UI strings stop being useful.
 
 ## Coverage floor
 
-`scripts/check-coverage.mjs` fails the build under 11% line coverage. It is a
+`scripts/check-coverage.mjs` fails the build under 11.5% line coverage. It is a
 ratchet: raise the floor when coverage improves, never lower it to make a red
 build green. Test classes are excluded from the measurement because they are
 always fully covered and would inflate it.
@@ -84,6 +84,7 @@ always fully covered and would inflate it.
 | dispatch and matcher tests added | 11% | 11.16% (741 of 6640) |
 | P1 hardening: heartbeat, duplicate guard, retention, pinning, Telegram | 12% | 12.12% (838 of 6917) |
 | P2: signing moved to the server, local key material deleted | 11% (re-based, see below) | 11.06% (740 of 6690) |
+| audit round 1: idempotency, rate limits, dispatcher and contrast tests | 11.5% | 11.60% (783 of 6752) |
 
 The measured number is what the `android` job prints on every run, so the floor
 can be moved up again the moment it climbs.
@@ -149,8 +150,10 @@ tests passed". A single owner pushing directly does not need it yet.
 
 ## Known gaps
 
-- Instrumented tests (`app/src/androidTest`) are not run: they need a device or
-  emulator, which the pipeline deliberately does not provision.
+- Instrumented tests (`app/src/androidTest`) run in the `android-instrumented`
+  job on an API 30 emulator with KVM enabled. That job is the slowest and the
+  most sensitive to runner state: the emulator gets 15 minutes to boot, and a
+  boot that misses it fails `ci-required`.
 - The Firestore rules tests run in CI against the emulator, but only on the
   rules: they prove a client cannot read or write any collection. They do not
   exercise the Cloud Functions that hold the admin credentials, which are covered

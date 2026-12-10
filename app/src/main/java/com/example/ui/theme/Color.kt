@@ -23,7 +23,12 @@ val TelegramContainer = Color(0xFF0C2736)
 
 val TextPrimary = Color(0xFFF1F5F9)
 val TextSecondary = Color(0xFF94A3B8)
-val TextMuted = Color(0xFF64748B)
+
+// Muted text is still body text: it carries timestamps, hints and empty-state copy. The old
+// #64748B measured 4.02:1 on the background and 3.31:1 on an elevated card, under the 4.5:1 that
+// WCAG AA asks for. #8098AC measures 6.38 / 5.80 / 5.25 against the three surfaces; ContrastTest
+// keeps it there.
+val TextMuted = Color(0xFF8098AC)
 
 val SwitchThumbOff = Color(0xFFE2E8F0)
 val SwitchTrackOff = Color(0xFF2B3744)

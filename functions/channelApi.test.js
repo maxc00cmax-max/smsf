@@ -459,3 +459,81 @@ test("credentials carry the start link so the app can open the right bot", async
   assert.equal(out.status, 200);
   assert.equal(out.body.startLink, `https://t.me/hisn_shop_bot?start=${tg.startCodeForLicense(HASH)}`);
 });
+
+test("capture refuses a group that only spoke before the bot was attached to this licence", async () => {
+  const attachedAtMs = Date.now();
+  const staleOnly = async (url) => {
+    if (url.includes("/getUpdates")) {
+      return jsonResponse(200, {
+        ok: true,
+        result: [
+          {
+            message: {
+              // Ten minutes before this licence's bot was attached: not this shop's chat.
+              date: Math.floor((attachedAtMs - 600_000) / 1000),
+              chat: { id: -1009, type: "group", title: "Someone else's group" },
+              text: "hi"
+            }
+          }
+        ]
+      });
+    }
+    return jsonResponse(200, { ok: true, result: { message_id: 1 } });
+  };
+
+  const db = fakeDb({
+    [`licenses/${HASH}`]: license({ telegram: { ...license().telegram, botSetAtMs: attachedAtMs } })
+  });
+  const out = await api.handleAdminTelegramCapture({
+    db,
+    key: KEY,
+    body: { tokenHash: HASH },
+    fetchImpl: staleOnly,
+    now: attachedAtMs + 1_000
+  });
+
+  assert.equal(out.status, 404);
+  assert.equal(out.body.reason, "no_chats");
+});
+
+test("capture accepts a group that spoke after the bot was attached", async () => {
+  const attachedAtMs = Date.now();
+  const fresh = async (url) => {
+    if (url.includes("/getUpdates")) {
+      return jsonResponse(200, {
+        ok: true,
+        result: [
+          {
+            message: {
+              date: Math.floor((attachedAtMs + 60_000) / 1000),
+              chat: { id: -1010, type: "group", title: "Shop group" },
+              text: "hi"
+            }
+          }
+        ]
+      });
+    }
+    return jsonResponse(200, { ok: true, result: { message_id: 1 } });
+  };
+
+  const db = fakeDb({
+    [`licenses/${HASH}`]: license({ telegram: { ...license().telegram, botSetAtMs: attachedAtMs } })
+  });
+  const out = await api.handleAdminTelegramCapture({
+    db,
+    key: KEY,
+    body: { tokenHash: HASH },
+    fetchImpl: fresh,
+    now: attachedAtMs + 120_000
+  });
+
+  assert.equal(out.status, 200);
+  assert.equal(out.body.chat.chatId, "-1010");
+});
+
+test("botAttachedAtMs falls back to the block's updatedAtMs for a licence bound before this field existed", () => {
+  assert.equal(api.botAttachedAtMs({ botSetAtMs: 5, updatedAtMs: 9 }), 5);
+  assert.equal(api.botAttachedAtMs({ updatedAtMs: 9 }), 9);
+  assert.equal(api.botAttachedAtMs({}), 0);
+  assert.equal(api.botAttachedAtMs(null), 0);
+});

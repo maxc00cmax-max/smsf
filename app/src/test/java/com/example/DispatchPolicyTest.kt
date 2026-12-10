@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -109,6 +110,21 @@ class DispatchPolicyTest {
         assertTrue(exhausted.retries.isEmpty())
         assertEquals(DispatchStatus.FAILED, exhausted.statusUpdates.single().status)
         assertEquals("فشل الإرسال", exhausted.statusUpdates.single().errorReason)
+    }
+
+    @Test
+    fun `the retry helper reports when the ladder is exhausted`() {
+        val retrying = FakeDispatchDao()
+        val stillRetrying = runBlocking {
+            SmsDispatcher.scheduleRetryOrFail(retrying, dispatch(retryCount = 0), "فشل الإرسال")
+        }
+        assertFalse("a booked retry is not terminal", stillRetrying)
+
+        val exhausted = FakeDispatchDao()
+        val gaveUp = runBlocking {
+            SmsDispatcher.scheduleRetryOrFail(exhausted, dispatch(retryCount = 4), "فشل الإرسال")
+        }
+        assertTrue("the fifth failure is terminal", gaveUp)
     }
 
     @Test

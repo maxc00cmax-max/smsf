@@ -123,12 +123,20 @@ class TelegramChannel(
             else -> ChannelSendResult.Rejected("unexpected_status_$code")
         }
 
-        fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .writeTimeout(20, TimeUnit.SECONDS)
-            .followRedirects(false)
-            .followSslRedirects(false)
-            .build()
+        /** The shared client. Kept public because tests build their own. */
+        fun defaultClient(): OkHttpClient = sharedClient
+
+        // One client per process. OkHttp keeps a connection pool and a dispatcher thread pool
+        // inside every instance, so building one per message churned threads and sockets on a
+        // phone that is supposed to sit in a shop for months.
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
     }
 }

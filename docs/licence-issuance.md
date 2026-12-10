@@ -141,13 +141,24 @@ unset ADMIN_TOKEN SESSION
 
 ## Firestore housekeeping
 
-Two new collections grow with use. Add TTL policies on their `expireAt` field in the console
+Five collections grow with use. Add TTL policies on their `expireAt` field in the console
 (Firestore > TTL):
 
 | Collection | Written by | TTL |
 | --- | --- | --- |
 | `admin_sessions` | one doc per admin login | `expireAt` = login + 30 min |
 | `admin_auth_throttle` | failed admin logins, per source | `expireAt` = last failure + 20 min |
+| `license_requests` | one doc per issued licence, keyed by `requestId` | `expireAt` = issue + 30 days |
+| `api_rate_limits` | per-minute counters for the public routes | `expireAt` = window start + 2 windows |
+| `audit_log` | one doc per admin action that changes state | `expireAt` = action + 180 days |
+
+`license_requests` is the idempotency record: a retry with the same `requestId` is answered with
+the token already issued instead of a second licence. Its TTL is the window in which that promise
+holds, which is why it is measured in weeks rather than minutes.
+
+`audit_log` is the answer to "who issued this licence". It records the action, a truncated hash of
+the admin session (never the session or the token), the caller address, the licence hash and a
+small detail object. Nothing in it can be replayed.
 
 `replay_nonces` is unchanged and already carries an `expireAt`.
 
@@ -185,7 +196,10 @@ record of how such a blob can be recovered; it is not part of any live procedure
 | Master Admin Token itself | the vault entry `smsf master admin token`, nowhere else |
 | Private key and verifier backup | the owner's delivery file (private, offline) |
 | Token signing and validation | `functions/licenseToken.js` (+ tests) |
+| Issue flow, idempotency marker, audit line | `functions/licenseIssue.js` (+ tests) |
 | Admin session and throttle | `functions/adminAuth.js` (+ tests) |
+| Admin action audit trail | `functions/audit.js` (+ tests) |
+| Public-route rate limiting | `functions/rateLimit.js` (+ tests) |
 | App-side session rules | `app/src/main/java/com/example/security/AdminSessionPolicy.kt` |
 | Issue-request rules | `app/src/main/java/com/example/security/LicenseIssuePolicy.kt` |
 | Public key the app trusts | `OfflineTokenEngine` (`PUB_MASK_HEX` / `PUB_XOR_HEX`) |

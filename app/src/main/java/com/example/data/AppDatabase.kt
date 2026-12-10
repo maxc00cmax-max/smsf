@@ -34,7 +34,11 @@ abstract class AppDatabase : RoomDatabase() {
                     "hisn_sms_vault.db"
                 )
                     .addMigrations(MIGRATION_3_4)
-                    .fallbackToDestructiveMigration(true)
+                    // Only the pre-release schemas may be dropped. A destructive fallback for every
+                    // version meant that adding a column later would silently wipe the shop's
+                    // delivery log on upgrade; a missing migration should now fail in the build
+                    // and in tests instead of losing history on a customer's phone.
+                    .fallbackToDestructiveMigrationFrom(true, 1, 2)
                     .build()
                     .also { instance = it }
             }
