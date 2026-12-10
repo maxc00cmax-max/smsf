@@ -54,21 +54,26 @@ class SmsStatusReceiver : BroadcastReceiver() {
                         } else {
                             val reason = SmsFailureNotifier.mapCarrierErrorArabic(resultCode)
                             val targetPhone = entity?.targetPhone.orEmpty()
-                            if (entity != null) {
-                                if (!isSimTest && isTransientCarrierError(resultCode)) {
-                                    SmsDispatcher.scheduleRetryOrFail(dao, entity, reason)
-                                } else {
-                                    dao.updateStatus(dispatchId, DispatchStatus.FAILED, reason, now)
-                                }
+                            // A multipart message whose earlier part already went out is never
+                            // resent: the parts that landed would arrive a second time. Only the
+                            // last part of a message that failed for a transient reason is retried.
+                            val canRetry = isLastPart && isTransientCarrierError(resultCode)
+                            val terminal = if (entity != null && !isSimTest && canRetry) {
+                                SmsDispatcher.scheduleRetryOrFail(dao, entity, reason)
+                            } else {
+                                dao.updateStatus(dispatchId, DispatchStatus.FAILED, reason, now)
+                                true
                             }
-                            SmsFailureNotifier.reportFailure(
-                                context = context,
-                                dispatchId = dispatchId,
-                                targetPhone = targetPhone,
-                                errorCode = resultCode,
-                                reasonArabic = reason,
-                                isSimTest = isSimTest
-                            )
+                            if (terminal) {
+                                SmsFailureNotifier.reportFailure(
+                                    context = context,
+                                    dispatchId = dispatchId,
+                                    targetPhone = targetPhone,
+                                    errorCode = resultCode,
+                                    reasonArabic = reason,
+                                    isSimTest = isSimTest
+                                )
+                            }
                         }
                     }
 

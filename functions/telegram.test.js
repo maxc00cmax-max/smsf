@@ -263,3 +263,29 @@ test("admin summary never contains the encrypted blob or the raw token", () => {
   assert.equal(serialized.includes(GOOD_TOKEN), false);
   assert.deepEqual(tg.summarizeTelegramForAdmin(null), { configured: false });
 });
+
+test("chat capture ignores a group that spoke before this licence's bot was attached", () => {
+  const attachedAtMs = 1_700_000_000_000;
+  const updates = [
+    // Old group message, from before the bot was attached to this licence.
+    { message: { chat: { id: -1001, type: "supergroup", title: "Old group" }, text: "hi", date: 1_699_000_000 } },
+    // The same group again, after the attach: this is the shop's own destination.
+    { message: { chat: { id: -1001, type: "supergroup", title: "Old group" }, text: "hi", date: 1_700_000_100 } },
+    // A different group that only spoke before the attach.
+    { message: { chat: { id: -1002, type: "group", title: "Stale" }, text: "hi", date: 1_699_500_000 } }
+  ];
+
+  // sinceMs is a wall-clock millisecond value, the same unit as message.date * 1000.
+  const filtered = tg.collectChatCandidates(updates, { sinceMs: attachedAtMs });
+  assert.deepEqual(filtered.map((c) => c.chatId), ["-1001"]);
+
+  // Without a since value every chat in the window stays a candidate, as before.
+  const unfiltered = tg.collectChatCandidates(updates, {});
+  assert.deepEqual(unfiltered.map((c) => c.chatId), ["-1001", "-1002"]);
+});
+
+test("the capture window never drops a message that carries no timestamp", () => {
+  const updates = [{ message: { chat: { id: -1009, type: "group", title: "No date" }, text: "hi" } }];
+  const candidates = tg.collectChatCandidates(updates, { sinceMs: 1_700_000_000_000 });
+  assert.deepEqual(candidates.map((c) => c.chatId), ["-1009"]);
+});

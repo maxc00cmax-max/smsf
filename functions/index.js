@@ -5,7 +5,9 @@ const { getFirestore } = require("firebase-admin/firestore");
 const telegram = require("./telegram.js");
 const channelApi = require("./channelApi.js");
 const adminAuth = require("./adminAuth.js");
-const licenseToken = require("./licenseToken.js");
+const licenseIssue = require("./licenseIssue.js");
+const audit = require("./audit.js");
+const rateLimit = require("./rateLimit.js");
 
 const DATABASE_ID = "ai-studio-android-e9ee36e3-1eb6-4d1d-a88a-b927da0c853b";
 const app = initializeApp();
@@ -34,6 +36,24 @@ async function authorizeAdminRequest(req) {
   return { ok: false, status: 401, error: "انتهت الجلسة، أعد الدخول بكلمة مرور الأدمن" };
 }
 
+// Per-minute ceilings for the routes anyone can reach, keyed by path. The admin routes are not
+// here: they need a live session, and the session endpoint has its own failure throttle.
+const PUBLIC_RATE_LIMITS = {
+  "/v1/support": 60,
+  "/v1/license/activate": 30,
+  "/v1/license/status": 60,
+  "/v1/channel/credentials": 30,
+  "/v1/channel/connect": 10
+};
+
+// Cloud Functions terminates TLS at Google's load balancer, which sets req.ip to the client
+// address. X-Forwarded-For is caller-controlled, so using it as a throttle key would let a
+// caller mint a fresh bucket on every request.
+function clientSource(req) {
+  const raw = typeof req.ip === "string" ? req.ip.trim() : "";
+  return raw || "unknown";
+}
+
 function isValidTelegramUrl(url) {
   if (!url) return true;
   if (url.length > 200 || url.includes("..") || url.slice(8).includes("//")) {
@@ -42,18 +62,33 @@ function isValidTelegramUrl(url) {
   return /^https:\/\/(t\.me|telegram\.me)\/[A-Za-z0-9_/+-]{2,120}$/.test(url);
 }
 
-async function readSupportConfig() {
+// Activation and the 6-hourly heartbeat both embed the support config, and both are public
+// routes, so reading it from Firestore on every call doubled the reads an anonymous caller
+// could bill to the project. One minute of staleness on a support button is harmless.
+const SUPPORT_CACHE_MS = 60_000;
+let supportCache = null;
+
+function invalidateSupportCache() {
+  supportCache = null;
+}
+
+async function readSupportConfig({ nowMs = Date.now() } = {}) {
+  if (supportCache && nowMs - supportCache.atMs < SUPPORT_CACHE_MS) return supportCache.value;
   const snap = await db.collection("app_config").doc("support").get();
+  let value;
   if (!snap.exists) {
-    return { telegramUrl: "", buttonTitle: "دعم تليجرام", helperMessage: "", enabled: false };
+    value = { telegramUrl: "", buttonTitle: "دعم تليجرام", helperMessage: "", enabled: false };
+  } else {
+    const d = snap.data() || {};
+    value = {
+      telegramUrl: typeof d.telegramUrl === "string" ? d.telegramUrl : "",
+      buttonTitle: typeof d.buttonTitle === "string" ? d.buttonTitle : "دعم تليجرام",
+      helperMessage: typeof d.helperMessage === "string" ? d.helperMessage : "",
+      enabled: d.enabled === true
+    };
   }
-  const d = snap.data() || {};
-  return {
-    telegramUrl: typeof d.telegramUrl === "string" ? d.telegramUrl : "",
-    buttonTitle: typeof d.buttonTitle === "string" ? d.buttonTitle : "دعم تليجرام",
-    helperMessage: typeof d.helperMessage === "string" ? d.helperMessage : "",
-    enabled: d.enabled === true
-  };
+  supportCache = { value, atMs: nowMs };
+  return value;
 }
 
 // CHANNEL_SECRET_KEY must be created before deploy:
@@ -73,6 +108,21 @@ exports.api = onRequest({
 
   try {
     const path = req.path || "/";
+
+    const publicLimit = PUBLIC_RATE_LIMITS[path];
+    if (publicLimit) {
+      const gate = await rateLimit.consume({
+        db,
+        scope: path,
+        source: clientSource(req),
+        nowMs: Date.now(),
+        limit: publicLimit
+      });
+      if (!gate.allowed) {
+        res.set("Retry-After", String(Math.max(1, Math.ceil(gate.retryAfterMs / 1000))));
+        return res.status(429).json({ ok: false, error: "طلبات كثيرة، أعد المحاولة بعد قليل" });
+      }
+    }
 
     if (req.method === "GET" && path === "/v1/support") {
       const support = await readSupportConfig();
@@ -178,7 +228,7 @@ exports.api = onRequest({
     // The admin exchanges the Master Admin Token for a 30-minute session. The token itself
     // never travels on any other request, and nothing reusable is stored in the app.
     if (req.method === "POST" && path === "/v1/admin/session") {
-      const source = req.ip || req.get("x-forwarded-for") || "unknown";
+      const source = clientSource(req);
       const now = Date.now();
       const throttle = await adminAuth.checkThrottle({ db, source, nowMs: now });
       if (throttle.blocked) {
@@ -196,6 +246,13 @@ exports.api = onRequest({
       }
       await adminAuth.clearFailures({ db, source });
       const created = await adminAuth.createSession({ db, nowMs: now });
+      await audit.record({
+        db,
+        action: "admin_session_open",
+        source,
+        nowMs: now,
+        detail: { expiresAtMs: created.expiresAtMs }
+      });
       return res.status(200).json({ ok: true, session: created.session, expiresAtMs: created.expiresAtMs });
     }
 
@@ -207,87 +264,17 @@ exports.api = onRequest({
       }
 
       if (req.method === "POST" && path === "/v1/admin/license/issue") {
-        const b = req.body || {};
-        const now = Date.now();
-
-        // The server signs the token. requestId makes a retry idempotent, so a dropped response
-        // cannot leave the shop with two licences for one order.
-        let issue;
-        try {
-          issue = licenseToken.validateIssueRequest(b, now);
-        } catch (err) {
-          return res.status(400).json({ ok: false, error: "بيانات الترخيص غير صالحة", code: err.code || "invalid" });
-        }
-
-        const existing = await db.collection("licenses").where("requestId", "==", issue.requestId).limit(1).get();
-        if (!existing.empty) {
-          const data = existing.docs[0].data() || {};
-          if (typeof data.token === "string") {
-            return res.status(200).json({
-              ok: true,
-              duplicate: true,
-              token: data.token,
-              tokenHash: data.tokenHash,
-              tokenPreview: data.tokenPreview,
-              issuedAtMs: data.issuedAtMs,
-              expiresAtMs: data.expiresAtMs,
-              deviceBound: data.deviceBound,
-              targetDeviceId: data.targetDeviceId
-            });
-          }
-          return res.status(409).json({ ok: false, error: "الطلب مسجل مسبقاً" });
-        }
-
-        let signed;
-        try {
-          signed = licenseToken.signLicenseToken({
-            privateKeyPem: process.env.LICENSE_SIGNING_KEY || "",
-            deviceBound: issue.deviceBound,
-            targetDeviceId: issue.targetDeviceId,
-            issuedAtMs: issue.issuedAtMs,
-            durationDays: issue.durationDays
-          });
-        } catch (err) {
-          if (err && err.code === "missing_signing_key") {
-            return res.status(503).json({ ok: false, error: "مفتاح التوقيع غير مهيأ على السيرفر" });
-          }
-          throw err;
-        }
-
-        try {
-          await db.collection("licenses").doc(signed.tokenHash).create({
-            tokenHash: signed.tokenHash,
-            tokenPreview: signed.tokenPreview,
-            token: signed.token,
-            requestId: issue.requestId,
-            label: issue.label,
-            targetDeviceId: signed.targetDeviceId,
-            deviceBound: signed.deviceBound,
-            durationLabel: issue.durationLabel,
-            status: "active",
-            issuedAtMs: signed.issuedAtMs,
-            expiresAtMs: signed.expiresAtMs,
-            boundDeviceId: "",
-            createdAtMs: now,
-            updatedAtMs: now
-          });
-        } catch (err) {
-          if (err && (err.code === 6 || String(err.message).includes("ALREADY_EXISTS"))) {
-            return res.status(409).json({ ok: false, error: "الترخيص مسجل مسبقاً" });
-          }
-          throw err;
-        }
-
-        return res.status(200).json({
-          ok: true,
-          token: signed.token,
-          tokenHash: signed.tokenHash,
-          tokenPreview: signed.tokenPreview,
-          issuedAtMs: signed.issuedAtMs,
-          expiresAtMs: signed.expiresAtMs,
-          deviceBound: signed.deviceBound,
-          targetDeviceId: signed.targetDeviceId
+        // Signing, the idempotency marker and the audit trail live in licenseIssue.js so the
+        // retry rules can be tested without Firebase.
+        const out = await licenseIssue.handleLicenseIssue({
+          db,
+          body: req.body || {},
+          nowMs: Date.now(),
+          privateKeyPem: process.env.LICENSE_SIGNING_KEY || "",
+          recordAudit: (entry) => audit.record({ db, ...entry }),
+          actor: { session: req.get("x-hisn-session") || "", source: clientSource(req) }
         });
+        return res.status(out.status).json(out.body);
       }
 
       if (req.method === "POST" && path === "/v1/admin/license/revoke") {
@@ -305,6 +292,14 @@ exports.api = onRequest({
           }
           await ref.update({ status, updatedAtMs: Date.now() });
         }
+        await audit.record({
+          db,
+          action: status === "delete" ? "license_delete" : `license_${status}`,
+          session: req.get("x-hisn-session") || "",
+          source: clientSource(req),
+          target: tokenHash,
+          nowMs: Date.now()
+        });
         return res.status(200).json({ ok: true });
       }
 
@@ -329,6 +324,7 @@ exports.api = onRequest({
           body: req.body || {},
           now: Date.now()
         });
+        await auditAdminRoute(req, "telegram_set", out);
         return res.status(out.status).json(out.body);
       }
 
@@ -339,6 +335,7 @@ exports.api = onRequest({
           body: req.body || {},
           now: Date.now()
         });
+        await auditAdminRoute(req, "telegram_capture", out);
         return res.status(out.status).json(out.body);
       }
 
@@ -349,6 +346,7 @@ exports.api = onRequest({
           body: req.body || {},
           now: Date.now()
         });
+        await auditAdminRoute(req, "telegram_verify", out);
         return res.status(out.status).json(out.body);
       }
 
@@ -358,6 +356,7 @@ exports.api = onRequest({
           body: req.body || {},
           now: Date.now()
         });
+        await auditAdminRoute(req, "telegram_clear", out);
         return res.status(out.status).json(out.body);
       }
 
@@ -378,12 +377,40 @@ exports.api = onRequest({
           updatedAtMs: Date.now()
         };
         await db.collection("app_config").doc("support").set(saved);
+        invalidateSupportCache();
+        await audit.record({
+          db,
+          action: "support_update",
+          session: req.get("x-hisn-session") || "",
+          source: clientSource(req),
+          target: "app_config/support",
+          detail: { enabled, hasUrl: Boolean(telegramUrl) },
+          nowMs: Date.now()
+        });
         return res.status(200).json({ ok: true, support: saved });
       }
     }
 
     return res.status(404).json({ ok: false, error: "المسار غير موجود" });
-  } catch {
+  } catch (err) {
+    // A silent 500 is impossible to diagnose: the shop sees "internal error" and the operator
+    // sees nothing. Log the route and the message only - never the body, which can carry a
+    // licence token - and answer with the same generic error the app already handles.
+    console.error(`[api] ${req.method} ${req.path} failed: ${(err && err.message) || err}`);
     return res.status(500).json({ ok: false, error: "خطأ داخلي في السيرفر" });
   }
 });
+
+// One audit line per admin channel action, so a rebind or a wipe has an owner and a time.
+async function auditAdminRoute(req, action, out) {
+  const body = req.body || {};
+  await audit.record({
+    db,
+    action,
+    session: req.get("x-hisn-session") || "",
+    source: clientSource(req),
+    target: typeof body.tokenHash === "string" ? body.tokenHash : "",
+    detail: { status: (out && out.status) || 0, ok: Boolean(out && out.body && out.body.ok) },
+    nowMs: Date.now()
+  });
+}

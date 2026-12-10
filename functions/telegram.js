@@ -255,6 +255,7 @@ function buildStartLink(botUsername, code) {
 function collectChatCandidates(updates, options = {}) {
   const list = Array.isArray(updates) ? updates : [];
   const expectedCode = String(options.code || "").trim();
+  const sinceMs = Number(options.sinceMs || 0);
   const seen = new Map();
   for (const update of list) {
     const message = update && (update.message || update.channel_post);
@@ -263,6 +264,9 @@ function collectChatCandidates(updates, options = {}) {
     if (!ALLOWED_CHAT_TYPES.has(chat.type)) continue;
 
     const text = String(message.text || message.caption || "");
+    // A private chat has to prove it followed this licence's start link. A group or channel
+    // has no deep link, so it proves itself by being active after the bot was attached to this
+    // licence: an old group message sitting in the update window is not a destination choice.
     if (expectedCode && chat.type === "private") {
       const match = /^\/start(?:\s+(\S+))?/.exec(text.trim());
       if (!match || String(match[1] || "").trim() !== expectedCode) continue;
@@ -271,6 +275,7 @@ function collectChatCandidates(updates, options = {}) {
 
     const chatId = String(chat.id);
     const at = Number(message.date || 0) * 1000;
+    if (sinceMs > 0 && at > 0 && at < sinceMs) continue;
     const previous = seen.get(chatId);
     if (previous && previous.at >= at) continue;
     seen.set(chatId, {
@@ -300,7 +305,10 @@ async function fetchChatCandidates(botToken, options = {}) {
     return { ok: false, kind: (res.error && res.error.kind) || "rejected", reason: res.error && res.error.reason, candidates: [] };
   }
   const updates = res.body && res.body.result;
-  return { ok: true, candidates: collectChatCandidates(updates, { code: options.code }) };
+  return {
+    ok: true,
+    candidates: collectChatCandidates(updates, { code: options.code, sinceMs: options.sinceMs })
+  };
 }
 
 // ---------------------------------------------------------------- access gating

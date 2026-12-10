@@ -18,6 +18,13 @@ function tokenHashFrom(body) {
   return TOKEN_HASH_REGEX.test(value) ? value : "";
 }
 
+// When this licence's bot was attached. A group or channel candidate only counts if it spoke
+// after that moment, so a chat left over from an earlier bot on the same token cannot be bound.
+function botAttachedAtMs(block) {
+  const value = Number((block && (block.botSetAtMs || block.updatedAtMs)) || 0);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+
 function channelStatusForLicense(lic) {
   const tg = lic && lic.telegram ? lic.telegram : null;
   const configured = Boolean(tg && tg.tokenEnc && tg.status !== "disabled");
@@ -117,7 +124,11 @@ async function handleChannelConnect({ db, key, body, fetchImpl, now = Date.now()
   }
 
   const code = telegram.startCodeForLicense(tokenHash);
-  const found = await telegram.fetchChatCandidates(botToken, { code, fetchImpl });
+  const found = await telegram.fetchChatCandidates(botToken, {
+    code,
+    sinceMs: botAttachedAtMs(block),
+    fetchImpl
+  });
   if (!found.ok) {
     if (found.kind === "webhook_active") {
       return {
@@ -223,6 +234,7 @@ async function handleAdminTelegramSet({ db, key, body, fetchImpl, now = Date.now
     status: "active",
     verifiedAtMs: Number(existing.verifiedAtMs || 0),
     lastError: "",
+    botSetAtMs: now,
     updatedAtMs: now
   };
   await ref.update({ telegram: block, updatedAtMs: now });
@@ -253,7 +265,11 @@ async function handleAdminTelegramCapture({ db, key, body, fetchImpl, now = Date
   if (!botToken) return { status: 500, body: { ok: false, reason: "decrypt_failed", error: "تعذر قراءة توكين البوت" } };
 
   const code = telegram.startCodeForLicense(tokenHash);
-  const found = await telegram.fetchChatCandidates(botToken, { code, fetchImpl });
+  const found = await telegram.fetchChatCandidates(botToken, {
+    code,
+    sinceMs: botAttachedAtMs(block),
+    fetchImpl
+  });
   if (!found.ok) {
     if (found.kind === "webhook_active") {
       return {
@@ -361,6 +377,7 @@ async function handleAdminTelegramClear({ db, body, now = Date.now() }) {
       status: "disabled",
       verifiedAtMs: 0,
       lastError: "",
+      botSetAtMs: 0,
       updatedAtMs: now
     },
     updatedAtMs: now
@@ -371,6 +388,7 @@ async function handleAdminTelegramClear({ db, body, now = Date.now() }) {
 module.exports = {
   sha256Hex,
   isValidDeviceId,
+  botAttachedAtMs,
   channelStatusForLicense,
   handleChannelCredentials,
   handleChannelConnect,

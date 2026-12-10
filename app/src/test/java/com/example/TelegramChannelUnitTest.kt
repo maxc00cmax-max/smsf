@@ -9,6 +9,7 @@ import com.example.data.channel.MessageChunker
 import com.example.data.channel.TelegramCredentials
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -91,6 +92,15 @@ class TelegramChannelUnitTest {
         assertTrue(base.copy(telegramConnected = true).isReadyToForward)
         assertFalse(base.copy(telegramConnected = true, targetVerified = false).isReadyToForward)
         assertFalse(base.copy(telegramConnected = true, targetPhoneNumber = "123").isReadyToForward)
+    }
+
+    @Test
+    fun `the telegram http client is built once and shared`() {
+        assertSame(
+            "every message must reuse the same connection pool",
+            com.example.data.channel.TelegramChannel.defaultClient(),
+            com.example.data.channel.TelegramChannel.defaultClient()
+        )
     }
 
     @Test

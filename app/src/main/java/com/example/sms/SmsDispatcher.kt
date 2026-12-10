@@ -71,14 +71,15 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock 0
             }
 
-            if (!PermissionsHelper.getSnapshot(context).sendSms && config.channelSelection.usesSms) {
+            // Missing SEND_SMS is a setup problem, not a transient one. Every SMS row is failed
+            // with the reason the shop can act on, and the row is then left out of the send loop:
+            // doing both burned two rungs of the retry ladder and alerted the shop twice for one
+            // message.
+            val smsBlocked = !PermissionsHelper.getSnapshot(context).sendSms && config.channelSelection.usesSms
+            val sendable = if (smsBlocked) {
+                val reason = "صلاحية إرسال SMS غير ممنوحة"
                 batch.filter { it.channel == DispatchChannelNames.SMS }.forEach { entity ->
-                    val reason = "صلاحية إرسال SMS غير ممنوحة"
-                    if (entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST) {
-                        dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
-                    } else {
-                        scheduleRetryOrFail(dispatchDao, entity, reason)
-                    }
+                    dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
                     SmsFailureNotifier.reportFailure(
                         context = context,
                         dispatchId = entity.id,
@@ -88,10 +89,13 @@ class SmsDispatcher(private val context: Context) {
                         isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
                     )
                 }
+                batch.filter { it.channel != DispatchChannelNames.SMS }
+            } else {
+                batch
             }
 
             var processed = 0
-            for (item in batch) {
+            for (item in sendable) {
                 val sent = dispatchOne(item, config.preferredSubscriptionId, config.includeSenderHeader)
                 if (sent) {
                     processed++
@@ -172,18 +176,24 @@ class SmsDispatcher(private val context: Context) {
 
             is ChannelSendResult.Retry -> {
                 val reason = reasonArabic(item.channel, result.reason)
-                if (isSimTest) {
+                // One alert per message, at the moment it becomes terminal. A retry that is going
+                // to be attempted again in thirty seconds is not news the shop can act on, and a
+                // shop with a dead SIM was getting an urgent alert every few minutes.
+                val gaveUp = if (isSimTest) {
                     dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
+                    true
                 } else {
                     scheduleRetryOrFail(dispatchDao, item, reason)
                 }
-                reportFailure(item, -2, reason, isSimTest)
+                if (gaveUp) reportFailure(item, -2, reason, isSimTest)
                 false
             }
 
             is ChannelSendResult.Deferred -> {
-                deferOrFail(item, reasonArabic(item.channel, result.reason), result.delayMs, now)
-                reportFailure(item, -4, reasonArabic(item.channel, result.reason), isSimTest)
+                val reason = reasonArabic(item.channel, result.reason)
+                if (deferOrFail(item, reason, result.delayMs, now)) {
+                    reportFailure(item, -4, reason, isSimTest)
+                }
                 false
             }
 
@@ -213,12 +223,14 @@ class SmsDispatcher(private val context: Context) {
     /**
      * Environment failures are retried for up to a day from the moment the message arrived,
      * then they fail loudly rather than silently sitting in the queue forever.
+     *
+     * @return true when this attempt was the last one and the row is now terminal.
      */
-    private suspend fun deferOrFail(item: SmsDispatchEntity, reason: String, delayMs: Long, nowMs: Long) {
+    private suspend fun deferOrFail(item: SmsDispatchEntity, reason: String, delayMs: Long, nowMs: Long): Boolean {
         val nextAttempt = nextDeferAtMs(item.createdAtMs, delayMs, nowMs)
         if (nextAttempt == null) {
             dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, nowMs)
-            return
+            return true
         }
         dispatchDao.deferUntil(
             id = item.id,
@@ -227,6 +239,7 @@ class SmsDispatcher(private val context: Context) {
             errorReason = reason,
             nowMs = nowMs
         )
+        return false
     }
 
     private suspend fun onTelegramCredentialInvalid() {
@@ -272,26 +285,33 @@ class SmsDispatcher(private val context: Context) {
         internal const val SENT_CALLBACK_WINDOW_MS = 5L * 60L * 1000L
         private const val DEFER_HORIZON_MS = 24L * 60L * 60L * 1000L
 
+        /**
+         * Books the next rung of the retry ladder, or fails the row when there is none left.
+         *
+         * @return true when the ladder is exhausted, so the caller knows this is the moment the
+         *   shop should be told rather than every intermediate attempt.
+         */
         suspend fun scheduleRetryOrFail(
             dao: SmsDispatchDao,
             entity: SmsDispatchEntity,
             reason: String
-        ) {
+        ): Boolean {
             val now = System.currentTimeMillis()
             val nextAttempt = entity.retryCount + 1
             if (nextAttempt > RETRY_DELAYS_MS.size) {
                 dao.updateStatus(entity.id, DispatchStatus.FAILED, reason, now)
-            } else {
-                val delayMs = RETRY_DELAYS_MS[nextAttempt - 1]
-                dao.scheduleRetry(
-                    id = entity.id,
-                    status = DispatchStatus.RETRY_SCHEDULED,
-                    retryCount = nextAttempt,
-                    nextRetryAtMs = now + delayMs,
-                    errorReason = reason,
-                    nowMs = now
-                )
+                return true
             }
+            val delayMs = RETRY_DELAYS_MS[nextAttempt - 1]
+            dao.scheduleRetry(
+                id = entity.id,
+                status = DispatchStatus.RETRY_SCHEDULED,
+                retryCount = nextAttempt,
+                nextRetryAtMs = now + delayMs,
+                errorReason = reason,
+                nowMs = now
+            )
+            return false
         }
 
         /** Operator-facing Arabic text for a channel failure, keyed by the raw reason code. */

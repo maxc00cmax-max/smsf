@@ -149,8 +149,10 @@ tests passed". A single owner pushing directly does not need it yet.
 
 ## Known gaps
 
-- Instrumented tests (`app/src/androidTest`) are not run: they need a device or
-  emulator, which the pipeline deliberately does not provision.
+- Instrumented tests (`app/src/androidTest`) run in the `android-instrumented`
+  job on an API 30 emulator with KVM enabled. That job is the slowest and the
+  most sensitive to runner state: the emulator gets 15 minutes to boot, and a
+  boot that misses it fails `ci-required`.
 - The Firestore rules tests run in CI against the emulator, but only on the
   rules: they prove a client cannot read or write any collection. They do not
   exercise the Cloud Functions that hold the admin credentials, which are covered
