@@ -10,7 +10,12 @@
          shop can pick a wallet or a bank app that has no home-screen icon. QUERY_ALL_PACKAGES is
          required for that on Android 11 and newer. This app is installed from an APK, not from a
          store, so the store-side restrictions on this permission do not apply. -->
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <!-- Lint would rather this were a <queries> filter, but no intent filter describes "apps that
+         can post notifications": the picker has to list whatever is installed. Suppressed on
+         purpose, with the reason above. -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
 
     <queries>
         <intent>
