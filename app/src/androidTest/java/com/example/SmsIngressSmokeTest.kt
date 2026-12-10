@@ -1,5 +1,6 @@
 package com.example
 
+import android.provider.Telephony
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.data.ChannelSelection
@@ -46,6 +47,22 @@ class SmsIngressSmokeTest {
         val expected = arguments.getString("expectedSms").orEmpty().split(',').filter { it.isNotEmpty() }
         assumeTrue(expected.isNotEmpty())
         val rows = app.database.smsDispatchDao().observeRecentDispatches().first()
+        if (expected.sorted() != rows.map { it.messageBody }.sorted()) {
+            val config = app.securityRepository.getForwardingConfig()
+            val missed = app.database.missedInboundDao().observeRecent().first().map { it.reason }
+            val inbox = app.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI, arrayOf("_id", "date", "sub_id", "body"), null, null, null
+            )?.use { cursor ->
+                buildList {
+                    while (cursor.moveToNext()) {
+                        add("id=${cursor.getLong(0)},date=${cursor.getLong(1)},sub=${cursor.getInt(2)},expected=${cursor.getString(3) in expected}")
+                    }
+                }
+            }
+            val audit = app.securityRepository.runSecurityAudit()
+            System.out.println("Ingress diagnostics: inbox=$inbox missed=$missed flags=$audit ready=${config.isReadyToForward} " +
+                "enabled=${config.isForwardingEnabled} cursor=${app.securityRepository.inboxWatermarkMs()}:${app.securityRepository.inboxWatermarkId()}")
+        }
         assertEquals(expected.sorted(), rows.map { it.messageBody }.sorted())
         assertTrue(rows.all { it.destinationId == fixtureDestination.id })
         assertTrue(rows.all { it.status in setOf(DispatchStatus.PENDING, DispatchStatus.DEFERRED) })

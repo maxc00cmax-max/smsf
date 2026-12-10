@@ -13,6 +13,7 @@ import com.example.data.MissedReason
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class SmsBroadcastReceiver : BroadcastReceiver() {
@@ -111,12 +112,18 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         config: ForwardingConfig,
         now: Long
     ) {
-        val written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+        // Some default SMS apps commit to the provider after SMS_RECEIVED is delivered.
+        // Re-read the same source briefly rather than sending from PDUs under a second identity.
+        var written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+        repeat(PROVIDER_RECHECKS) {
+            if (written == 0) {
+                delay(PROVIDER_RECHECK_DELAY_MS)
+                written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
+            }
+        }
         SmsWatchdogJobService.schedule(context)
-        if (written <= 0) return
-
         val startedFgs = SmsForwardService.startOrKick(context)
-        if (!startedFgs) {
+        if (!startedFgs && written > 0) {
             SmsDispatcher(context).drainQueue()
         }
     }
@@ -161,6 +168,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     }
 
     private companion object {
+        const val PROVIDER_RECHECKS = 3
+        const val PROVIDER_RECHECK_DELAY_MS = 750L
         const val MISSED_DEDUPE_WINDOW_MS = 60_000L
     }
 }

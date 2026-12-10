@@ -197,8 +197,6 @@ jobs:
             -camera-back none -camera-front none -no-snapshot
           script: |
             ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
-            adb exec-out run-as com.aistudio.hisnsms.v8k4m2 cat files/incoming-sim-verified.png > app/build/incoming-sim-verified.png
-            test -s app/build/incoming-sim-verified.png
             ./scripts/sms-ingress-smoke.sh
       - name: Upload instrumented test reports
         if: always()

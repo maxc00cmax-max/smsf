@@ -22,9 +22,12 @@ boot_ready() {
 
 instrument() {
   local method="$1"; shift
-  adb shell am instrument -w -e class "$test_class#$method" "$@" "$runner" | tee /tmp/sms-ingress-instrumentation.log
-  grep -Fq 'OK (1 test)' /tmp/sms-ingress-instrumentation.log
-  if grep -Eq 'INSTRUMENTATION_STATUS_CODE: (-3|-4)' /tmp/sms-ingress-instrumentation.log; then
+  local class_method="$test_class#$method"
+  if [[ "$method" == ui ]]; then class_method=com.example.IncomingSimSelectorTest#showsTheActiveChoiceInArabic; fi
+  adb shell am instrument -w -r -e class "$class_method" "$@" "$runner" | tee /tmp/sms-ingress-instrumentation.log
+  grep -Eq '^INSTRUMENTATION_STATUS_CODE: 0' /tmp/sms-ingress-instrumentation.log || return 1
+  grep -Eq '^INSTRUMENTATION_CODE: -1' /tmp/sms-ingress-instrumentation.log || return 1
+  if grep -Eq '^INSTRUMENTATION_STATUS_CODE: -[1-9]' /tmp/sms-ingress-instrumentation.log; then
     return 1
   fi
 }
@@ -44,6 +47,9 @@ esac
 adb shell svc wifi disable
 adb shell svc data disable
 ./gradlew --no-daemon -PlicenseGate=false :app:installDebug :app:installDebugAndroidTest
+instrument ui
+adb exec-out run-as "$app" cat files/incoming-sim-verified.png > app/build/incoming-sim-verified.png
+python3 -c 'from pathlib import Path; assert Path("app/build/incoming-sim-verified.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))'
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
@@ -62,7 +68,11 @@ fi
 adb emu sms send 15551230001 ingress-after-kill
 await_process
 sleep 8
-instrument checkQueue -e expectedSms ingress-after-kill
+if ! instrument checkQueue -e expectedSms ingress-after-kill; then
+  adb shell dumpsys role | grep -E -A3 'android.app.role.SMS' || true
+  adb logcat -d -s InboundSmsHandler GsmInboundSmsHandler SmsBroadcastReceiver AndroidRuntime System.out | tail -160
+  exit 1
+fi
 
 adb reboot
 boot_ready
