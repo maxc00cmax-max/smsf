@@ -14,10 +14,12 @@ paths = [
 ]
 
 # The generic-api-key heuristic fires on any "name = value" pair whose name
-# contains key/secret/token, so it needs one project-specific exemption: the
-# byte-length constant minPrivateKeyBytes. Every other rule keeps running.
+# contains key/secret/token, so it needs project-specific exemptions: the
+# byte-length constant minPrivateKeyBytes, and the preference name of the
+# destination list (cfg_destinations_v1), which is a settings key, not a secret.
+# Every other rule keeps running.
 [[rules]]
 id = "generic-api-key"
 [rules.allowlist]
 regexTarget = "match"
-regexes = ['''minPrivateKeyBytes''']
+regexes = ['''minPrivateKeyBytes''', '''cfg_destinations_v1''']

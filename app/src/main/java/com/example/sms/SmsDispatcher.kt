@@ -100,9 +100,9 @@ class SmsDispatcher(private val context: Context) {
             var processed = 0
             val blockedChannels = mutableSetOf<String>()
             for (item in sendable) {
-                // A message that is going to be retried holds back the ones behind it on the same
-                // channel: when the network comes back the shop's phone receives them in the order
-                // they arrived, not shuffled by which one failed first.
+                // A message that is going to be retried holds back the ones behind it for the same
+                // destination: when the network comes back that destination receives the shop's
+                // messages in the order they arrived, and no other destination waits for it.
                 val queueKey = item.destinationId.ifBlank { item.channel }
                 if (queueKey in blockedChannels) continue
                 val outcome = dispatchOne(item, config)
@@ -122,7 +122,9 @@ class SmsDispatcher(private val context: Context) {
             val isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
             val config = securityRepo.getForwardingConfig()
 
-            if (!PermissionsHelper.getSnapshot(context).sendSms) {
+            // A Telegram destination needs no SMS permission, so the gate is per row, not per app.
+            val needsSmsPermission = entity.channel == DispatchChannelNames.SMS
+            if (needsSmsPermission && !PermissionsHelper.getSnapshot(context).sendSms) {
                 val reason = "صلاحية إرسال SMS غير ممنوحة على هذا الهاتف"
                 dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
                 SmsFailureNotifier.reportFailure(

@@ -817,7 +817,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 forwardingConfig = refreshed,
                 telegramConnected = refreshed.destinations.any { d ->
-                    d.kind == DestinationKind.TELEGRAM && it.isComplete
+                    d.kind == DestinationKind.TELEGRAM && d.isComplete
                 },
                 telegramStatusMessage = message ?: it.telegramStatusMessage
             )
