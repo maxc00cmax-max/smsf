@@ -77,6 +77,20 @@ for name in ("offline-pin-setup", "offline-pin-entry"):
     data = Path(f"app/build/{name}.png").read_bytes()
     assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
     assert len(data) > 2000, f"{name} is too small to be a screenshot"'
+
+# The offline token screen: the ungated build's only way into the offline edition, and the door back
+# when the token lapses. Photographed for the same reason as the PIN screens: a lock nobody has
+# looked at is a lock nobody has checked.
+adb shell am instrument -w -r -e class com.example.OfflineTokenScreenShotTest "$runner" | tee /tmp/offline-token-instrumentation.log
+grep -Eq '^OK ' /tmp/offline-token-instrumentation.log
+for shot in offline-token-entry offline-token-entry-filled offline-token-renewal; do
+  adb exec-out run-as "$app" cat "files/$shot.png" > "app/build/$shot.png"
+done
+python3 -c 'from pathlib import Path
+for name in ("offline-token-entry", "offline-token-entry-filled", "offline-token-renewal"):
+    data = Path(f"app/build/{name}.png").read_bytes()
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
+    assert len(data) > 2000, f"{name} is too small to be a screenshot"'
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
