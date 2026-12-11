@@ -342,6 +342,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     // The offline edition's PIN gate outranks everything, including a valid licence.
                     editionStore.isOfflineEdition() && !cur.offlinePinVerified ->
                         if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
+                    // The offline edition has no licence token, so the licence branches below would
+                    // send a verified offline install back to the activation screen.
+                    editionStore.isOfflineEdition() -> AppScreen.USER_DASHBOARD
                     cur.adminSessionActive && cur.currentScreen == AppScreen.ADMIN_DASHBOARD ->
                         AppScreen.ADMIN_DASHBOARD
                     cur.adminSessionActive && cur.currentScreen == AppScreen.USER_DASHBOARD && snapshot.license is LicenseSessionState.ActiveUser ->

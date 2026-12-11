@@ -59,6 +59,10 @@ class SecurityRepository(
                 isUngated = true
             )
         }
+        // The offline edition is its own authority: the signed token she activated with is the
+        // licence, and its expiry is enforced by OfflineExpiryEnforcer. Without this the drain would
+        // fail every message as "licence expired" on a phone that has no licence by design.
+        OfflineLicence.session(vault)?.let { return it }
         val clockStatus = clockGuard.checkAndAdvanceClock()
         if (clockStatus is ClockStatus.Tampered) {
             return LicenseSessionState.ClockTampered
