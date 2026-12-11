@@ -334,6 +334,32 @@ private fun CompactDestinationsCard(
                             color = if (destination.isComplete) TextSecondary else AmberAccent
                         )
                     }
+                    if (destination.kind == DestinationKind.TELEGRAM) {
+                        TextButton(
+                            onClick = {
+                                onDestinationCommand(DestinationCommand.ApproveMoneyChat(destination.id))
+                            },
+                            modifier = Modifier.testTag("destination_approve_money_${destination.id}")
+                        ) {
+                            Text(
+                                stringResource(R.string.settings_money_chat_approve),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = EmeraldPrimary
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                onDestinationCommand(DestinationCommand.RevokeMoneyChat(destination.id))
+                            },
+                            modifier = Modifier.testTag("destination_revoke_money_${destination.id}")
+                        ) {
+                            Text(
+                                stringResource(R.string.settings_money_chat_revoke),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
+                        }
+                    }
                     HisnSwitch(
                         checked = destination.enabled,
                         onCheckedChange = {

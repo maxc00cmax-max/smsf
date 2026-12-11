@@ -72,6 +72,10 @@ class MoneyBotPollerTest {
             return true
         }
 
+        override fun clearOwnerChat(token: String) {
+            owners.remove(token)
+        }
+
         override fun pendingReset(token: String, chatId: String, senderId: String) =
             pending[key(token, chatId, senderId)]
 

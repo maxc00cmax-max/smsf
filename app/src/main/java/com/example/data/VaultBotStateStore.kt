@@ -42,6 +42,11 @@ class VaultBotStateStore(private val vault: VaultStore) : TelegramBotStateStore 
         return true
     }
 
+    override fun clearOwnerChat(token: String) {
+        vault.remove(ownerKey(token))
+        vault.flushWrites()
+    }
+
     override fun pendingReset(token: String, chatId: String, senderId: String): MoneyBotRouter.PendingReset? {
         val raw = vault.getString(pendingKey(token, chatId, senderId)) ?: return null
         val direction = when (raw.substringBefore(':')) {

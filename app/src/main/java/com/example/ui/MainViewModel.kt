@@ -13,10 +13,12 @@ import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
+import com.example.data.MoneyChatApproval
 import com.example.data.NotificationRuleDraft
 import com.example.data.RetentionPolicy
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import com.example.data.VaultBotStateStore
 import com.example.data.channel.DispatchChannelNames
 import com.example.data.channel.TelegramDirectConnector
 import com.example.data.cloud.CloudLicenseModel
@@ -785,6 +787,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 refreshAfterDestinationChange("تم حذف الوجهة")
             }
 
+            is DestinationCommand.ApproveMoneyChat -> viewModelScope.launch {
+                val message = withContext(Dispatchers.IO) { changeMoneyChat(command.id, approve = true) }
+                _uiState.update { it.copy(statusBannerMessage = message) }
+            }
+
+            is DestinationCommand.RevokeMoneyChat -> viewModelScope.launch {
+                val message = withContext(Dispatchers.IO) { changeMoneyChat(command.id, approve = false) }
+                _uiState.update { it.copy(statusBannerMessage = message) }
+            }
+
             is DestinationCommand.AddTelegram -> viewModelScope.launch {
                 _uiState.update { it.copy(isTestingTelegram = true) }
                 val outcome = withContext(Dispatchers.IO) {
@@ -816,6 +828,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(isTestingTelegram = false, telegramStatusMessage = message) }
                 refreshAfterDestinationChange()
             }
+        }
+    }
+
+    /**
+     * Approving or revoking the one chat where money commands may run.
+     *
+     * The rules live in [MoneyChatApproval] and the private-id rule in the state store, so a group is
+     * refused here for the same reason it is refused anywhere else. The bot loop reads the approval on
+     * its next poll, so a revocation applies to the next command, not the next launch.
+     */
+    private fun changeMoneyChat(destinationId: String, approve: Boolean): String {
+        val destination = securityRepo.destinationStore.load().firstOrNull { it.id == destinationId }
+            ?: return "الوجهة مش موجودة"
+        val approval = MoneyChatApproval(VaultBotStateStore(app.vault))
+        val outcome = if (approve) approval.approve(destination) else approval.revoke(destination)
+        return when (outcome) {
+            is MoneyChatApproval.Outcome.Approved ->
+                "تم اعتماد الشات ${outcome.chatId} للأرقام. الأزرار هتشتغل هناك بس."
+
+            is MoneyChatApproval.Outcome.Revoked ->
+                "تم إلغاء الاعتماد. الشات ده مش هيشوف أرقام تاني من أول أمر جديد."
+
+            is MoneyChatApproval.Outcome.Refused -> outcome.reason
         }
     }
 

@@ -7,4 +7,9 @@ sealed interface DestinationCommand {
     data class SetEnabled(val id: String, val enabled: Boolean) : DestinationCommand
 
     data class Remove(val id: String) : DestinationCommand
+
+    /** Money commands run in one approved private chat per bot. Only the app can grant this. */
+    data class ApproveMoneyChat(val id: String) : DestinationCommand
+
+    data class RevokeMoneyChat(val id: String) : DestinationCommand
 }

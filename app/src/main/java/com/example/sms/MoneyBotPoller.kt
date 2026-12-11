@@ -124,8 +124,12 @@ class MoneyBotPoller(
     companion object {
         const val GREETING = "البوت شغال. الأزرار تحت: اضغط على اللي تحبه وأنا أرد بالأرقام."
 
-        /** Plain, and it carries no number of any kind. */
-        const val REFUSAL = "الأرقام دي بتتبعت في الشات الخاص بس. الشات ده مش متعتمد للأرقام."
+        /**
+         * Plain, and it carries no number of any kind: no amount, no count, no period. It only says
+         * where the owner can approve the chat.
+         */
+        const val REFUSAL = "الأرقام دي بتتبعت في الشات الخاص بس. الشات ده مش متعتمد. " +
+            "لو إنت صاحب الحساب، اعتمد الشات من إعدادات التطبيق."
     }
 }
 
@@ -154,6 +158,9 @@ interface TelegramBotStateStore {
 
     /** Only a private chat can be approved. A group id is refused here, not later. */
     fun approveOwnerChat(token: String, chatId: String): Boolean
+
+    /** Revoking takes effect on the next command, not the next launch. */
+    fun clearOwnerChat(token: String)
 
     fun pendingReset(token: String, chatId: String, senderId: String): MoneyBotRouter.PendingReset?
 
