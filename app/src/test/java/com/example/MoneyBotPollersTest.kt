@@ -3,6 +3,7 @@ package com.example
 import com.example.sms.MoneyBotPoller
 import com.example.sms.MoneyBotPollers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,14 +110,22 @@ class MoneyBotPollersTest {
 
     @Test
     fun `removing a destination stops its loop`() = runBlocking {
-        // The loop is capped: a poll that returns without blocking would otherwise spin here forever,
-        // and that is exactly what hung the unit-test job.
-        var calls = 0
+        // The loop waits on a gate instead of spinning: a fake that returns instantly cannot show
+        // whether a loop was cancelled, and the earlier version of this test proved only that the
+        // scheduler is fast.
+        val gate = CompletableDeferred<Unit>()
+        var polls = 0
+        var cancelled = false
         val pollers = MoneyBotPollers(
             scope = scope,
             pollOnce = {
-                calls++
-                if (calls >= 500) throw CancellationException("stop")
+                polls++
+                try {
+                    gate.await()
+                } catch (cancellation: CancellationException) {
+                    cancelled = true
+                    throw cancellation
+                }
                 MoneyBotPoller.PollResult(0, 0L)
             },
             hello = { },
@@ -124,11 +133,11 @@ class MoneyBotPollersTest {
         )
         pollers.sync(listOf(destination("tok")))
         repeat(10) { yield() }
-        val afterFirst = calls
-        assertTrue("the loop should have polled at least once", afterFirst in 1..499)
+        assertEquals("one loop, waiting on the gate", 1, polls)
 
         pollers.sync(emptyList())
         repeat(10) { yield() }
-        assertEquals("a removed destination must stop polling", afterFirst, calls)
+        assertTrue("the loop must be cancelled when its destination goes", cancelled)
+        assertEquals("no further poll may start", 1, polls)
     }
 }
