@@ -29,6 +29,11 @@ env:
   KEY_ALIAS: hisn-release
   # SHA-256 of the release certificate. A build signed with any other key fails.
   EXPECTED_CERT_SHA256: ab25a736e1f873597144aeb31a658ace4d91dee8f9363b776f27dabcea3843c4
+  # The public half of the key that signs offline edition tokens (EC P-256, X.509 DER, base64).
+  # Public by design: it is what the app checks a token against. A build without it refuses every
+  # token, so it is set here and the step after the build proves it reached the APK.
+  # The private half is in the vault and nowhere else. See docs/offline-token-minting.md.
+  OFFLINE_TOKEN_PUBLIC_KEY: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjibaC2SbveUUHAh0AKXNT8KRGdS1pCvMIcoBz9scrtv2YbeaaNlZnVFw9coMstBfO1sKhQBNNWlx50CVLLnbxA=='
 
 jobs:
   signed-release:
@@ -80,6 +85,17 @@ jobs:
             echo "building the gated variant"
             ./gradlew --no-daemon --stacktrace --no-configuration-cache assembleRelease
           fi
+
+      - name: Prove the offline token public key is inside the APK
+        run: |
+          set -euo pipefail
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          echo "apk: $APK"
+          if ! unzip -p "$APK" 'classes*.dex' | grep -aF -q "$OFFLINE_TOKEN_PUBLIC_KEY"; then
+            echo "::error::the offline token public key is not in $APK: this build would refuse every offline token"
+            exit 1
+          fi
+          echo "offline token public key found in the APK"
 
       - name: Verify the APK is signed with the release key
         run: |
