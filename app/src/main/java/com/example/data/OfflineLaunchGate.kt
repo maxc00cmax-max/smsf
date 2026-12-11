@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.security.OfflineExpiryPolicy
+
 /**
  * Where an offline install starts, in her order: the token first, then the permissions, then the six
  * digit PIN, and only then the app.
@@ -46,4 +48,25 @@ object OfflineLaunchGate {
         !permissionsGranted -> Screen.PERMISSIONS
         else -> Screen.DASHBOARD
     }
+
+    /**
+     * Whether the token entry belongs on the dashboard.
+     *
+     * The ungated build needs it because it opens on the dashboard and never shows the activation
+     * screen, which is where the token field otherwise lives. It disappears once this install is the
+     * offline edition, so an activated phone has no second door into activation. It comes back when
+     * the token has lapsed, because renewal is then the only way forwarding returns.
+     */
+    fun offlineTokenEntryVisible(
+        licenseGateEnabled: Boolean,
+        offlineEdition: Boolean,
+        renewalDue: Boolean
+    ): Boolean = renewalDue || (!licenseGateEnabled && !offlineEdition)
+
+    /**
+     * A lapsed token: past its date and past the week of grace. Renewal is the only thing that puts
+     * forwarding back, so the app has to offer the token screen rather than only stop and wait.
+     */
+    fun renewalDue(expiresAtMs: Long, nowMs: Long): Boolean =
+        expiresAtMs > 0L && OfflineExpiryPolicy.state(expiresAtMs, nowMs) == OfflineExpiryPolicy.State.EXPIRED
 }

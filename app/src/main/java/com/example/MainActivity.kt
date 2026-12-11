@@ -16,6 +16,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.activation.ActivationScreen
 import com.example.ui.admin.AdminDashboardScreen
 import com.example.ui.gate.OfflinePinScreen
+import com.example.ui.gate.OfflineTokenScreen
 import com.example.ui.gate.PermissionsGateScreen
 import com.example.ui.theme.HisnSmsTheme
 import com.example.ui.user.UserDashboardScreen
@@ -56,6 +57,13 @@ class MainActivity : ComponentActivity() {
                         onSaveBackendUrl = viewModel::saveCloudBackendUrl
                     )
 
+                    AppScreen.OFFLINE_TOKEN_ENTRY -> OfflineTokenScreen(
+                        state = uiState,
+                        onInputChange = viewModel::updateActivationInput,
+                        onSubmit = viewModel::submitOfflineToken,
+                        onCancel = viewModel::cancelOfflineTokenEntry
+                    )
+
                     AppScreen.PIN_SETUP, AppScreen.PIN_ENTRY -> OfflinePinScreen(
                         state = uiState,
                         onPinChange = viewModel::updateOfflinePin,
@@ -92,6 +100,7 @@ class MainActivity : ComponentActivity() {
                         onClearMissed = viewModel::clearMissedInbound,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
                         onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
+                        onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
                         onBannerShown = viewModel::clearBanner
                     )
 

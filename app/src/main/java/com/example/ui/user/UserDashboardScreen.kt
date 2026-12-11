@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
@@ -46,6 +48,7 @@ import com.example.R
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationRuleDraft
+import com.example.data.OfflineLaunchGate
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.ui.FormatUtils
@@ -92,6 +95,7 @@ fun UserDashboardScreen(
     onClearMissed: () -> Unit,
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
+    onStartOfflineTokenEntry: () -> Unit,
     onBannerShown: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -206,6 +210,20 @@ fun UserDashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
+                    if (OfflineLaunchGate.offlineTokenEntryVisible(
+                            licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
+                            offlineEdition = state.offlineEdition,
+                            renewalDue = state.offlineRenewalDue
+                        )
+                    ) {
+                        item {
+                            offlineTokenEntryCard(
+                                renewal = state.offlineRenewalDue,
+                                onStart = onStartOfflineTokenEntry
+                            )
+                        }
+                    }
+
                     userHeroSection(
                         state = state,
                         successCount = successCount,
@@ -318,4 +336,48 @@ private fun channelSelectionWith(telegram: Boolean, sms: Boolean): ChannelSelect
     telegram && sms -> ChannelSelection.BOTH
     telegram -> ChannelSelection.TELEGRAM_ONLY
     else -> ChannelSelection.SMS_ONLY
+}
+
+/**
+ * The ungated build's door to the offline edition, and the renewal door once the token lapses.
+ *
+ * It is here rather than on a settings page because the ungated build never shows the activation
+ * screen, so without this card the token would have nowhere to be pasted.
+ */
+@Composable
+private fun offlineTokenEntryCard(renewal: Boolean, onStart: () -> Unit) {
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = if (renewal) "صلاحية التوكين خلصت" else "نسخة التوكين (أوفلاين)",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary
+            )
+            Text(
+                text = if (renewal) {
+                    "الصق توكين جديد عشان التحويل يرجع يشتغل."
+                } else {
+                    "لو معاك توكين للنسخة اللي بتفتح برقم سري، فعّله من هنا."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            TextButton(
+                onClick = onStart,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("open_offline_token_entry")
+            ) {
+                Text(
+                    text = if (renewal) "جدّد التوكين" else "فعّل توكين النسخة",
+                    color = EmeraldBright
+                )
+            }
+        }
+    }
 }

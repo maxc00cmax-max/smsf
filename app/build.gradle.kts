@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.hisnsms.v8k4m2"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1-offline"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     val cloudUrl = (project.findProperty("CLOUD_BACKEND_URL") ?: System.getenv("CLOUD_BACKEND_URL") ?: "").toString().replace("\"", "")

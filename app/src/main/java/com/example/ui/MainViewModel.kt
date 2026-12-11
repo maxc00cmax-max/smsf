@@ -18,6 +18,7 @@ import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineActivation
 import com.example.data.OfflineActivationService
 import com.example.data.OfflineExpiryEnforcer
+import com.example.data.OfflineLaunchGate
 import com.example.data.OfflineRecovery
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
@@ -35,6 +36,7 @@ import com.example.security.LicenseHeartbeatState
 import com.example.security.LicenseIssuePolicy
 import com.example.security.OfflineEditionStore
 import com.example.security.OfflinePinGate
+import com.example.security.OfflineToken
 import com.example.security.PendingLicenseRequest
 import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
@@ -81,6 +83,9 @@ import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     ACTIVATION,
+
+    /** The offline token: first activation in the ungated build, and renewal when it lapses. */
+    OFFLINE_TOKEN_ENTRY,
 
     /** First run of the offline edition: she chooses the six digit PIN. */
     PIN_SETUP,
@@ -146,6 +151,9 @@ data class MainUiState(
     /** Destination ids whose Telegram chat is the approved money chat. Shown as a badge, not a guess. */
     val moneyChatApprovedIds: Set<String> = emptySet(),
     val offlineEdition: Boolean = false,
+
+    /** True when the offline edition's token has run out: the token screen is the way back. */
+    val offlineRenewalDue: Boolean = false,
     val offlinePin: String = "",
     val offlinePinConfirm: String = "",
     val offlinePinError: String? = null,
@@ -339,6 +347,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             _uiState.update { cur ->
                 val nextScreen = when {
+                    // A screen she opened for the token must not be bounced by a background refresh.
+                    cur.currentScreen == AppScreen.OFFLINE_TOKEN_ENTRY -> AppScreen.OFFLINE_TOKEN_ENTRY
                     // The offline edition's PIN gate outranks everything, including a valid licence.
                     editionStore.isOfflineEdition() && !cur.offlinePinVerified ->
                         if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
@@ -358,6 +368,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentScreen = nextScreen,
                     deviceId = snapshot.deviceId,
                     licenseState = snapshot.license,
+                    offlineRenewalDue = editionStore.isOfflineEdition() &&
+                        OfflineLaunchGate.renewalDue(editionStore.expiresAtMs(), System.currentTimeMillis()),
                     securityAudit = snapshot.audit,
                     permissions = snapshot.perms,
                     oemGuide = snapshot.oemGuide,
@@ -421,6 +433,81 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * The ungated build's way into the offline edition: the token entry screen, and nothing else.
+     *
+     * Kept apart from the activation screen so a build with no server licence never shows a screen
+     * full of server-licence controls she cannot use.
+     */
+    fun startOfflineTokenEntry() {
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.OFFLINE_TOKEN_ENTRY,
+                activationInput = "",
+                activationError = null,
+                isActivating = false
+            )
+        }
+    }
+
+    fun cancelOfflineTokenEntry() {
+        _uiState.update {
+            it.copy(
+                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
+                    AppScreen.USER_DASHBOARD
+                } else {
+                    AppScreen.ACTIVATION
+                },
+                activationInput = "",
+                activationError = null,
+                isActivating = false
+            )
+        }
+    }
+
+    /**
+     * The offline token, and only the offline token. Unlike [submitActivation] this never falls
+     * through to the server licence path, because the build this screen belongs to has no server.
+     *
+     * Activation and renewal share it: a new token replaces the old expiry, the PIN and the frozen
+     * settings stay as they are, and an install that already has a PIN goes back to the app instead
+     * of being asked to choose a new one.
+     */
+    fun submitOfflineToken() {
+        if (_uiState.value.isActivating) return
+        val raw = _uiState.value.activationInput
+        _uiState.update { it.copy(isActivating = true, activationError = null) }
+        viewModelScope.launch {
+            val alreadyHasPin = withContext(Dispatchers.IO) { editionStore.hasPin() }
+            when (val offline = withContext(Dispatchers.IO) { OfflineActivationService(app.vault).activate(raw) }) {
+                is OfflineActivation.Activated -> _uiState.update {
+                    it.copy(
+                        offlineEdition = true,
+                        currentScreen = if (alreadyHasPin) AppScreen.USER_DASHBOARD else AppScreen.PIN_SETUP,
+                        offlineRenewalDue = false,
+                        offlinePinRecoverable = false,
+                        activationInput = "",
+                        activationError = null,
+                        isActivating = false,
+                        statusBannerMessage = if (alreadyHasPin) {
+                            "التوكين اتجدد. التحويل هيرجع يشتغل."
+                        } else {
+                            "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                        }
+                    )
+                }
+
+                is OfflineActivation.Rejected -> _uiState.update {
+                    it.copy(isActivating = false, activationError = offline.reason)
+                }
+
+                OfflineActivation.NotAnOfflineToken -> _uiState.update {
+                    it.copy(isActivating = false, activationError = OfflineToken.REASON_FORMAT)
+                }
+            }
+        }
+    }
+
     fun updateOfflinePin(value: String, confirming: Boolean) {
         val digits = value.filter { it.isDigit() }.take(6)
         _uiState.update {
@@ -444,9 +531,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         when (result) {
             OfflinePinGate.Result.Accepted -> {
+                // A lapsed token is the one thing that outranks the dashboard after a correct PIN:
+                // renewal is the only way forwarding comes back, so it has to be reachable.
+                val renewalDue = OfflineLaunchGate.renewalDue(
+                    editionStore.expiresAtMs(),
+                    System.currentTimeMillis()
+                )
                 _uiState.update {
                     it.copy(
-                        currentScreen = AppScreen.USER_DASHBOARD,
+                        currentScreen = if (renewalDue) AppScreen.OFFLINE_TOKEN_ENTRY else AppScreen.USER_DASHBOARD,
+                        offlineRenewalDue = renewalDue,
                         offlinePinVerified = true,
                         offlinePin = "",
                         offlinePinConfirm = "",

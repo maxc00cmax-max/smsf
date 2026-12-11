@@ -4,6 +4,20 @@ The offline edition of the app opens only with a token signed by a key the build
 is no server in the loop: the app holds the public half of one key, and a token signed with the private
 half is the only thing that opens it. The code is `app/src/main/java/com/example/security/OfflineToken.kt`.
 
+## The order to do it in, because activation is one-way
+
+Activating a token on an install does three things at once: it records the edition, it freezes the
+settings, and from the next launch the PIN comes before anything else. There is no switch back to the
+plain dashboard on that install short of reinstalling and clearing the app's data. So the order is:
+
+1. Install the build and open it. The ungated build opens on the dashboard, not on a token screen.
+2. Connect the bot, set the forwarding rule, the destination and the retention, and approve the money
+   chat, which is the only setting that keeps working after activation.
+3. Send a test message and check the log shows it forwarded.
+4. Activate the token last, from the card on the dashboard, then choose the six digit PIN.
+
+If the token is activated first, the settings freeze around whatever was set up at that moment.
+
 ## The shape of a token
 
 ```
