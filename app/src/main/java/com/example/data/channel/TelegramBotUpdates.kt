@@ -11,7 +11,7 @@ import org.json.JSONArray
  */
 object TelegramBotUpdates {
 
-    data class Update(val updateId: Long, val chatId: String, val text: String)
+    data class Update(val updateId: Long, val chatId: String, val senderId: String, val text: String)
 
     data class Batch(val updates: List<Update>, val nextOffset: Long)
 
@@ -32,10 +32,11 @@ object TelegramBotUpdates {
             if (updateId > highest) highest = updateId
             val message = item.optJSONObject("message") ?: continue
             val chatId = message.optJSONObject("chat")?.optString("id").orEmpty()
+            val senderId = message.optJSONObject("from")?.optString("id").orEmpty()
             val text = message.optString("text").orEmpty()
             if (chatId.isBlank() || text.isBlank()) continue
             if (chatId !in allowedChatIds) continue
-            updates += Update(updateId, chatId, text)
+            updates += Update(updateId, chatId, senderId, text)
         }
         // The offset moves past everything that arrived, including updates this destination ignored,
         // or Telegram would serve them again forever.

@@ -11,8 +11,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * The poll loop's memory: the offset and an armed reset survive a restart, two bots never share
- * either, and the raw token never becomes a storage key.
+ * The poll loop's memory: the offset, the approved money chat and an armed reset survive a restart,
+ * one bot never reads another's, the armed reset belongs to one chat and one sender, and the raw bot
+ * token never becomes a storage key.
  */
 class VaultBotStateStoreTest {
 
@@ -62,35 +63,67 @@ class VaultBotStateStoreTest {
     }
 
     @Test
-    fun `two bots do not share an offset or a pending reset`() {
+    fun `two bots do not share an offset, an owner chat or a pending reset`() {
         store.saveOffset("token-a", 10L)
         store.saveOffset("token-b", 99L)
         assertEquals(10L, store.offset("token-a"))
         assertEquals(99L, store.offset("token-b"))
 
-        store.savePendingReset("token-a", MoneyBotRouter.PendingReset(VfCashParser.Direction.SENT, 5_000L))
-        assertNull(store.pendingReset("token-b"))
-        assertEquals(VfCashParser.Direction.SENT, store.pendingReset("token-a")?.direction)
+        assertTrue(store.approveOwnerChat("token-a", "555"))
+        assertNull(store.ownerChat("token-b"))
+
+        store.savePendingReset(
+            "token-a",
+            "555",
+            "42",
+            MoneyBotRouter.PendingReset(VfCashParser.Direction.SENT, 5_000L)
+        )
+        assertNull(store.pendingReset("token-b", "555", "42"))
+        assertEquals(VfCashParser.Direction.SENT, store.pendingReset("token-a", "555", "42")?.direction)
     }
 
     @Test
-    fun `an armed reset is remembered with the direction and the time it was asked`() {
-        store.savePendingReset("token-a", MoneyBotRouter.PendingReset(VfCashParser.Direction.RECEIVED, 1_234L))
-        val restored = VaultBotStateStore(vault).pendingReset("token-a")!!
+    fun `an armed reset belongs to one chat and one sender`() {
+        store.savePendingReset(
+            "token-a",
+            "555",
+            "42",
+            MoneyBotRouter.PendingReset(VfCashParser.Direction.RECEIVED, 1_234L)
+        )
+        val restored = VaultBotStateStore(vault).pendingReset("token-a", "555", "42")!!
         assertEquals(VfCashParser.Direction.RECEIVED, restored.direction)
         assertEquals(1_234L, restored.askedAtMs)
 
-        store.clearPendingReset("token-a")
-        assertNull(store.pendingReset("token-a"))
+        assertNull("another chat must not see it", store.pendingReset("token-a", "-100777", "42"))
+        assertNull("another sender must not see it", store.pendingReset("token-a", "555", "99"))
+
+        store.clearPendingReset("token-a", "555", "42")
+        assertNull(store.pendingReset("token-a", "555", "42"))
+    }
+
+    @Test
+    fun `only a private chat can be approved for money`() {
+        assertFalse("a group id must be refused", store.approveOwnerChat("token-a", "-100777"))
+        assertNull(store.ownerChat("token-a"))
+
+        assertFalse("nonsense must be refused", store.approveOwnerChat("token-a", "not-a-chat"))
+        assertNull(store.ownerChat("token-a"))
+
+        assertTrue(store.approveOwnerChat("token-a", "555"))
+        assertEquals("555", store.ownerChat("token-a")?.chatId)
     }
 
     @Test
     fun `the raw bot token is never used as a storage key`() {
         store.saveOffset("123456789:AAsecretTokenValue", 7L)
-        assertEquals(1, vault.values.size)
-        val key = vault.values.keys.first()
-        assertFalse(key, key.contains("123456789"))
-        assertFalse(key, key.contains("secretTokenValue"))
-        assertTrue(key.startsWith("bot_offset_"))
+        store.approveOwnerChat("123456789:AAsecretTokenValue", "555")
+        val keys = vault.values.keys
+        assertTrue(keys.isNotEmpty())
+        for (key in keys) {
+            assertFalse(key, key.contains("123456789"))
+            assertFalse(key, key.contains("secretTokenValue"))
+        }
+        assertTrue(keys.any { it.startsWith("bot_offset_") })
+        assertTrue(keys.any { it.startsWith("bot_owner_") })
     }
 }
