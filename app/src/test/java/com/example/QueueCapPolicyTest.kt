@@ -81,7 +81,7 @@ class QueueCapPolicyTest {
     fun `a dropped row is still in the log, with a reason`() = runBlocking {
         queue(4)
         QueueCapPolicy.trim(db.smsDispatchDao(), nowMs = 2_000L, cap = 2)
-        assertEquals("nothing queued beyond the cap", 2, db.smsDispatchDao().getActionableBatch(10_000L).size)
+        assertEquals("nothing queued beyond the cap", 2, db.smsDispatchDao().countQueued())
 
         val droppedRows = (1..4).mapNotNull { db.smsDispatchDao().getById(it.toLong()) }
             .filter { it.status == DispatchStatus.DROPPED }

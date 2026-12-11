@@ -63,12 +63,12 @@ class Round1MoneyMathAuditTest {
             "تم تحويل 590 جنيه لرقم 01012345678 مصاريف الخدمة 6.20 جنيه رقم العملية: 555666777"
         ) as VfCashParser.Result.Money
         assertEquals(590_00L, result.movement.amountMinor)
-        assertEquals(592_20L, result.movement.totalOutflowMinor)
+        assertEquals(596_20L, result.movement.totalOutflowMinor)
 
         val text = reply(VfCashParser.Direction.SENT, VfCashParser.totals(listOf(result)))
         assertTrue(text, text.contains("المحوّل: 590.00 جنيه من 1 رسالة"))
         assertTrue(text, text.contains("مصاريف الخدمة: 6.20 جنيه"))
-        assertTrue(text, text.contains("الإجمالي الخارج: 592.20 جنيه"))
+        assertTrue(text, text.contains("الإجمالي الخارج: 596.20 جنيه"))
     }
 
     @Test
