@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -40,7 +41,6 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Send
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -286,7 +286,7 @@ private fun CompactDestinationsCard(
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                 Text("الوجهات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             }
 
@@ -1203,7 +1203,7 @@ private fun CompactTargetAndBalanceCard(
                         Spacer(Modifier.width(4.dp))
                         Text("جاري الفحص", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                     } else {
-                        Icon(Icons.Filled.Send, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
                         Text("فحص الرصيد", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
                     }
@@ -1521,7 +1521,7 @@ private fun CompactTelegramChannelCard(
     ) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                 Text("٥. قناة تليجرام للتوجيه", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             }
 

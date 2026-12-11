@@ -29,4 +29,12 @@
     <string name="missed_inbound_body">النص الأصلي موجود في صندوق رسائل الهاتف. راجع السبب ثم أصلحه ليعود التحويل.</string>
     <string name="action_clear">مسح</string>
     <string name="missed_inbound_more">و%1$d أخرى</string>
+    <string name="support_icon_desc">تليجرام</string>
+    <string name="support_button_default">دعم تليجرام</string>
+    <string name="gate_title">صلاحيات مطلوبة</string>
+    <string name="gate_hint">اضغط على كل صلاحية ناقصة، وامنحها من الشاشة التي تُفتح. التطبيق يعيد الفحص تلقائياً عند عودتك.</string>
+    <string name="gate_recheck">تحقق مرة أخرى</string>
+    <string name="gate_no_dialog_hint">لم تظهر نافذة الطلب؟ افتح إعدادات التطبيق</string>
+    <string name="gate_granted">ممنوحة</string>
+    <string name="gate_grant_action">منح</string>
 </resources>

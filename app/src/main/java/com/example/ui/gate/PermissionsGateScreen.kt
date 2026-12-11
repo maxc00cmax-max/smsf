@@ -34,8 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.sms.GateRow
 import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
@@ -86,7 +88,7 @@ fun PermissionsGateScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            "صلاحيات مطلوبة",
+            stringResource(R.string.gate_title),
             style = MaterialTheme.typography.titleLarge,
             color = TextPrimary,
             fontWeight = FontWeight.Bold
@@ -98,7 +100,7 @@ fun PermissionsGateScreen(
             modifier = Modifier.testTag("gate_summary")
         )
         Text(
-            "اضغط على كل صلاحية ناقصة، وامنحها من الشاشة التي تُفتح. التطبيق يعيد الفحص تلقائياً عند عودتك.",
+            stringResource(R.string.gate_hint),
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
@@ -117,7 +119,7 @@ fun PermissionsGateScreen(
                 .heightIn(min = 48.dp)
                 .testTag("gate_recheck_button")
         ) {
-            Text("تحقق مرة أخرى", style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.gate_recheck), style = MaterialTheme.typography.labelLarge)
         }
 
         TextButton(
@@ -129,7 +131,7 @@ fun PermissionsGateScreen(
             modifier = Modifier.testTag("gate_app_settings_button")
         ) {
             Text(
-                "لم تظهر نافذة الطلب؟ افتح إعدادات التطبيق",
+                stringResource(R.string.gate_no_dialog_hint),
                 style = MaterialTheme.typography.labelMedium,
                 color = TextMuted
             )
@@ -169,14 +171,14 @@ private fun GateRowCard(row: GateRow, onClick: () -> Unit) {
                     color = TextPrimary
                 )
                 Text(
-                    text = if (row.granted) "ممنوحة" else row.whyArabic,
+                    text = if (row.granted) stringResource(R.string.gate_granted) else row.whyArabic,
                     style = MaterialTheme.typography.bodySmall,
                     color = if (row.granted) TextSecondary else AmberAccent
                 )
             }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = if (row.granted) "✓" else "منح",
+                text = if (row.granted) "✓" else stringResource(R.string.gate_grant_action),
                 style = MaterialTheme.typography.labelLarge,
                 color = if (row.granted) EmeraldBright else AmberAccent
             )
