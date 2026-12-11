@@ -84,6 +84,27 @@ android {
   }
 }
 
+// A release build must fail with the fix in the message, and it must never be signed with the
+// debug key. The check runs only for release tasks, so debug builds, unit tests and the emulator
+// job keep working with no release keystore present.
+tasks.matching { it.name == "assembleRelease" || it.name == "bundleRelease" }.configureEach {
+  doFirst {
+    val keystorePath = System.getenv("KEYSTORE_PATH") ?: "$rootDir/my-upload-key.jks"
+    val keystore = file(keystorePath)
+    check(keystore.isFile) {
+      "release keystore missing at $keystorePath. Set KEYSTORE_PATH, STORE_PASSWORD, KEY_ALIAS and " +
+        "KEY_PASSWORD; see docs/release-signing.md."
+    }
+    check(keystore.canonicalPath != file("$rootDir/debug.keystore").canonicalPath) {
+      "refusing to sign a release build with the debug keystore: it installs over nothing and the " +
+        "certificate pin in the app would reject it."
+    }
+    check(!System.getenv("STORE_PASSWORD").isNullOrBlank()) {
+      "STORE_PASSWORD is not set, so the release keystore cannot be opened."
+    }
+  }
+}
+
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
 // to match the convention used in Web projects.
 secrets {
