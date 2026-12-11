@@ -34,7 +34,7 @@ data class SecurityAuditReport(
 
 object TamperIntegrityMonitor {
 
-    fun audit(context: Context, vault: KeystoreVault, clockTampered: Boolean): SecurityAuditReport {
+    fun audit(context: Context, vault: VaultStore, clockTampered: Boolean): SecurityAuditReport {
         val debugger = checkDebugger()
         val root = checkRoot()
         val hook = checkHookFrameworks() || checkFridaPort()

@@ -27,6 +27,9 @@ interface VaultStore {
 
     /** Commits pending writes. Returns false when the platform refused to persist them. */
     fun flushWrites(): Boolean
+
+    /** True when the store's key lives in the device keystore rather than in software. */
+    fun isHardwareKeystoreAvailable(): Boolean = false
 }
 
 class KeystoreVault(context: Context) : VaultStore {
@@ -36,7 +39,7 @@ class KeystoreVault(context: Context) : VaultStore {
 
     private val lock = Any()
 
-    fun isHardwareKeystoreAvailable(): Boolean {
+    override fun isHardwareKeystoreAvailable(): Boolean {
         return runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
             ks.load(null)
