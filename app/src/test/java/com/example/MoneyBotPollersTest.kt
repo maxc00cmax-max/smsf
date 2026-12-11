@@ -56,10 +56,17 @@ class MoneyBotPollersTest {
     fun `an exception in one bot does not stop the other, and a healthy bot greets once`() = runBlocking {
         val greeted = mutableListOf<String>()
         var healthyCalls = 0
+        var brokenCalls = 0
         val pollers = MoneyBotPollers(
             scope = scope,
             pollOnce = { destination ->
-                if (destination.token == "broken") error("boom")
+                if (destination.token == "broken") {
+                    // Capped for the same reason as below: without a real long poll, an always-failing
+                    // bot would spin this test forever.
+                    brokenCalls++
+                    if (brokenCalls >= 10) throw CancellationException("stop")
+                    error("boom")
+                }
                 healthyCalls++
                 if (healthyCalls >= 3) throw CancellationException("stop")
                 MoneyBotPoller.PollResult(0, 0L)
@@ -102,23 +109,26 @@ class MoneyBotPollersTest {
 
     @Test
     fun `removing a destination stops its loop`() = runBlocking {
+        // The loop is capped: a poll that returns without blocking would otherwise spin here forever,
+        // and that is exactly what hung the unit-test job.
         var calls = 0
         val pollers = MoneyBotPollers(
             scope = scope,
             pollOnce = {
                 calls++
+                if (calls >= 25) throw CancellationException("stop")
                 MoneyBotPoller.PollResult(0, 0L)
             },
             hello = { },
             delayFor = { }
         )
         pollers.sync(listOf(destination("tok")))
-        repeat(20) { yield() }
+        repeat(10) { yield() }
         val afterFirst = calls
-        assertTrue("the loop should have polled at least once", afterFirst > 0)
+        assertTrue("the loop should have polled at least once", afterFirst in 1..24)
 
         pollers.sync(emptyList())
-        repeat(20) { yield() }
-        assertEquals(afterFirst, calls)
+        repeat(10) { yield() }
+        assertEquals("a removed destination must stop polling", afterFirst, calls)
     }
 }
