@@ -67,7 +67,7 @@ jobs:
           set -euo pipefail
           if [ "$LICENSE_GATE" = "off" ]; then
             echo "building the ungated variant"
-            ./gradlew --no-daemon --stacktrace assembleRelease -PlicenseGate=false
+            ./gradlew --no-daemon --stacktrace --no-configuration-cache assembleRelease -PlicenseGate=false
             # Name it so nobody has to guess which APK they are holding. The signing key is the
             # same, so it installs straight over the gated build and back again.
             for f in app/build/outputs/apk/release/*.apk; do
@@ -78,7 +78,7 @@ jobs:
             done
           else
             echo "building the gated variant"
-            ./gradlew --no-daemon --stacktrace assembleRelease
+            ./gradlew --no-daemon --stacktrace --no-configuration-cache assembleRelease
           fi
 
       - name: Verify the APK is signed with the release key
