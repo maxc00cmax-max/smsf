@@ -55,7 +55,7 @@ class OfflineEditionStore(private val vault: VaultStore) {
         if (!isSixDigits(pin)) return false
         val salt = ByteArray(SALT_BYTES).also { SecureRandom().nextBytes(it) }
         vault.putString(KEY_PIN_SALT, salt.toHex())
-        vault.putString(KEY_PIN_HASH, hash(pin, salt))
+        vault.putString(KEY_PIN_HASH, hash(asciiDigits(pin), salt))
         vault.flushWrites()
         return true
     }
@@ -64,7 +64,7 @@ class OfflineEditionStore(private val vault: VaultStore) {
         if (!isSixDigits(pin)) return false
         val salt = vault.getString(KEY_PIN_SALT)?.hexToBytes() ?: return false
         val stored = vault.getString(KEY_PIN_HASH) ?: return false
-        return MessageDigest.isEqual(stored.toByteArray(), hash(pin, salt).toByteArray())
+        return MessageDigest.isEqual(stored.toByteArray(), hash(asciiDigits(pin), salt).toByteArray())
     }
 
     fun clearPin() {
@@ -79,6 +79,19 @@ class OfflineEditionStore(private val vault: VaultStore) {
         spec.clearPassword()
         return derived.toHex()
     }
+
+    /**
+     * The keyboard can produce Arabic-Indic digits and Kotlin's isDigit accepts them, so a PIN typed
+     * in one form and entered in the other would lock her out of a number she knows. Both are folded
+     * to the same six ASCII digits before anything is hashed or compared.
+     */
+    private fun asciiDigits(pin: String): String = pin.map { character ->
+        when (character) {
+            in '\u0660'..'\u0669' -> '0' + (character - '\u0660')
+            in '\u06F0'..'\u06F9' -> '0' + (character - '\u06F0')
+            else -> character
+        }
+    }.joinToString("")
 
     private fun isSixDigits(pin: String): Boolean = pin.length == PIN_LENGTH && pin.all { it.isDigit() }
 
