@@ -6,6 +6,7 @@ import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
+import com.example.data.QueueCapPolicy
 import com.example.data.RetentionPolicy
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
@@ -42,7 +43,12 @@ class SmsDispatcher(private val context: Context) {
 
             val now = System.currentTimeMillis()
             recoverStaleSending(now)
-            val batch = dispatchDao.getActionableBatch(now)
+            // The queue is bounded here, on every pass, not only when something new arrives: a shop
+            // whose destination was down for a day comes back to a queue inside its ceiling. The batch
+            // this pass is paced, so the backlog drains as a trickle rather than a flood.
+            QueueCapPolicy.trim(dispatchDao, now)
+            val queued = dispatchDao.countQueued()
+            val batch = dispatchDao.getActionableBatch(now).take(QueueCapPolicy.drainBatch(queued))
             if (batch.isEmpty()) return@withLock 0
 
             if (license !is LicenseSessionState.ActiveUser || audit.hasCriticalThreat) {

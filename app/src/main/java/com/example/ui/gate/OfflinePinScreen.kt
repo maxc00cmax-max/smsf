@@ -117,11 +117,15 @@ fun OfflinePinScreen(
                 )
             }
 
-            TextButton(
-                onClick = onAdminRecovery,
-                modifier = Modifier.testTag("offline_pin_admin_recovery")
-            ) {
-                Text("نسيت الرقم؟ افتح بتوكين الأدمن", color = TextSecondary)
+            // Only where a PIN already exists: offering to recover a PIN she has not set yet reads
+            // like a bug. It appears on entry, and on a re-setup after the admin token opened the lock.
+            if (!settingUp || state.offlinePinRecoverable) {
+                TextButton(
+                    onClick = onAdminRecovery,
+                    modifier = Modifier.testTag("offline_pin_admin_recovery")
+                ) {
+                    Text("نسيت الرقم؟ افتح بتوكين الأدمن", color = TextSecondary)
+                }
             }
 
             Button(

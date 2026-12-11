@@ -154,6 +154,11 @@ data class MainUiState(
     val offlineNeedsAdmin: Boolean = false,
     /** True while the lock screen has sent her to the token screen for the admin token. */
     val offlineRecoveringAdmin: Boolean = false,
+    /**
+     * True when the PIN setup follows an admin-token recovery, where a PIN already existed and the
+     * "forgot it" link makes sense. False on the very first run, where there is nothing to recover.
+     */
+    val offlinePinRecoverable: Boolean = false,
     val adminSessionActive: Boolean = false,
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
@@ -499,6 +504,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         _uiState.update {
                             it.copy(
                                 currentScreen = AppScreen.PIN_SETUP,
+                                offlinePinRecoverable = true,
                                 offlineRecoveringAdmin = false,
                                 offlineNeedsAdmin = false,
                                 offlinePinVerified = false,
@@ -532,6 +538,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(
                             offlineEdition = true,
                             currentScreen = AppScreen.PIN_SETUP,
+                            offlinePinRecoverable = false,
                             activationInput = "",
                             activationError = null,
                             isActivating = false,

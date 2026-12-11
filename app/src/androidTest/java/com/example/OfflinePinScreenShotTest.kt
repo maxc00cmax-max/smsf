@@ -2,6 +2,7 @@ package com.example
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
@@ -59,7 +60,8 @@ class OfflinePinScreenShotTest {
         compose.onNodeWithTag("offline_pin_confirm_input").assertIsEnabled()
         // Six digits in the first field only: still not submittable, because the second is empty.
         compose.onNodeWithTag("offline_pin_submit").assertIsNotEnabled()
-        compose.onNodeWithTag("offline_pin_admin_recovery").assertIsEnabled()
+        // First run: there is no PIN to forget yet, so the recovery link must not be offered.
+        compose.onNodeWithTag("offline_pin_admin_recovery").assertDoesNotExist()
     }
 
     @Test
