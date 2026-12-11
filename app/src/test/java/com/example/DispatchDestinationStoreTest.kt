@@ -40,6 +40,7 @@ class DispatchDestinationStoreTest {
         override fun remove(key: String) {
             values.remove(key)
         }
+        override fun flushWrites(): Boolean = true
     }
 
     private val legacy = TelegramCredentials(
