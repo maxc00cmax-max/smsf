@@ -211,6 +211,9 @@ jobs:
             app/build/money-badge-unapproved.png
             app/build/offline-pin-setup.png
             app/build/offline-pin-entry.png
+            app/build/offline-token-entry.png
+            app/build/offline-token-entry-filled.png
+            app/build/offline-token-renewal.png
           if-no-files-found: ignore
 
   android-lint:
