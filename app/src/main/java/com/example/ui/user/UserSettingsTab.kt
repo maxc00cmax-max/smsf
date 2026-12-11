@@ -88,6 +88,7 @@ import com.example.BuildConfig
 import com.example.R
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
 import com.example.data.NotificationFormatMode
 import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
