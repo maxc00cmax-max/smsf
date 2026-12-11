@@ -33,8 +33,13 @@ class MoneyBotPollers(
 
     /** Starts a loop for each new bot, cancels the ones whose destination was removed or disabled. */
     fun sync(destinations: List<MoneyBotPoller.BotDestination>) {
+        // Grouped, not associated: two destinations can share one bot, and both chats must survive or
+        // the second one would silently stop being answered.
         val wanted = destinations.filter { it.token.isNotBlank() && it.chatIds.isNotEmpty() }
-            .associateBy { it.token }
+            .groupBy { it.token }
+            .mapValues { (token, bound) ->
+                MoneyBotPoller.BotDestination(token = token, chatIds = bound.flatMap { it.chatIds }.toSet())
+            }
         synchronized(lock) {
             val gone = jobs.keys - wanted.keys
             for (token in gone) {

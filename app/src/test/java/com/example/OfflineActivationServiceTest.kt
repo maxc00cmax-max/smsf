@@ -9,6 +9,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.PublicKey
@@ -20,6 +23,8 @@ import java.security.PublicKey
  * admin token opening the user app, activation not recording the edition (which is what freezes the
  * settings), or a build with no key accepting anything.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class OfflineActivationServiceTest {
 
     private class MemoryVault : VaultStore {

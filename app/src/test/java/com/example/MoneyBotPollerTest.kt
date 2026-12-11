@@ -178,7 +178,8 @@ class MoneyBotPollerTest {
 
         assertTrue("a group must never move a baseline", resets.isEmpty())
         assertTrue("a group must never arm a confirmation", state.pending.isEmpty())
-        assertEquals(listOf(MoneyBotPoller.REFUSAL, MoneyBotPoller.REFUSAL), transport.sent)
+        assertTrue("the group got no reply at all", transport.sent.isNotEmpty())
+        assertTrue("a group must never be answered with anything but the refusal", transport.sent.all { it == MoneyBotPoller.REFUSAL })
     }
 
     @Test

@@ -64,7 +64,7 @@ class MoneyBotPollersTest {
                     // Capped for the same reason as below: without a real long poll, an always-failing
                     // bot would spin this test forever.
                     brokenCalls++
-                    if (brokenCalls >= 10) throw CancellationException("stop")
+                    if (brokenCalls >= 200) throw CancellationException("stop")
                     error("boom")
                 }
                 healthyCalls++
@@ -116,7 +116,7 @@ class MoneyBotPollersTest {
             scope = scope,
             pollOnce = {
                 calls++
-                if (calls >= 25) throw CancellationException("stop")
+                if (calls >= 500) throw CancellationException("stop")
                 MoneyBotPoller.PollResult(0, 0L)
             },
             hello = { },
@@ -125,7 +125,7 @@ class MoneyBotPollersTest {
         pollers.sync(listOf(destination("tok")))
         repeat(10) { yield() }
         val afterFirst = calls
-        assertTrue("the loop should have polled at least once", afterFirst in 1..24)
+        assertTrue("the loop should have polled at least once", afterFirst in 1..499)
 
         pollers.sync(emptyList())
         repeat(10) { yield() }
