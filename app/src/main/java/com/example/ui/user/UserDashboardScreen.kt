@@ -39,8 +39,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationRuleDraft
@@ -152,7 +154,7 @@ fun UserDashboardScreen(
                                 }
                             }
                             Column {
-                                Text("حصن الرسائل", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 if (activeLic != null) {
                                     Text(
                                         text = FormatUtils.formatRemainingTime(activeLic.expiresAtMs),
@@ -169,7 +171,7 @@ fun UserDashboardScreen(
                                     onClick = onReturnToAdmin,
                                     modifier = Modifier.testTag("return_to_admin_button")
                                 ) {
-                                    Text("الأدمن", color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                                    Text(stringResource(R.string.admin_badge), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
                                 }
                             }
                             IconButton(
@@ -178,7 +180,7 @@ fun UserDashboardScreen(
                                     .size(48.dp)
                                     .testTag("refresh_state_button")
                             ) {
-                                Icon(Icons.Filled.Refresh, "تحديث", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Filled.Refresh, stringResource(R.string.action_refresh), tint = TextSecondary, modifier = Modifier.size(18.dp))
                             }
                             // Nothing to lock in the ungated build, and tapping it would land on a
                             // screen that asks for a token, which that build must never do.
@@ -189,7 +191,7 @@ fun UserDashboardScreen(
                                         .size(48.dp)
                                         .testTag("lock_app_button")
                                 ) {
-                                    Icon(Icons.Filled.Lock, "قفل", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.Lock, stringResource(R.string.action_lock), tint = CrimsonAlert, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
