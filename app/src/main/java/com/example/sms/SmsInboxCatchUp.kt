@@ -41,7 +41,8 @@ object SmsInboxCatchUp {
                 subId = -1,
                 dispatchDao = database.smsDispatchDao(),
                 missedDao = database.missedInboundDao(),
-                nowMs = nowMs
+                nowMs = nowMs,
+                ledgerDao = database.moneyLedgerDao()
             )
         }
         date = rows.last().date
