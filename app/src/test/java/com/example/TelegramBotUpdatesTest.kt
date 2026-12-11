@@ -69,9 +69,9 @@ class TelegramBotUpdatesTest {
     @Test
     fun `non-text updates and malformed entries are skipped without losing the offset`() {
         val json = JSONArray(
-            """{"update_id":40,"message":{"chat":{"id":"555"},"photo":[{"file_id":"x"}]}},""" +
+            "[" + """{"update_id":40,"message":{"chat":{"id":"555"},"photo":[{"file_id":"x"}]}},""" +
                 """{"update_id":41},""" +
-                """{"update_id":42,"message":{"chat":{"id":"555"},"text":"تأكيد"}}"""
+                """{"update_id":42,"message":{"chat":{"id":"555"},"text":"تأكيد"}}""" + "]"
         )
         val batch = TelegramBotUpdates.parse(json, allowedChatIds = setOf("555"), lastOffset = 0)
         assertEquals(1, batch.updates.size)

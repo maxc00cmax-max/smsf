@@ -26,7 +26,9 @@ object TelegramBotUpdates {
         for (i in 0 until json.length()) {
             val item = json.optJSONObject(i) ?: continue
             val updateId = item.optLong("update_id", -1L)
-            if (updateId <= lastOffset) continue
+            // Telegram's offset is the first update id it should return, so an update whose id equals
+            // the stored offset is new, not old. Skipping it dropped the very next press.
+            if (updateId < lastOffset) continue
             if (updateId > highest) highest = updateId
             val message = item.optJSONObject("message") ?: continue
             val chatId = message.optJSONObject("chat")?.optString("id").orEmpty()
