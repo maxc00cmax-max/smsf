@@ -17,6 +17,7 @@ import com.example.data.MoneyChatApproval
 import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineActivation
 import com.example.data.OfflineActivationService
+import com.example.data.OfflineRecovery
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
@@ -34,6 +35,7 @@ import com.example.security.LicenseIssuePolicy
 import com.example.security.OfflineEditionStore
 import com.example.security.OfflinePinGate
 import com.example.security.PendingLicenseRequest
+import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
@@ -150,6 +152,8 @@ data class MainUiState(
     val offlinePinVerified: Boolean = false,
     val offlinePinLockedSeconds: Long = 0L,
     val offlineNeedsAdmin: Boolean = false,
+    /** True while the lock screen has sent her to the token screen for the admin token. */
+    val offlineRecoveringAdmin: Boolean = false,
     val adminSessionActive: Boolean = false,
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
@@ -390,6 +394,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Digits only, at most six: the field cannot hold anything the gate would refuse. */
+    /** Forgotten PIN, or the tries are gone: the admin token is the way back in, and only it. */
+    fun startOfflineAdminRecovery() {
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.ACTIVATION,
+                offlineRecoveringAdmin = true,
+                activationInput = "",
+                activationError = null
+            )
+        }
+    }
+
     fun updateOfflinePin(value: String, confirming: Boolean) {
         val digits = value.filter { it.isDigit() }.take(6)
         _uiState.update {
@@ -469,6 +485,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.isActivating) return
         val raw = _uiState.value.activationInput
         _uiState.update { it.copy(isActivating = true, activationError = null) }
+        if (_uiState.value.offlineRecoveringAdmin) {
+            viewModelScope.launch {
+                val service = OfflineActivationService(app.vault)
+                when (val recovery = withContext(Dispatchers.IO) { service.recoverWithAdmin(raw) }) {
+                    OfflineRecovery.Accepted -> {
+                        // The count starts again and she chooses a new PIN: nothing is wiped, and the
+                        // lock cannot be a dead end.
+                        withContext(Dispatchers.IO) {
+                            securityRepo.savePinLockoutState(PinLockoutPolicy.onAdminRecovery())
+                            editionStore.clearPin()
+                        }
+                        _uiState.update {
+                            it.copy(
+                                currentScreen = AppScreen.PIN_SETUP,
+                                offlineRecoveringAdmin = false,
+                                offlineNeedsAdmin = false,
+                                offlinePinVerified = false,
+                                offlinePin = "",
+                                offlinePinConfirm = "",
+                                offlinePinError = null,
+                                offlinePinLockedSeconds = 0L,
+                                activationInput = "",
+                                activationError = null,
+                                isActivating = false,
+                                statusBannerMessage = "توكين الأدمن مقبول. اختار رقم سري جديد."
+                            )
+                        }
+                    }
+
+                    is OfflineRecovery.Rejected -> _uiState.update {
+                        it.copy(isActivating = false, activationError = recovery.reason)
+                    }
+
+                    OfflineRecovery.NotAnOfflineToken -> _uiState.update {
+                        it.copy(isActivating = false, activationError = "ده مش توكين أدمن للنسخة دي")
+                    }
+                }
+            }
+            return
+        }
         viewModelScope.launch {
             when (val offline = withContext(Dispatchers.IO) { OfflineActivationService(app.vault).activate(raw) }) {
                 is OfflineActivation.Activated -> {

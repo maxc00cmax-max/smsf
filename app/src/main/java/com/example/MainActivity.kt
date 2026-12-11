@@ -59,7 +59,8 @@ class MainActivity : ComponentActivity() {
                     AppScreen.PIN_SETUP, AppScreen.PIN_ENTRY -> OfflinePinScreen(
                         state = uiState,
                         onPinChange = viewModel::updateOfflinePin,
-                        onSubmit = viewModel::submitOfflinePin
+                        onSubmit = viewModel::submitOfflinePin,
+                        onAdminRecovery = viewModel::startOfflineAdminRecovery
                     )
 
                     AppScreen.USER_DASHBOARD -> UserDashboardScreen(

@@ -2,6 +2,7 @@ package com.example
 
 import com.example.data.OfflineActivation
 import com.example.data.OfflineActivationService
+import com.example.data.OfflineRecovery
 import com.example.security.OfflineEditionStore
 import com.example.security.OfflineToken
 import com.example.security.VaultStore
@@ -112,5 +113,19 @@ class OfflineActivationServiceTest {
     fun `something that is not an offline token is left to the other activation path`() {
         assertEquals(OfflineActivation.NotAnOfflineToken, service().activate("HF1.something", now))
         assertEquals(OfflineActivation.NotAnOfflineToken, service().activate("", now))
+    }
+
+    @Test
+    fun `an admin token is the only thing that recovers a forgotten pin`() {
+        val admin = service().recoverWithAdmin(token(kind = OfflineToken.KIND_ADMIN), now)
+        assertTrue(admin.toString(), admin is OfflineRecovery.Accepted)
+
+        val userToken = service().recoverWithAdmin(token(kind = OfflineToken.KIND_USER), now)
+        assertTrue("a user token must not open the lock screen", userToken is OfflineRecovery.Rejected)
+
+        val foreignKey = KeyPairGenerator.getInstance("EC").apply { initialize(256) }.generateKeyPair()
+        val foreign = service(key = foreignKey.public)
+            .recoverWithAdmin(token(kind = OfflineToken.KIND_ADMIN), now)
+        assertTrue(foreign.toString(), foreign is OfflineRecovery.Rejected)
     }
 }

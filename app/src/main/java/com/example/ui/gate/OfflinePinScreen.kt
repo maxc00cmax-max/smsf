@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +38,8 @@ import com.example.ui.theme.TextSecondary
 fun OfflinePinScreen(
     state: MainUiState,
     onPinChange: (String, Boolean) -> Unit,
-    onSubmit: () -> Unit
+    onSubmit: () -> Unit,
+    onAdminRecovery: () -> Unit
 ) {
     val settingUp = state.currentScreen == AppScreen.PIN_SETUP
     val complete = state.offlinePin.length == PIN_LENGTH &&
@@ -109,6 +111,13 @@ fun OfflinePinScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
+            }
+
+            TextButton(
+                onClick = onAdminRecovery,
+                modifier = Modifier.testTag("offline_pin_admin_recovery")
+            ) {
+                Text("نسيت الرقم؟ افتح بتوكين الأدمن", color = TextSecondary)
             }
 
             Button(

@@ -32,6 +32,29 @@ class OfflineActivationService(
             is OfflineToken.Verification.Rejected -> OfflineActivation.Rejected(result.reason)
         }
     }
+
+    /**
+     * The admin token is the only way back in when the PIN is forgotten or the tries are gone. It is
+     * checked against the same key and a different kind, so a user token cannot stand in for it.
+     */
+    fun recoverWithAdmin(rawInput: String, nowMs: Long = System.currentTimeMillis()): OfflineRecovery {
+        val trimmed = rawInput.trim()
+        if (!trimmed.startsWith("${OfflineToken.PREFIX}.")) return OfflineRecovery.NotAnOfflineToken
+        val key = offlineKey() ?: return OfflineRecovery.Rejected(OfflineTokenKeys.MISSING_KEY)
+        return when (val result = OfflineToken.verify(trimmed, key, OfflineToken.KIND_ADMIN, nowMs)) {
+            is OfflineToken.Verification.Valid -> OfflineRecovery.Accepted
+            is OfflineToken.Verification.Rejected -> OfflineRecovery.Rejected(result.reason)
+        }
+    }
+}
+
+/** What came of an admin-token recovery attempt. */
+sealed interface OfflineRecovery {
+    data object Accepted : OfflineRecovery
+
+    data class Rejected(val reason: String) : OfflineRecovery
+
+    data object NotAnOfflineToken : OfflineRecovery
 }
 
 /** What came of an offline token entry. */
