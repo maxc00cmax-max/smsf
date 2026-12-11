@@ -37,4 +37,27 @@
     <string name="gate_no_dialog_hint">لم تظهر نافذة الطلب؟ افتح إعدادات التطبيق</string>
     <string name="gate_granted">ممنوحة</string>
     <string name="gate_grant_action">منح</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_retry">إعادة الإرسال</string>
+    <string name="action_retry_short">إعادة</string>
+    <string name="status_icon_failed">فشل</string>
+    <string name="status_relay_active">التوجيه نشط 24/7</string>
+    <string name="status_relay_stopped">التوجيه متوقف</string>
+    <string name="status_configure_hint">اضبط واختبر الإعدادات أدناه</string>
+    <string name="status_working">يعمل</string>
+    <string name="status_stopped">متوقف</string>
+    <string name="status_check_balance">فحص الرصيد</string>
+    <string name="status_battery_hint">أزل قيود البطارية للعمل المستمر.</string>
+    <string name="metric_sent">مُرسل</string>
+    <string name="metric_pending">انتظار</string>
+    <string name="metric_readiness">الجاهزية</string>
+    <string name="logs_title">٦. سجل التوجيه (%1$d)</string>
+    <string name="logs_filter_all">الكل</string>
+    <string name="logs_filter_success">ناجحة</string>
+    <string name="logs_filter_failed">فاشلة</string>
+    <string name="logs_empty">لا توجد عمليات بعد</string>
+    <string name="logs_no_results">لا توجد نتائج</string>
+    <string name="logs_hide_more">إخفاء الزائد</string>
+    <string name="logs_show_all">عرض الكل (%1$d)</string>
+    <string name="logs_test_target">اختبار ← %1$s</string>
 </resources>

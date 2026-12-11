@@ -34,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,7 +91,7 @@ fun LazyListScope.userHeroSection(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Filled.Error, "فشل", tint = CrimsonAlert, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Error, stringResource(R.string.status_icon_failed), tint = CrimsonAlert, modifier = Modifier.size(16.dp))
                             Text(
                                 text = alert.title,
                                 style = MaterialTheme.typography.titleMedium,
@@ -99,7 +100,7 @@ fun LazyListScope.userHeroSection(
                             )
                         }
                         IconButton(onClick = onDismissUrgentAlert, modifier = Modifier.size(48.dp)) {
-                            Icon(Icons.Filled.Close, "إغلاق", tint = TextSecondary, modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, stringResource(R.string.action_close), tint = TextSecondary, modifier = Modifier.size(16.dp))
                         }
                     }
 
@@ -125,7 +126,7 @@ fun LazyListScope.userHeroSection(
                             ) {
                                 Icon(Icons.Filled.Refresh, null, tint = TextPrimary, modifier = Modifier.size(14.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("إعادة الإرسال", color = TextPrimary, style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.action_retry), color = TextPrimary, style = MaterialTheme.typography.labelMedium)
                             }
                         }
                         Button(
@@ -144,7 +145,7 @@ fun LazyListScope.userHeroSection(
                                 .weight(1f)
                                 .heightIn(min = 48.dp)
                         ) {
-                            Text("فحص الرصيد", style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.status_check_balance), style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }
@@ -186,7 +187,7 @@ fun LazyListScope.userHeroSection(
                         ) {}
                         Column {
                             Text(
-                                text = if (isRunning) "التوجيه نشط 24/7" else "التوجيه متوقف",
+                                text = stringResource(if (isRunning) R.string.status_relay_active else R.string.status_relay_stopped),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -198,7 +199,7 @@ fun LazyListScope.userHeroSection(
                                 }.joinToString(" + ")
                                 "$sources ← ${cfg.destinationLabel()}"
                             } else {
-                                "اضبط واختبر الإعدادات أدناه"
+                                stringResource(R.string.status_configure_hint)
                             }
                             Text(
                                 text = routeSummary,
@@ -231,7 +232,7 @@ fun LazyListScope.userHeroSection(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (isRunning) "يعمل" else "متوقف",
+                            text = stringResource(if (isRunning) R.string.status_working else R.string.status_stopped),
                             style = MaterialTheme.typography.labelMedium,
                             color = if (isRunning) EmeraldBright else TextMuted,
                             fontWeight = FontWeight.Bold
@@ -248,10 +249,20 @@ fun LazyListScope.userHeroSection(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    MiniMetricPill(label = "مُرسل", value = successCount.toString(), accent = EmeraldBright, modifier = Modifier.weight(1f))
-                    MiniMetricPill(label = "انتظار", value = pendingCount.toString(), accent = AmberAccent, modifier = Modifier.weight(1f))
                     MiniMetricPill(
-                        label = "الجاهزية",
+                        label = stringResource(R.string.metric_sent),
+                        value = successCount.toString(),
+                        accent = EmeraldBright,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MiniMetricPill(
+                        label = stringResource(R.string.metric_pending),
+                        value = pendingCount.toString(),
+                        accent = AmberAccent,
+                        modifier = Modifier.weight(1f)
+                    )
+                    MiniMetricPill(
+                        label = stringResource(R.string.metric_readiness),
                         value = "${perms.readinessPercent}%",
                         accent = if (perms.allSystemImmunityGranted) EmeraldBright else AmberAccent,
                         modifier = Modifier.weight(1f)
@@ -271,7 +282,7 @@ fun LazyListScope.userHeroSection(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Filled.Warning, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
-                            Text("أزل قيود البطارية للعمل المستمر.", style = MaterialTheme.typography.bodySmall, color = AmberAccent)
+                            Text(stringResource(R.string.status_battery_hint), style = MaterialTheme.typography.bodySmall, color = AmberAccent)
                         }
                     }
                 }
