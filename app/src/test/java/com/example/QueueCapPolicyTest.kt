@@ -2,10 +2,10 @@ package com.example
 
 import androidx.room.Room
 import com.example.data.AppDatabase
-import com.example.data.DispatchChannelNames
 import com.example.data.DispatchStatus
 import com.example.data.QueueCapPolicy
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.DispatchChannelNames
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
