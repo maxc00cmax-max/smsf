@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -22,8 +23,11 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.AppScreen
 import com.example.ui.MainUiState
 import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.EmeraldOnPrimary
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.ObsidianBg
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -123,11 +127,17 @@ fun OfflinePinScreen(
             Button(
                 onClick = onSubmit,
                 enabled = complete,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = EmeraldPrimary,
+                    contentColor = EmeraldOnPrimary,
+                    disabledContainerColor = ObsidianSurfaceElevated,
+                    disabledContentColor = TextMuted
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("offline_pin_submit")
             ) {
-                Text(if (settingUp) "حفظ الرقم" else "دخول", color = EmeraldPrimary)
+                Text(if (settingUp) "حفظ الرقم" else "دخول")
             }
         }
     }
