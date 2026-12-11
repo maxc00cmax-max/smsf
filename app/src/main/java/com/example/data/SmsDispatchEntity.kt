@@ -22,6 +22,12 @@ object DispatchStatus {
      */
     const val SENT_UNCONFIRMED = "SENT_UNCONFIRMED"
     const val FAILED = "FAILED"
+
+    /**
+     * Dropped because the queue was full. A bounded queue that says so is better than one that grows
+     * until the phone dies: the oldest goes first, the row stays visible, and the count is honest.
+     */
+    const val DROPPED = "DROPPED"
 }
 
 @Entity(

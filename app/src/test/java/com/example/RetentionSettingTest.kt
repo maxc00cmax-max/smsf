@@ -2,8 +2,10 @@ package com.example
 
 import com.example.data.RetentionPolicy
 import com.example.data.SecurityRepository
+import com.example.security.PinLockoutPolicy
 import com.example.security.VaultStore
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -76,6 +78,28 @@ class RetentionSettingTest {
         assertEquals(RetentionPolicy.MIN_RETENTION_DAYS, repo.getForwardingConfig().bodyRetentionDays)
         repo.saveForwardingConfig(repo.getForwardingConfig().copy(bodyRetentionDays = 5_000))
         assertEquals(RetentionPolicy.MAX_RETENTION_DAYS, repo.getForwardingConfig().bodyRetentionDays)
+    }
+
+    @Test
+    fun `the pin lockout state is written down, so a restart does not clear it`() {
+        val repo = repository()
+        val now = 1_700_000_000_000L
+        var state = PinLockoutPolicy.State()
+        repeat(6) { state = PinLockoutPolicy.onWrongPin(state, now) }
+        repo.savePinLockoutState(state)
+
+        val restored = repo.pinLockoutState()
+        assertEquals(6, restored.wrongAttempts)
+        assertEquals(state.lockedUntilMs, restored.lockedUntilMs)
+        assertTrue(restored.isLocked(now))
+        assertEquals(PinLockoutPolicy.cooldownFor(6), restored.remainingLockMs(now))
+    }
+
+    @Test
+    fun `a fresh install has no lockout to resume`() {
+        val state = repository().pinLockoutState()
+        assertEquals(0, state.wrongAttempts)
+        assertEquals(0L, state.lockedUntilMs)
     }
 
     @Test

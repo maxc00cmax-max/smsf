@@ -7,6 +7,7 @@ import com.example.data.ForwardingConfig
 import com.example.data.MissedInboundDao
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
+import com.example.data.MoneyLedgerDao
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
@@ -50,9 +51,10 @@ object InboundQueueWriter {
         subId: Int,
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
-        nowMs: Long
+        nowMs: Long,
+        ledgerDao: MoneyLedgerDao? = null
     ): Int = writeMutex.withLock {
-        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs)
+        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs, ledgerDao)
     }
 
     private suspend fun writeLocked(
@@ -61,7 +63,8 @@ object InboundQueueWriter {
         subId: Int,
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
-        nowMs: Long
+        nowMs: Long,
+        ledgerDao: MoneyLedgerDao?
     ): Int {
         var written = 0
 
@@ -69,6 +72,10 @@ object InboundQueueWriter {
             val sender = message.sender
             val fullBody = message.body
             if (fullBody.isBlank()) continue
+            // The ledger is about the shop's money, not about this shop's forwarding rule, so it is
+            // written before the filters below. A ledger failure must never cost a forward, so it
+            // cannot throw out of here.
+            recordMoney(ledgerDao, fullBody, message.providerIdentity, nowMs)
             val sourceSubId = message.sourceSubscriptionId.takeIf { it >= 0 } ?: subId
 
             val simReason = ReceiveSimPolicy.skipReason(config.receiveSubscriptionId, sourceSubId)
@@ -137,6 +144,28 @@ object InboundQueueWriter {
         }
 
         return written
+    }
+
+    /**
+     * One row per provider row, and one per operation number: a message that arrives twice by two
+     * paths is one movement, and a re-capture of the same row is not a second one.
+     */
+    private suspend fun recordMoney(
+        ledgerDao: MoneyLedgerDao?,
+        body: String,
+        providerIdentity: String,
+        nowMs: Long
+    ) {
+        val dao = ledgerDao ?: return
+        val written = runCatching {
+            val row = MoneyLedgerRecorder.toEntity(body, providerIdentity, nowMs) ?: return@runCatching true
+            val operationNumber = row.operationNumber
+            if (operationNumber != null && dao.countByOperationNumber(operationNumber) > 0) return@runCatching true
+            dao.insertMovement(row)
+            true
+        }.getOrElse { false }
+        // A write that keeps failing is said out loud once in the app status, not swallowed.
+        if (written) LedgerWriteHealth.recordSuccess() else LedgerWriteHealth.recordFailure()
     }
 
     internal fun targetsFor(config: ForwardingConfig): List<DispatchDestination> = config.enabledDestinations()

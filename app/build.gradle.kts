@@ -31,6 +31,13 @@ android {
       .toString()
       .lowercase() != "false"
     buildConfigField("boolean", "LICENSE_GATE_ENABLED", licenseGateEnabled.toString())
+
+    // The public half of the key that signs the offline edition's tokens, base64 X.509. Empty by
+    // default, and an empty key fails closed: no token verifies until a build sets it.
+    val offlineTokenKey = (project.findProperty("offlineTokenKey") ?: System.getenv("OFFLINE_TOKEN_PUBLIC_KEY") ?: "")
+      .toString()
+      .replace("\"", "")
+    buildConfigField("String", "OFFLINE_TOKEN_PUBLIC_KEY", "\"$offlineTokenKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,

@@ -11,8 +11,10 @@ import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
 import com.example.security.LicenseHeartbeatState
+import com.example.security.OfflineEditionStore
 import com.example.security.OfflineTokenEngine
 import com.example.security.PendingLicenseRequest
+import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
@@ -57,6 +59,10 @@ class SecurityRepository(
                 isUngated = true
             )
         }
+        // The offline edition is its own authority: the signed token she activated with is the
+        // licence, and its expiry is enforced by OfflineExpiryEnforcer. Without this the drain would
+        // fail every message as "licence expired" on a phone that has no licence by design.
+        OfflineLicence.session(vault)?.let { return it }
         val clockStatus = clockGuard.checkAndAdvanceClock()
         if (clockStatus is ClockStatus.Tampered) {
             return LicenseSessionState.ClockTampered
@@ -279,12 +285,23 @@ class SecurityRepository(
         )
     }
 
-    fun saveReceiveSubscriptionId(subscriptionId: Int) {
+    /** Frozen with the rest of the settings once the offline edition is open. */
+    fun saveReceiveSubscriptionId(subscriptionId: Int): Boolean {
+        if (OfflineEditionStore(vault).settingsFrozen()) return false
         vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
         vault.flushWrites()
+        return true
     }
 
-    fun saveForwardingConfig(config: ForwardingConfig) {
+    /**
+     * @param origin who is saving. Her own changes are refused once the offline edition is activated
+     * and has been opened, because she asked that nobody changes the settings after that. The app's
+     * own safety writes (switching forwarding off when there is nowhere to deliver) still go through,
+     * or a frozen install could end up running with no destination.
+     * @return false when the settings are frozen and nothing was written.
+     */
+    fun saveForwardingConfig(config: ForwardingConfig, origin: SaveOrigin = SaveOrigin.USER): Boolean {
+        if (origin == SaveOrigin.USER && OfflineEditionStore(vault).settingsFrozen()) return false
         vault.putBoolean(KEY_CFG_SMS_ENABLED, config.smsForwardingEnabled)
         vault.putString(KEY_CFG_SECTION, config.sectionName.trim())
         vault.putString(KEY_CFG_MODE, config.matchMode.name)
@@ -319,6 +336,7 @@ class SecurityRepository(
             captureAll = config.notificationCaptureAll,
             captureOngoing = config.notificationCaptureOngoing
         )
+        return true
     }
 
     /** Rewrites the plain capture snapshot from the encrypted configuration. Run at startup. */
@@ -348,6 +366,22 @@ class SecurityRepository(
 
     fun inboxWatermarkId(): Long = vault.getString(INBOX_POSITION_PREF)?.substringAfter(':')?.toLongOrNull()
         ?: Long.MAX_VALUE
+
+    /**
+     * The PIN lockout state, written on every wrong try. It lives in the vault, not in memory, so
+     * force-quitting the app resumes the same count instead of clearing it.
+     */
+    fun pinLockoutState(): PinLockoutPolicy.State {
+        val raw = vault.getString(KEY_PIN_LOCKOUT) ?: return PinLockoutPolicy.State()
+        val attempts = raw.substringBefore(':').toIntOrNull() ?: return PinLockoutPolicy.State()
+        val lockedUntil = raw.substringAfter(':', "").toLongOrNull() ?: 0L
+        return PinLockoutPolicy.State(attempts, lockedUntil)
+    }
+
+    fun savePinLockoutState(state: PinLockoutPolicy.State) {
+        vault.putString(KEY_PIN_LOCKOUT, "${state.wrongAttempts}:${state.lockedUntilMs}")
+        vault.flushWrites()
+    }
 
     fun saveInboxPosition(date: Long, id: Long) {
         vault.putString(INBOX_POSITION_PREF, "$date:$id")
@@ -471,5 +505,6 @@ class SecurityRepository(
         private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
         private const val INBOX_POSITION_PREF = "sms_inbox_pos"
         private const val KEY_INBOX_WATERMARK_MS = "inbox_catch_up_watermark_ms"
+        private const val KEY_PIN_LOCKOUT = "pin_lockout_state"
     }
 }

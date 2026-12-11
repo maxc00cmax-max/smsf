@@ -68,6 +68,12 @@ class DispatchPolicyTest {
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
         override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0
         override suspend fun clearAll() = Unit
+
+        override suspend fun countQueued(): Int = 0
+
+        override suspend fun oldestQueuedIds(limit: Int): List<Long> = emptyList()
+
+        override suspend fun dropQueued(ids: List<Long>, reason: String, nowMs: Long): Int = 0
     }
 
     private fun dispatch(retryCount: Int) = SmsDispatchEntity(

@@ -207,6 +207,10 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             app/build/incoming-sim-verified.png
+            app/build/money-badge-approved.png
+            app/build/money-badge-unapproved.png
+            app/build/offline-pin-setup.png
+            app/build/offline-pin-entry.png
           if-no-files-found: ignore
 
   android-lint:

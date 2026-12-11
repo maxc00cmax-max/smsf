@@ -8,8 +8,14 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [SmsDispatchEntity::class, MissedInboundEntity::class, SmsPartReceipt::class],
-    version = 8,
+    entities = [
+        SmsDispatchEntity::class,
+        MissedInboundEntity::class,
+        SmsPartReceipt::class,
+        MoneyMovementEntity::class,
+        MoneyBaselineEntity::class
+    ],
+    version = 9,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -18,6 +24,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun missedInboundDao(): MissedInboundDao
 
     abstract fun smsPartReceiptDao(): SmsPartReceiptDao
+
+    abstract fun moneyLedgerDao(): MoneyLedgerDao
 
     companion object {
         @Volatile
@@ -90,9 +98,57 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * The money ledger. Amounts are piastres in whole numbers, the provider row is the unique key,
+         * and a reset is a baseline row rather than a delete, so nothing is ever removed here.
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `money_movements` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`providerIdentity` TEXT NOT NULL, " +
+                        "`operationNumber` TEXT, " +
+                        "`direction` TEXT NOT NULL, " +
+                        "`amountMinor` INTEGER NOT NULL, " +
+                        "`feeMinor` INTEGER, " +
+                        "`currency` TEXT NOT NULL, " +
+                        "`occurredAtMs` INTEGER NOT NULL, " +
+                        "`capturedAtMs` INTEGER NOT NULL, " +
+                        "`counterparty` TEXT, " +
+                        "`counterpartyPhone` TEXT, " +
+                        "`walletPhone` TEXT, " +
+                        "`skipReason` TEXT)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_money_movements_providerIdentity` " +
+                        "ON `money_movements` (`providerIdentity`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_money_movements_occurredAtMs` " +
+                        "ON `money_movements` (`occurredAtMs`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_money_movements_operationNumber` " +
+                        "ON `money_movements` (`operationNumber`)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `money_baselines` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`direction` TEXT NOT NULL, " +
+                        "`baselineMs` INTEGER NOT NULL, " +
+                        "`createdAtMs` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_money_baselines_direction_createdAtMs` " +
+                        "ON `money_baselines` (`direction`, `createdAtMs`)"
+                )
+            }
+        }
+
         /** Every migration, in order. Exposed so the instrumented tests can prove an upgrade. */
         val migrations: Array<Migration>
-            get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+            get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
