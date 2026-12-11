@@ -29,6 +29,7 @@ class ClockAnchorRecoveryTest {
         override fun putBoolean(key: String, value: Boolean) { map[key] = if (value) "1" else "0" }
         override fun getBoolean(key: String, defaultValue: Boolean): Boolean = map[key]?.let { it == "1" } ?: defaultValue
         override fun remove(key: String) { map.remove(key) }
+        override fun flushWrites(): Boolean = true
     }
 
     private val hour = 3_600_000L

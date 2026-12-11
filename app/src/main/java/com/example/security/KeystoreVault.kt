@@ -24,6 +24,12 @@ interface VaultStore {
     fun putBoolean(key: String, value: Boolean)
     fun getBoolean(key: String, defaultValue: Boolean = false): Boolean
     fun remove(key: String)
+
+    /** Commits pending writes. Returns false when the platform refused to persist them. */
+    fun flushWrites(): Boolean
+
+    /** True when the store's key lives in the device keystore rather than in software. */
+    fun isHardwareKeystoreAvailable(): Boolean = false
 }
 
 class KeystoreVault(context: Context) : VaultStore {
@@ -33,7 +39,7 @@ class KeystoreVault(context: Context) : VaultStore {
 
     private val lock = Any()
 
-    fun isHardwareKeystoreAvailable(): Boolean {
+    override fun isHardwareKeystoreAvailable(): Boolean {
         return runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
             ks.load(null)
@@ -51,7 +57,7 @@ class KeystoreVault(context: Context) : VaultStore {
     }
 
     /** Commit queued preference writes before declaring a persisted settings change complete. */
-    fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
+    override fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
 
     override fun getString(key: String): String? {
         synchronized(lock) {

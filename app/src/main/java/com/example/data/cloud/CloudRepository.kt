@@ -17,6 +17,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -231,17 +232,26 @@ class CloudRepository(
             .map { }
     }
 
+    /** One page at a time, so a shop with more than a page of licences can still see the rest. */
+    private val licensePageSize = 50
+
     suspend fun fetchServerLicensesAsAdmin(
-        adminSession: String
-    ): Result<List<CloudLicenseModel>> = withContext(Dispatchers.IO) {
+        adminSession: String,
+        offset: Int = 0,
+        limit: Int = licensePageSize
+    ): Result<CloudLicensePage> = withContext(Dispatchers.IO) {
         val url = baseUrl()
         if (url.isEmpty()) {
-            return@withContext Result.success(emptyList())
+            return@withContext Result.success(CloudLicensePage())
         }
-        postAdmin(url, "/v1/admin/licenses/list", "{}", adminSession)
+        val body = JSONObject()
+            .put("limit", limit)
+            .put("offset", offset)
+            .toString()
+        postAdmin(url, "/v1/admin/licenses/list", body, adminSession)
             .map { json ->
-                val arr = json.optJSONArray("items") ?: return@map emptyList()
-                buildList {
+                val arr = json.optJSONArray("items") ?: JSONArray()
+                val items = buildList {
                     for (i in 0 until arr.length()) {
                         val o = arr.optJSONObject(i) ?: continue
                         add(
@@ -260,6 +270,11 @@ class CloudRepository(
                         )
                     }
                 }
+                CloudLicensePage(
+                    items = items,
+                    hasMore = json.optBoolean("hasMore", false),
+                    offset = json.optInt("offset", offset)
+                )
             }
     }
 

@@ -116,6 +116,10 @@ class Query {
     return new Query(this.store, this.collectionName, { ...this.options, limit: count });
   }
 
+  offset(count) {
+    return new Query(this.store, this.collectionName, { ...this.options, offset: count });
+  }
+
   async get() {
     const params = [this.collectionName];
     let sql = `SELECT doc_id, body FROM ${TABLE} WHERE collection = ?`;
@@ -127,9 +131,14 @@ class Query {
       sql += ` ORDER BY json_extract(body, ?) ${this.options.order.direction}`;
       params.push(`$.${this.options.order.field}`);
     }
-    if (this.options.limit) {
+    if (this.options.limit || this.options.offset) {
+      // SQLite only accepts OFFSET after a LIMIT; -1 means "no limit".
       sql += " LIMIT ?";
-      params.push(this.options.limit);
+      params.push(this.options.limit || -1);
+    }
+    if (this.options.offset) {
+      sql += " OFFSET ?";
+      params.push(this.options.offset);
     }
     const out = await this.store.d1.prepare(sql).bind(...params).all();
     const rows = (out && out.results) || [];
@@ -153,7 +162,8 @@ class Store {
       doc: (id) => new DocRef(store, name, id),
       where: (field, op, value) => new Query(store, name).where(field, op, value),
       orderBy: (field, direction) => new Query(store, name).orderBy(field, direction),
-      limit: (count) => new Query(store, name).limit(count)
+      limit: (count) => new Query(store, name).limit(count),
+      offset: (count) => new Query(store, name).offset(count)
     };
   }
 

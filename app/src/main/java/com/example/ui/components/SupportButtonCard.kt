@@ -28,8 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.cloud.SupportConfigModel
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TelegramContainer
@@ -43,6 +45,8 @@ fun TelegramSupportCard(
 ) {
     if (!supportConfig.enabled || supportConfig.telegramUrl.isBlank()) return
     val context = LocalContext.current
+    val iconDescription = stringResource(R.string.support_icon_desc)
+    val defaultButtonTitle = stringResource(R.string.support_button_default)
 
     Card(
         colors = CardDefaults.cardColors(containerColor = TelegramContainer),
@@ -86,12 +90,12 @@ fun TelegramSupportCard(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Send,
-                        contentDescription = "تليجرام",
+                        contentDescription = iconDescription,
                         modifier = Modifier.size(15.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        text = supportConfig.buttonTitle.ifBlank { "دعم تليجرام" },
+                        text = supportConfig.buttonTitle.ifBlank { defaultButtonTitle },
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.SemiBold
                     )

@@ -344,16 +344,28 @@ async function route({ req, res, env, db }) {
     }
 
     if (req.method === "POST" && path === "/v1/admin/licenses/list") {
-      const snap = await db.collection("licenses").orderBy("createdAtMs", "desc").limit(100).get();
+      // Paged: the admin app asks for one page at a time, so a shop with more than a hundred
+      // licences can still see the rest instead of a silent cut at the first hundred.
+      const body = req.body || {};
+      const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 100);
+      const offset = Math.max(Number(body.offset) || 0, 0);
+      const snap = await db
+        .collection("licenses")
+        .orderBy("createdAtMs", "desc")
+        .limit(limit + 1)
+        .offset(offset)
+        .get();
+      // One row beyond the page tells us whether another page exists without a count query.
+      const hasMore = snap.docs.length > limit;
       // Never ship the encrypted bot token or a raw token to the admin app.
-      const items = snap.docs.map((doc) => {
+      const items = snap.docs.slice(0, limit).map((doc) => {
         const data = doc.data() || {};
         const item = { ...data, telegram: telegram.summarizeTelegramForAdmin(data.telegram) };
         // The issued token is shown once, at issuance; the list never re-serves it.
         delete item.token;
         return item;
       });
-      return res.status(200).json({ ok: true, items });
+      return res.status(200).json({ ok: true, items, limit, offset, hasMore });
     }
 
     // Telegram channel management. All four routes sit behind the signed-admin gate above.

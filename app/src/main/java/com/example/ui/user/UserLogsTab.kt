@@ -87,7 +87,7 @@ fun LazyListScope.userLogsSection(
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                        Text("٦. سجل التوجيه (${dispatches.size})", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(stringResource(R.string.logs_title, dispatches.size), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
                     if (dispatches.isNotEmpty()) {
                         TextButton(
@@ -95,7 +95,7 @@ fun LazyListScope.userLogsSection(
                             modifier = Modifier.testTag("clear_dispatch_history_button")
                         ) {
                             Text(
-                                text = "مسح",
+                                text = stringResource(R.string.action_clear),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary
                             )
@@ -104,14 +104,14 @@ fun LazyListScope.userLogsSection(
                 }
 
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    LogFilterChip("الكل", filterIdx == 0) { onFilterChange(0) }
-                    LogFilterChip("ناجحة", filterIdx == 1) { onFilterChange(1) }
-                    LogFilterChip("فاشلة", filterIdx == 2, isAlert = true) { onFilterChange(2) }
+                    LogFilterChip(stringResource(R.string.logs_filter_all), filterIdx == 0) { onFilterChange(0) }
+                    LogFilterChip(stringResource(R.string.logs_filter_success), filterIdx == 1) { onFilterChange(1) }
+                    LogFilterChip(stringResource(R.string.logs_filter_failed), filterIdx == 2, isAlert = true) { onFilterChange(2) }
                 }
 
                 if (visibleItems.isEmpty()) {
                     Text(
-                        text = if (dispatches.isEmpty()) "لا توجد عمليات بعد" else "لا توجد نتائج",
+                        text = stringResource(if (dispatches.isEmpty()) R.string.logs_empty else R.string.logs_no_results),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextMuted
                     )
@@ -128,7 +128,7 @@ fun LazyListScope.userLogsSection(
             item(key = "logs_more") {
                 TextButton(onClick = onToggleShowAll, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = if (showAllLogs) "إخفاء الزائد" else "عرض الكل (${filtered.size})",
+                        text = if (showAllLogs) stringResource(R.string.logs_hide_more) else stringResource(R.string.logs_show_all, filtered.size),
                         color = EmeraldBright,
                         style = MaterialTheme.typography.labelMedium
                     )
@@ -191,7 +191,7 @@ private fun CompactDispatchCard(
             ) {
                 Text(
                     text = if (isSimTest) {
-                        "اختبار ← ${item.targetPhone}"
+                        stringResource(R.string.logs_test_target, item.targetPhone)
                     } else {
                         "${item.originalSender} ← ${item.destinationLabel.ifBlank { item.targetPhone }}"
                     },
@@ -235,7 +235,7 @@ private fun CompactDispatchCard(
                         modifier = Modifier.testTag("retry_dispatch_button_${item.id}")
                     ) {
                         Text(
-                            text = "إعادة",
+                            text = stringResource(R.string.action_retry_short),
                             style = MaterialTheme.typography.labelMedium,
                             color = EmeraldBright
                         )

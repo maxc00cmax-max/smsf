@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -78,10 +79,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.cloud.CloudLicenseModel
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
@@ -101,15 +104,15 @@ import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-private data class DurationPreset(val label: String, val millis: Long)
+private data class DurationPreset(@StringRes val labelRes: Int, val millis: Long)
 
 private val DURATION_PRESETS = listOf(
-    DurationPreset("ساعة", 3_600_000L),
-    DurationPreset("24 ساعة", 86_400_000L),
-    DurationPreset("7 أيام", 7L * 86_400_000L),
-    DurationPreset("30 يوماً", 30L * 86_400_000L),
-    DurationPreset("90 يوماً", 90L * 86_400_000L),
-    DurationPreset("سنة", 365L * 86_400_000L)
+    DurationPreset(R.string.duration_hour, 3_600_000L),
+    DurationPreset(R.string.duration_hours_24, 86_400_000L),
+    DurationPreset(R.string.duration_days_7, 7L * 86_400_000L),
+    DurationPreset(R.string.duration_days_30, 30L * 86_400_000L),
+    DurationPreset(R.string.duration_days_90, 90L * 86_400_000L),
+    DurationPreset(R.string.duration_year, 365L * 86_400_000L)
 )
 
 @Composable
@@ -123,6 +126,7 @@ fun AdminDashboardScreen(
     onRefreshServerLicenses: () -> Unit,
     onSetServerLicenseStatus: (String, String) -> Unit,
     onAttachBotToLicense: (String, String) -> Unit,
+    onLoadMoreServerLicenses: () -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
@@ -193,9 +197,9 @@ fun AdminDashboardScreen(
                             ) {
                                 Icon(Icons.Filled.AdminPanelSettings, null, tint = AmberAccent, modifier = Modifier.size(20.dp))
                                 Column {
-                                    Text("لوحة الأدمن", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                    Text(stringResource(R.string.admin_panel_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                     Text(
-                                        text = if (state.isServerConfigured) "السيرفر متصل" else "لم يُضبط رابط السيرفر بعد",
+                                        text = stringResource(if (state.isServerConfigured) R.string.admin_server_connected else R.string.admin_server_missing),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (state.isServerConfigured) EmeraldBright else AmberAccent,
                                         maxLines = 1,
@@ -209,7 +213,7 @@ fun AdminDashboardScreen(
                                     onClick = onOpenUserPreview,
                                     modifier = Modifier.testTag("admin_user_preview_button")
                                 ) {
-                                    Text("المشغل", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                                    Text(stringResource(R.string.admin_operator), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                                 }
                                 IconButton(
                                     onClick = onLogout,
@@ -217,7 +221,12 @@ fun AdminDashboardScreen(
                                         .size(48.dp)
                                         .testTag("admin_logout_button")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, "خروج", tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Filled.Logout,
+                                        stringResource(R.string.admin_logout),
+                                        tint = CrimsonAlert,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                         }
@@ -236,13 +245,13 @@ fun AdminDashboardScreen(
                             Tab(
                                 selected = selectedTab == 0,
                                 onClick = { selectedTab = 0 },
-                                text = { Text("توليد", style = MaterialTheme.typography.labelMedium) },
+                                text = { Text(stringResource(R.string.admin_generate), style = MaterialTheme.typography.labelMedium) },
                                 icon = { Icon(Icons.Filled.Key, null, modifier = Modifier.size(15.dp)) }
                             )
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                text = { Text("فحص", style = MaterialTheme.typography.labelMedium) },
+                                text = { Text(stringResource(R.string.admin_check), style = MaterialTheme.typography.labelMedium) },
                                 icon = { Icon(Icons.AutoMirrored.Filled.ManageSearch, null, modifier = Modifier.size(15.dp)) }
                             )
                             Tab(
@@ -251,7 +260,12 @@ fun AdminDashboardScreen(
                                     selectedTab = 2
                                     onRefreshServerLicenses()
                                 },
-                                text = { Text("السيرفر (${state.serverLicenses.size})", style = MaterialTheme.typography.labelMedium) },
+                                text = {
+                                    Text(
+                                        stringResource(R.string.admin_server_tab, state.serverLicenses.size),
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                },
                                 icon = { Icon(Icons.Filled.Cloud, null, modifier = Modifier.size(15.dp)) }
                             )
                             Tab(
@@ -260,7 +274,7 @@ fun AdminDashboardScreen(
                                     selectedTab = 3
                                     onRefreshAudit()
                                 },
-                                text = { Text("الأمان", style = MaterialTheme.typography.labelMedium) },
+                                text = { Text(stringResource(R.string.admin_security_tab), style = MaterialTheme.typography.labelMedium) },
                                 icon = { Icon(Icons.Filled.Shield, null, modifier = Modifier.size(15.dp)) }
                             )
                         }
@@ -285,7 +299,8 @@ fun AdminDashboardScreen(
                         state = state,
                         onRefresh = onRefreshServerLicenses,
                         onSetStatus = onSetServerLicenseStatus,
-                        onAttachBot = onAttachBotToLicense
+                        onAttachBot = onAttachBotToLicense,
+                        onLoadMore = onLoadMoreServerLicenses
                     )
                     3 -> AdminSupportAndSecurityTab(
                         state = state,
@@ -336,14 +351,14 @@ private fun GeneratorTab(
                     modifier = Modifier.padding(10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("إنشاء توكين (ECDSA P-256)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text(stringResource(R.string.admin_create_token), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("قفل على جهاز العميل", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                        Text(stringResource(R.string.admin_bind_device), style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                         HisnSwitch(checked = deviceBound, onCheckedChange = { deviceBound = it })
                     }
 
@@ -354,7 +369,7 @@ private fun GeneratorTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("admin_target_device_input"),
-                            label = { Text("معرف الجهاز (DEV-...)", style = MaterialTheme.typography.bodySmall) },
+                            label = { Text(stringResource(R.string.admin_device_id_label), style = MaterialTheme.typography.bodySmall) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             trailingIcon = {
@@ -362,7 +377,7 @@ private fun GeneratorTab(
                                     onClick = { targetDeviceId = state.deviceId },
                                     modifier = Modifier.testTag("fill_this_device_button")
                                 ) {
-                                    Text("جهازي", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                                    Text(stringResource(R.string.admin_this_device), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                                 }
                             },
                             colors = OutlinedTextFieldDefaults.colors(
@@ -380,7 +395,7 @@ private fun GeneratorTab(
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("admin_client_label_input"),
-                        label = { Text("اسم العميل", style = MaterialTheme.typography.bodySmall) },
+                        label = { Text(stringResource(R.string.admin_customer_label), style = MaterialTheme.typography.bodySmall) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodyMedium,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -402,7 +417,7 @@ private fun GeneratorTab(
                                     useCustomDuration = false
                                     selectedPresetIdx = idx
                                 },
-                                label = { Text(preset.label, style = MaterialTheme.typography.labelMedium) },
+                                label = { Text(stringResource(preset.labelRes), style = MaterialTheme.typography.labelMedium) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = EmeraldContainer,
                                     selectedLabelColor = EmeraldBright,
@@ -414,7 +429,7 @@ private fun GeneratorTab(
                         FilterChip(
                             selected = useCustomDuration,
                             onClick = { useCustomDuration = true },
-                            label = { Text("مخصص", style = MaterialTheme.typography.labelMedium) },
+                            label = { Text(stringResource(R.string.admin_custom), style = MaterialTheme.typography.labelMedium) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = AmberContainer,
                                 selectedLabelColor = AmberAccent,
@@ -429,7 +444,7 @@ private fun GeneratorTab(
                             value = customHoursInput,
                             onValueChange = { customHoursInput = it.filter { ch -> ch.isDigit() } },
                             modifier = Modifier.fillMaxWidth(),
-                            label = { Text("الساعات", style = MaterialTheme.typography.bodySmall) },
+                            label = { Text(stringResource(R.string.admin_hours_label), style = MaterialTheme.typography.bodySmall) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,
@@ -442,14 +457,16 @@ private fun GeneratorTab(
                         )
                     }
 
+                    val customHours = customHoursInput.toLongOrNull()?.coerceAtLeast(1L) ?: 24L
+                    val customLabel = stringResource(R.string.duration_custom_hours, customHours)
+                    val preset = DURATION_PRESETS[selectedPresetIdx]
+                    val presetLabel = stringResource(preset.labelRes)
                     Button(
                         onClick = {
                             val (millis, label) = if (useCustomDuration) {
-                                val hrs = customHoursInput.toLongOrNull()?.coerceAtLeast(1L) ?: 24L
-                                (hrs * 3_600_000L) to "$hrs ساعة"
+                                (customHours * 3_600_000L) to customLabel
                             } else {
-                                val p = DURATION_PRESETS[selectedPresetIdx]
-                                p.millis to p.label
+                                preset.millis to presetLabel
                             }
                             onGenerateToken(targetDeviceId, labelInput, deviceBound, millis, label)
                         },
@@ -463,7 +480,7 @@ private fun GeneratorTab(
                     ) {
                         Icon(Icons.Filled.Key, null, modifier = Modifier.size(15.dp))
                         Spacer(Modifier.width(5.dp))
-                        Text("توليد التوكين", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.admin_generate_token), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -480,7 +497,7 @@ private fun GeneratorTab(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text("التوكين الصادر:", style = MaterialTheme.typography.titleMedium, color = EmeraldBright)
+                            Text(stringResource(R.string.admin_issued_token), style = MaterialTheme.typography.titleMedium, color = EmeraldBright)
                             Surface(color = ObsidianBg, shape = RoundedCornerShape(8.dp), modifier = Modifier.fillMaxWidth()) {
                                 Text(
                                     text = generated,
@@ -503,7 +520,7 @@ private fun GeneratorTab(
                                 ) {
                                     Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("نسخ", style = MaterialTheme.typography.labelLarge)
+                                    Text(stringResource(R.string.action_copy), style = MaterialTheme.typography.labelLarge)
                                 }
                                 OutlinedButton(
                                     onClick = { onShare(generated) },
@@ -515,7 +532,7 @@ private fun GeneratorTab(
                                 ) {
                                     Icon(Icons.Filled.Share, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("مشاركة", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+                                    Text(stringResource(R.string.action_share), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }
@@ -560,14 +577,14 @@ private fun TelegramBotAdminCard(
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.Filled.Cloud, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                Text("بوت تليجرام لهذا الترخيص", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(stringResource(R.string.admin_licence_bot_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             }
 
             OutlinedTextField(
                 value = botTokenInput,
                 onValueChange = { botTokenInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("توكين البوت من BotFather", style = MaterialTheme.typography.bodySmall) },
+                label = { Text(stringResource(R.string.admin_bot_token_label), style = MaterialTheme.typography.bodySmall) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -582,7 +599,7 @@ private fun TelegramBotAdminCard(
                 value = chatIdInput,
                 onValueChange = { chatIdInput = it },
                 modifier = Modifier.fillMaxWidth(),
-                label = { Text("معرف المحادثة (اختياري)", style = MaterialTheme.typography.bodySmall) },
+                label = { Text(stringResource(R.string.admin_chat_id_optional), style = MaterialTheme.typography.bodySmall) },
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodySmall,
                 colors = OutlinedTextFieldDefaults.colors(
@@ -602,7 +619,7 @@ private fun TelegramBotAdminCard(
                     .fillMaxWidth()
                     .heightIn(min = 48.dp)
             ) {
-                Text("تحقق من البوت واربطه", style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.admin_verify_bind_bot), style = MaterialTheme.typography.labelLarge)
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -614,7 +631,7 @@ private fun TelegramBotAdminCard(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                 ) {
-                    Text("سجّل المحادثة", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.admin_capture_chat), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                 }
                 OutlinedButton(
                     onClick = onVerifyBot,
@@ -624,13 +641,13 @@ private fun TelegramBotAdminCard(
                         .weight(1f)
                         .heightIn(min = 48.dp)
                 ) {
-                    Text("رسالة اختبار", color = TextPrimary, style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.admin_test_message), color = TextPrimary, style = MaterialTheme.typography.labelMedium)
                 }
             }
 
             if (state.adminTelegramLink.isNotBlank()) {
                 Text(
-                    text = "رابط البدء للعميل: ${state.adminTelegramLink}",
+                    text = stringResource(R.string.admin_start_link, state.adminTelegramLink),
                     style = MaterialTheme.typography.bodySmall,
                     color = EmeraldBright
                 )
@@ -641,7 +658,7 @@ private fun TelegramBotAdminCard(
             }
 
             Text(
-                "المحادثة الخاصة: العميل يفتح الرابط ويضغط Start. المجموعة أو القناة: يضيف البوت ثم يرسل أي رسالة.",
+                stringResource(R.string.admin_start_link_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = TextMuted
             )
@@ -672,12 +689,12 @@ private fun InspectorTab(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("فحص التوكين", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text(stringResource(R.string.admin_inspect_token), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     OutlinedTextField(
                         value = tokenInput,
                         onValueChange = { tokenInput = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("التوكين", style = MaterialTheme.typography.bodySmall) },
+                        label = { Text(stringResource(R.string.admin_token_label), style = MaterialTheme.typography.bodySmall) },
                         maxLines = 3,
                         textStyle = MaterialTheme.typography.bodySmall,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -691,7 +708,7 @@ private fun InspectorTab(
                         value = deviceCheckInput,
                         onValueChange = { deviceCheckInput = it },
                         modifier = Modifier.fillMaxWidth(),
-                        label = { Text("معرف الجهاز (اختياري)", style = MaterialTheme.typography.bodySmall) },
+                        label = { Text(stringResource(R.string.admin_device_id_optional), style = MaterialTheme.typography.bodySmall) },
                         singleLine = true,
                         textStyle = MaterialTheme.typography.bodySmall,
                         colors = OutlinedTextFieldDefaults.colors(
@@ -710,7 +727,7 @@ private fun InspectorTab(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                     ) {
-                        Text("فحص", style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.admin_check), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
@@ -729,24 +746,32 @@ private fun InspectorTab(
                 ) {
                     Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            text = if (info.signatureValid) "التوقيع سليم ✓" else "توقيع مزور ✗",
+                            text = stringResource(if (info.signatureValid) R.string.admin_signature_valid else R.string.admin_signature_forged),
                             style = MaterialTheme.typography.titleMedium,
                             color = if (info.signatureValid) EmeraldBright else CrimsonAlert
                         )
-                        Text("الإصدار: ${FormatUtils.formatDateTime(info.issuedAtMs)}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                         Text(
-                            text = "الانتهاء: ${FormatUtils.formatDateTime(info.expiresAtMs)}",
+                            stringResource(R.string.admin_issued_at, FormatUtils.formatDateTime(info.issuedAtMs)),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextPrimary
+                        )
+                        Text(
+                            text = stringResource(R.string.admin_expires_at, FormatUtils.formatDateTime(info.expiresAtMs)),
                             style = MaterialTheme.typography.bodySmall,
                             color = if (info.isExpiredNow) CrimsonAlert else TextPrimary
                         )
                         Text(
-                            text = if (info.isDeviceBound) "مقفل بجهاز (${info.deviceHashHex})" else "مفتوح لكل الأجهزة",
+                            text = if (info.isDeviceBound) {
+                                stringResource(R.string.admin_bound_to_device, info.deviceHashHex)
+                            } else {
+                                stringResource(R.string.admin_open_to_all)
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
                         info.matchesGivenDevice?.let { matched ->
                             Text(
-                                text = if (matched) "مطابقة الجهاز: متطابق ✓" else "مطابقة الجهاز: مختلف ✗",
+                                text = stringResource(if (matched) R.string.admin_device_match_ok else R.string.admin_device_match_differs),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (matched) EmeraldBright else CrimsonAlert
                             )
@@ -763,7 +788,8 @@ private fun ServerLicensesTab(
     state: MainUiState,
     onRefresh: () -> Unit,
     onSetStatus: (String, String) -> Unit,
-    onAttachBot: (String, String) -> Unit
+    onAttachBot: (String, String) -> Unit,
+    onLoadMore: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -779,7 +805,7 @@ private fun ServerLicensesTab(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (state.isServerConfigured) "التراخيص السحابية" else "ملاحظة: يعمل التطبيق بالكامل بدون سيرفر",
+                    text = stringResource(if (state.isServerConfigured) R.string.admin_cloud_licences else R.string.admin_no_server_needed),
                     style = MaterialTheme.typography.bodySmall,
                     color = if (state.isServerConfigured) TextSecondary else EmeraldBright
                 )
@@ -795,7 +821,7 @@ private fun ServerLicensesTab(
                     } else {
                         Icon(Icons.Filled.Refresh, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("تحديث", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                        Text(stringResource(R.string.action_refresh), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
@@ -810,9 +836,9 @@ private fun ServerLicensesTab(
                 ) {
                     Text(
                         text = if (state.isServerConfigured) {
-                            "لا توجد تراخيص سحابية بعد."
+                            stringResource(R.string.admin_cloud_empty)
                         } else {
-                            "لا يلزم شراء سيرفر للتشغيل. ربط السيرفر اختياري فقط للإلغاء عن بُعد وتحديث زر تليجرام."
+                            stringResource(R.string.admin_cloud_empty_hint)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary,
@@ -847,21 +873,25 @@ private fun ServerLicensesTab(
                                 modifier = Modifier.weight(1f)
                             )
                             val (statusText, statusColor) = when {
-                                isRevoked -> "ملغي" to CrimsonAlert
-                                expired -> "منتهي" to CrimsonAlert
-                                lic.boundDeviceId.isNotBlank() -> "مُفعّل" to EmeraldBright
-                                else -> "جاهز" to AmberAccent
+                                isRevoked -> stringResource(R.string.admin_state_revoked) to CrimsonAlert
+                                expired -> stringResource(R.string.admin_state_expired) to CrimsonAlert
+                                lic.boundDeviceId.isNotBlank() -> stringResource(R.string.admin_state_active) to EmeraldBright
+                                else -> stringResource(R.string.admin_state_ready) to AmberAccent
                             }
                             Text(statusText, style = MaterialTheme.typography.labelMedium, color = statusColor, fontWeight = FontWeight.Bold)
                         }
-                        Text("الرمز: ${lic.tokenPreview}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text(stringResource(R.string.admin_token_preview, lic.tokenPreview), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         Text(
-                            text = "الجهاز: ${lic.boundDeviceId.ifBlank { lic.targetDeviceId }}",
+                            text = stringResource(R.string.admin_device_line, lic.boundDeviceId.ifBlank { lic.targetDeviceId }),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextMuted
                         )
                         if (lic.expiresAtMs > 0L) {
-                            Text("ينتهي: ${FormatUtils.formatDateTime(lic.expiresAtMs)}", style = MaterialTheme.typography.labelMedium, color = TextMuted)
+                            Text(
+                                stringResource(R.string.admin_expires_line, FormatUtils.formatDateTime(lic.expiresAtMs)),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextMuted
+                            )
                         }
                         HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.45f))
                         OutlinedButton(
@@ -883,7 +913,7 @@ private fun ServerLicensesTab(
                             )
                             Spacer(Modifier.width(5.dp))
                             Text(
-                                text = if (isRevoked) "إعادة تفعيل" else "إيقاف عن بُعد",
+                                text = stringResource(if (isRevoked) R.string.admin_reactivate else R.string.admin_revoke_remote),
                                 color = if (isRevoked) EmeraldBright else CrimsonAlert,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -900,7 +930,7 @@ private fun ServerLicensesTab(
                                 .heightIn(min = 48.dp)
                         ) {
                             Text(
-                                text = if (botEditing) "إلغاء" else "ربط / تغيير بوت تليجرام",
+                                text = stringResource(if (botEditing) R.string.action_cancel else R.string.admin_link_bot),
                                 color = EmeraldBright,
                                 style = MaterialTheme.typography.labelMedium
                             )
@@ -909,7 +939,7 @@ private fun ServerLicensesTab(
                             OutlinedTextField(
                                 value = botTokenInput,
                                 onValueChange = { botTokenInput = it },
-                                label = { Text("توكين البوت من BotFather") },
+                                label = { Text(stringResource(R.string.admin_bot_token_label)) },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth(),
                                 colors = OutlinedTextFieldDefaults.colors(
@@ -933,12 +963,32 @@ private fun ServerLicensesTab(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                             ) {
-                                Text("حفظ البوت على هذا الترخيص", style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.admin_save_bot), style = MaterialTheme.typography.labelMedium)
                             }
                             state.adminTelegramStatus?.let { message ->
                                 Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
+                    }
+                }
+            }
+
+            if (state.serverLicensesHasMore) {
+                item {
+                    OutlinedButton(
+                        onClick = onLoadMore,
+                        enabled = !state.isLoadingMoreServerLicenses,
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.admin_load_more),
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
@@ -956,5 +1006,5 @@ private fun shareText(context: Context, text: String) {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
     }
-    context.startActivity(Intent.createChooser(intent, "مشاركة التوكين"))
+    context.startActivity(Intent.createChooser(intent, context.getString(R.string.admin_share_token)))
 }
