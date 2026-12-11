@@ -1,5 +1,7 @@
 package com.example.data
 
+import com.example.security.OfflineExpiryPolicy
+
 /**
  * Where an offline install starts, in her order: the token first, then the permissions, then the six
  * digit PIN, and only then the app.
