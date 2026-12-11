@@ -55,6 +55,21 @@ object MoneyLedgerPolicy {
         zone: TimeZone
     ): String {
         val lines = mutableListOf<String>()
+        // A mixed set of currencies has no single total, and printing one next to a warning would be
+        // exactly the wrong number she said is worse than none. So the count is stated and the amount
+        // is not: the number is refused, not qualified.
+        if (totals.mixedCurrencies) {
+            val count = when (direction) {
+                VfCashParser.Direction.RECEIVED -> totals.receivedCount
+                VfCashParser.Direction.SENT -> totals.sentCount
+            }
+            lines += "الرسائل بعملات مختلفة، ما ينفعش أطلع رقم واحد منها. العدد: $count رسالة"
+            lines += "الفترة: ${periodArabic(window, zone)}"
+            if (totals.skippedCount > 0) {
+                lines += "فيه ${totals.skippedCount} رسالة مش مفهومة، ما اتحسبتش"
+            }
+            return lines.joinToString("\n")
+        }
         when (direction) {
             VfCashParser.Direction.RECEIVED ->
                 lines += "المستلم: ${amountArabic(totals.receivedMinor)} من ${totals.receivedCount} رسالة"
@@ -69,9 +84,6 @@ object MoneyLedgerPolicy {
         lines += "الفترة: ${periodArabic(window, zone)}"
         if (totals.skippedCount > 0) {
             lines += "فيه ${totals.skippedCount} رسالة مش مفهومة، ما اتحسبتش"
-        }
-        if (totals.mixedCurrencies) {
-            lines += "الرسائل بعملات مختلفة، ما ينفعش نجمعها في رقم واحد"
         }
         return lines.joinToString("\n")
     }
