@@ -128,6 +128,8 @@ data class MainUiState(
     val isIssuingLicense: Boolean = false,
     val screenCaptureProtectionEnabled: Boolean = false,
     val statusBannerMessage: String? = null,
+    /** Destination ids whose Telegram chat is the approved money chat. Shown as a badge, not a guess. */
+    val moneyChatApprovedIds: Set<String> = emptySet(),
     val adminSessionActive: Boolean = false,
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
@@ -188,6 +190,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     init {
+        viewModelScope.launch {
+            val approved = withContext(Dispatchers.IO) { approvedMoneyChatIds() }
+            _uiState.update { it.copy(moneyChatApprovedIds = approved) }
+        }
         // A ledger write that keeps failing is shown once, then the warning clears itself.
         LedgerWriteHealth.takeWarning()?.let { warning ->
             _uiState.update { it.copy(statusBannerMessage = warning) }
@@ -789,12 +795,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             is DestinationCommand.ApproveMoneyChat -> viewModelScope.launch {
                 val message = withContext(Dispatchers.IO) { changeMoneyChat(command.id, approve = true) }
-                _uiState.update { it.copy(statusBannerMessage = message) }
+                _uiState.update {
+                    it.copy(statusBannerMessage = message, moneyChatApprovedIds = approvedMoneyChatIds())
+                }
             }
 
             is DestinationCommand.RevokeMoneyChat -> viewModelScope.launch {
                 val message = withContext(Dispatchers.IO) { changeMoneyChat(command.id, approve = false) }
-                _uiState.update { it.copy(statusBannerMessage = message) }
+                _uiState.update {
+                    it.copy(statusBannerMessage = message, moneyChatApprovedIds = approvedMoneyChatIds())
+                }
             }
 
             is DestinationCommand.AddTelegram -> viewModelScope.launch {
@@ -852,6 +862,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             is MoneyChatApproval.Outcome.Refused -> outcome.reason
         }
+    }
+
+    /** Which destinations currently hold the approved money chat, so the card can show it without a tap. */
+    private fun approvedMoneyChatIds(): Set<String> {
+        val approval = MoneyChatApproval(VaultBotStateStore(app.vault))
+        return securityRepo.destinationStore.load()
+            .filter { it.kind == DestinationKind.TELEGRAM }
+            .filter { approval.approvedChatId(it) != null }
+            .map { it.id }
+            .toSet()
     }
 
     private suspend fun failUnsentForDestination(id: String) {

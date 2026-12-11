@@ -333,6 +333,19 @@ private fun CompactDestinationsCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (destination.isComplete) TextSecondary else AmberAccent
                         )
+                        if (destination.kind == DestinationKind.TELEGRAM) {
+                            val approved = destination.id in state.moneyChatApprovedIds
+                            Text(
+                                text = if (approved) {
+                                    stringResource(R.string.settings_money_chat_approved, destination.chatId)
+                                } else {
+                                    stringResource(R.string.settings_money_chat_not_approved)
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (approved) EmeraldPrimary else TextSecondary,
+                                modifier = Modifier.testTag("destination_money_badge_${destination.id}")
+                            )
+                        }
                     }
                     if (destination.kind == DestinationKind.TELEGRAM) {
                         TextButton(

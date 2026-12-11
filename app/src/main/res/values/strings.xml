@@ -73,6 +73,8 @@
     <string name="settings_destinations_hint">لكل وجهة حالة مستقلة في سجل الإرسال.</string>
     <string name="settings_money_chat_approve">اعتماد شات الأرقام</string>
     <string name="settings_money_chat_revoke">إلغاء اعتماد الأرقام</string>
+    <string name="settings_money_chat_approved">معتمد للأرقام ✓ — الشات %1$s</string>
+    <string name="settings_money_chat_not_approved">مش معتمد للأرقام</string>
     <string name="destination_incomplete">ناقصة الإعداد</string>
     <string name="destination_sms_to">رسالة SMS إلى %1$s</string>
     <string name="destination_telegram_bot">بوت تليجرام</string>
