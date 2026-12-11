@@ -171,6 +171,32 @@ test("a retried issue returns the same licence instead of a second one", async (
   assert.equal(listed.body.items[0].token, undefined, "the list must never re-serve the token");
 });
 
+test("the licence list is paged instead of cut at a hundred", async () => {
+  const target = env();
+  const session = await openSession(target);
+  const auth = { "x-hisn-session": session };
+  for (let i = 0; i < 3; i += 1) {
+    await call(target, "POST", "/v1/admin/license/issue", {
+      label: `متجر ${i}`,
+      durationDays: 30,
+      requestId: `req-page-${i}`
+    }, auth);
+  }
+
+  const first = await call(target, "POST", "/v1/admin/licenses/list", { limit: 2, offset: 0 }, auth);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.items.length, 2);
+  assert.equal(first.body.hasMore, true);
+  assert.equal(first.body.offset, 0);
+
+  const second = await call(target, "POST", "/v1/admin/licenses/list", { limit: 2, offset: 2 }, auth);
+  assert.equal(second.body.items.length, 1);
+  assert.equal(second.body.hasMore, false);
+
+  const clamped = await call(target, "POST", "/v1/admin/licenses/list", { limit: 5000, offset: 0 }, auth);
+  assert.equal(clamped.body.limit, 100);
+});
+
 test("an unlicensed or malformed token is answered the way the app expects", async () => {
   const target = env();
   const unknown = await call(target, "POST", "/v1/license/activate", {

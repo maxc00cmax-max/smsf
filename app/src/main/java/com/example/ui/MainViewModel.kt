@@ -112,6 +112,8 @@ data class MainUiState(
     val telegramTestMessage: String? = null,
     val isSavingSupportConfig: Boolean = false,
     val isLoadingServerLicenses: Boolean = false,
+    val isLoadingMoreServerLicenses: Boolean = false,
+    val serverLicensesHasMore: Boolean = false,
     val serverLicenses: List<CloudLicenseModel> = emptyList(),
     val activationInput: String = "",
     val activationError: String? = null,
@@ -959,17 +961,48 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshServerLicensesAsAdmin() {
         val adminSession = requireAdminSession() ?: return
         if (!cloudRepo.isServerConfigured()) {
-            _uiState.update { it.copy(serverLicenses = emptyList()) }
+            _uiState.update { it.copy(serverLicenses = emptyList(), serverLicensesHasMore = false) }
             return
         }
         _uiState.update { it.copy(isLoadingServerLicenses = true) }
         viewModelScope.launch {
-            cloudRepo.fetchServerLicensesAsAdmin(adminSession)
-                .onSuccess { list ->
-                    _uiState.update { it.copy(isLoadingServerLicenses = false, serverLicenses = list) }
+            cloudRepo.fetchServerLicensesAsAdmin(adminSession, offset = 0)
+                .onSuccess { page ->
+                    _uiState.update {
+                        it.copy(
+                            isLoadingServerLicenses = false,
+                            serverLicenses = page.items,
+                            serverLicensesHasMore = page.hasMore
+                        )
+                    }
                 }
                 .onFailure {
                     _uiState.update { it.copy(isLoadingServerLicenses = false) }
+                }
+        }
+    }
+
+    /** The next page of licences, appended so the list she is reading does not jump. */
+    fun loadMoreServerLicensesAsAdmin() {
+        val state = _uiState.value
+        if (state.isLoadingServerLicenses || state.isLoadingMoreServerLicenses || !state.serverLicensesHasMore) return
+        val adminSession = requireAdminSession() ?: return
+        val offset = state.serverLicenses.size
+        _uiState.update { it.copy(isLoadingMoreServerLicenses = true) }
+        viewModelScope.launch {
+            cloudRepo.fetchServerLicensesAsAdmin(adminSession, offset = offset)
+                .onSuccess { page ->
+                    _uiState.update { current ->
+                        val seen = current.serverLicenses.map { it.tokenHash }.toSet()
+                        current.copy(
+                            isLoadingMoreServerLicenses = false,
+                            serverLicenses = current.serverLicenses + page.items.filterNot { it.tokenHash in seen },
+                            serverLicensesHasMore = page.hasMore
+                        )
+                    }
+                }
+                .onFailure {
+                    _uiState.update { it.copy(isLoadingMoreServerLicenses = false) }
                 }
         }
     }

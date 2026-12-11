@@ -39,6 +39,13 @@ data class SupportConfigModel(
 }
 
 @Keep
+/** One page of the admin licence list, plus whether another page exists. */
+data class CloudLicensePage(
+    val items: List<CloudLicenseModel> = emptyList(),
+    val hasMore: Boolean = false,
+    val offset: Int = 0
+)
+
 data class CloudLicenseModel(
     val tokenHash: String = "",
     val tokenPreview: String = "",

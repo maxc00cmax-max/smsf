@@ -252,4 +252,5 @@
     <string name="retention_days_3">٣ أيام</string>
     <string name="retention_days_7">٧ أيام</string>
     <string name="retention_days_30">٣٠ يوماً</string>
+    <string name="admin_load_more">تحميل المزيد من التراخيص</string>
 </resources>

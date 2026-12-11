@@ -126,6 +126,7 @@ fun AdminDashboardScreen(
     onRefreshServerLicenses: () -> Unit,
     onSetServerLicenseStatus: (String, String) -> Unit,
     onAttachBotToLicense: (String, String) -> Unit,
+    onLoadMoreServerLicenses: () -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
@@ -298,7 +299,8 @@ fun AdminDashboardScreen(
                         state = state,
                         onRefresh = onRefreshServerLicenses,
                         onSetStatus = onSetServerLicenseStatus,
-                        onAttachBot = onAttachBotToLicense
+                        onAttachBot = onAttachBotToLicense,
+                        onLoadMore = onLoadMoreServerLicenses
                     )
                     3 -> AdminSupportAndSecurityTab(
                         state = state,
@@ -786,7 +788,8 @@ private fun ServerLicensesTab(
     state: MainUiState,
     onRefresh: () -> Unit,
     onSetStatus: (String, String) -> Unit,
-    onAttachBot: (String, String) -> Unit
+    onAttachBot: (String, String) -> Unit,
+    onLoadMore: () -> Unit
 ) {
     LazyColumn(
         modifier = Modifier
@@ -966,6 +969,26 @@ private fun ServerLicensesTab(
                                 Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                             }
                         }
+                    }
+                }
+            }
+
+            if (state.serverLicensesHasMore) {
+                item {
+                    OutlinedButton(
+                        onClick = onLoadMore,
+                        enabled = !state.isLoadingMoreServerLicenses,
+                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(
+                            stringResource(R.string.admin_load_more),
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelMedium
+                        )
                     }
                 }
             }
