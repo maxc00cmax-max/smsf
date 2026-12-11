@@ -9,11 +9,26 @@ import kotlinx.coroutines.flow.Flow
 // One table, one contract: the queue, its retries, its dedupe window and its retention all read
 // and write the same rows, so they stay together rather than being split across DAOs that would
 // each need the same indexes.
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "ComplexInterface")
 @Dao
 interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches ORDER BY createdAtMs DESC LIMIT 100")
     fun observeRecentDispatches(): Flow<List<SmsDispatchEntity>>
+
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
+    suspend fun countQueued(): Int
+
+    @Query(
+        "SELECT id FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') " +
+            "ORDER BY createdAtMs ASC, id ASC LIMIT :limit"
+    )
+    suspend fun oldestQueuedIds(limit: Int): List<Long>
+
+    @Query(
+        "UPDATE sms_dispatches SET status = 'DROPPED', errorReason = :reason, updatedAtMs = :nowMs " +
+            "WHERE id IN (:ids)"
+    )
+    suspend fun dropQueued(ids: List<Long>, reason: String, nowMs: Long): Int
 
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
     fun observeSuccessCount(): Flow<Int>

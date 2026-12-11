@@ -18,6 +18,7 @@ object DispatchStatusLabel {
         DispatchStatus.DEFERRED -> "بانتظار عودة الشبكة"
         DispatchStatus.SENT_UNCONFIRMED -> "تعذر تأكيد الإرسال"
         DispatchStatus.FAILED -> "فشلت"
+        DispatchStatus.DROPPED -> "اتشالت — الطابور كان مليان"
         else -> "حالة غير معروفة"
     }
 
