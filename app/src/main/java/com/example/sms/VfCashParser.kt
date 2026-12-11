@@ -32,7 +32,11 @@ object VfCashParser {
         val currency: String = CURRENCY_EGP,
         val operationNumber: String?,
         val moment: Moment?,
+        /** The sender's name on a received message; null on a transfer out. */
         val counterparty: String?,
+        /** The other side's number: the recipient on a transfer out, the sender on a received message. */
+        val counterpartyPhone: String?,
+        /** The wallet the money landed on, when the message names it. */
         val walletPhone: String?,
         val rawBody: String
     ) {
@@ -114,7 +118,8 @@ object VfCashParser {
                 feeMinor = fee,
                 operationNumber = operationNumber.find(structured)?.groupValues?.get(1),
                 moment = momentOf(structured),
-                counterparty = match.groupValues[2],
+                counterparty = null,
+                counterpartyPhone = match.groupValues[2],
                 walletPhone = null,
                 rawBody = text
             )
@@ -132,6 +137,7 @@ object VfCashParser {
                 operationNumber = operationNumber.find(structured)?.groupValues?.get(1),
                 moment = momentOf(structured),
                 counterparty = match.groupValues[3].trim(),
+                counterpartyPhone = match.groupValues[2],
                 walletPhone = match.groupValues[4],
                 rawBody = text
             )

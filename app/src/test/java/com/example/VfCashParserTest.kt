@@ -101,7 +101,8 @@ class VfCashParserTest {
     fun `the outbound message keeps recipient, fee and operation number apart`() {
         val movement = money(transferOut2)
         assertEquals(VfCashParser.Direction.SENT, movement.direction)
-        assertEquals("0101385756", movement.counterparty)
+        assertEquals("0101385756", movement.counterpartyPhone)
+        assertNull(movement.counterparty)
         assertEquals(650_00L, movement.amountMinor)
         assertEquals(3_25L, movement.feeMinor)
         assertEquals("026697365838", movement.operationNumber)
@@ -112,7 +113,8 @@ class VfCashParserTest {
     fun `the received message keeps the sender name and the wallet it landed on`() {
         val movement = money(received2)
         assertEquals(VfCashParser.Direction.RECEIVED, movement.direction)
-        assertEquals("01220018749", movement.counterparty)
+        assertEquals("01220018749", movement.counterpartyPhone)
+        assertTrue(movement.counterparty.orEmpty().contains("حسين جابر عباس"))
         assertEquals("01065743176", movement.walletPhone)
         assertEquals(50_00L, movement.amountMinor)
         assertNull(movement.feeMinor)
