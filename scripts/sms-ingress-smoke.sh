@@ -50,6 +50,21 @@ adb shell svc data disable
 instrument ui
 adb exec-out run-as "$app" cat files/incoming-sim-verified.png > app/build/incoming-sim-verified.png
 python3 -c 'from pathlib import Path; assert Path("app/build/incoming-sim-verified.png").read_bytes().startswith(bytes.fromhex("89504e470d0a1a0a"))'
+
+# The money badge, photographed on the device. This runs here rather than under
+# connectedAndroidTest because Gradle uninstalls the app afterwards, which wipes the files
+# directory before they can be pulled: the first attempt produced error text instead of
+# pictures and still looked green. The PNG signature is checked so that cannot pass again.
+adb shell am instrument -w -r -e class com.example.MoneyChatBadgeTest "$runner" | tee /tmp/money-badge-instrumentation.log
+grep -Eq '^OK ' /tmp/money-badge-instrumentation.log
+for shot in money-badge-approved money-badge-unapproved; do
+  adb exec-out run-as "$app" cat "files/$shot.png" > "app/build/$shot.png"
+done
+python3 -c 'from pathlib import Path
+for name in ("money-badge-approved", "money-badge-unapproved"):
+    data = Path(f"app/build/{name}.png").read_bytes()
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
+    assert len(data) > 2000, f"{name} is too small to be a screenshot"'
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
