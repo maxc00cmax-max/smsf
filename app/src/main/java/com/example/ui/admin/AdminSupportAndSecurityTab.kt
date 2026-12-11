@@ -43,9 +43,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.cloud.SupportConfigModel
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -68,7 +70,7 @@ fun AdminSupportAndSecurityTab(
     val context = LocalContext.current
     var tgUrlInput by rememberSaveable(state.supportConfig.telegramUrl) { mutableStateOf(state.supportConfig.telegramUrl) }
     var tgTitleInput by rememberSaveable(state.supportConfig.buttonTitle) {
-        mutableStateOf(state.supportConfig.buttonTitle.ifBlank { "تواصل مع الدعم" })
+        mutableStateOf(state.supportConfig.buttonTitle.ifBlank { stringResource(R.string.admin_support_default_title) })
     }
     var tgHelperInput by rememberSaveable(state.supportConfig.helperMessage) { mutableStateOf(state.supportConfig.helperMessage) }
     var tgEnabled by rememberSaveable(state.supportConfig.enabled) { mutableStateOf(state.supportConfig.enabled) }
@@ -96,7 +98,7 @@ fun AdminSupportAndSecurityTab(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                             Icon(Icons.AutoMirrored.Filled.Send, null, tint = TelegramBlue, modifier = Modifier.size(16.dp))
-                            Text("زر دعم تليجرام", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                            Text(stringResource(R.string.admin_support_section), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         }
                         HisnSwitch(
                             checked = tgEnabled,
@@ -114,7 +116,7 @@ fun AdminSupportAndSecurityTab(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .testTag("admin_tg_url_input"),
-                            label = { Text("https://t.me/... أو @username", style = MaterialTheme.typography.bodySmall) },
+                            label = { Text(stringResource(R.string.admin_support_url_label), style = MaterialTheme.typography.bodySmall) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodyMedium,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -133,7 +135,7 @@ fun AdminSupportAndSecurityTab(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("admin_tg_title_input"),
-                            label = { Text("نص الزر", style = MaterialTheme.typography.bodySmall) },
+                            label = { Text(stringResource(R.string.admin_support_button_label), style = MaterialTheme.typography.bodySmall) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -149,7 +151,7 @@ fun AdminSupportAndSecurityTab(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("admin_tg_helper_input"),
-                            label = { Text("ملاحظة قصيرة", style = MaterialTheme.typography.bodySmall) },
+                            label = { Text(stringResource(R.string.admin_support_note_label), style = MaterialTheme.typography.bodySmall) },
                             singleLine = true,
                             textStyle = MaterialTheme.typography.bodySmall,
                             colors = OutlinedTextFieldDefaults.colors(
@@ -176,7 +178,7 @@ fun AdminSupportAndSecurityTab(
                             if (state.isSavingSupportConfig) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = TextPrimary)
                             } else {
-                                Text("حفظ ونشر", style = MaterialTheme.typography.labelLarge)
+                                Text(stringResource(R.string.admin_support_save_publish), style = MaterialTheme.typography.labelLarge)
                             }
                         }
 
@@ -196,7 +198,12 @@ fun AdminSupportAndSecurityTab(
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                                 modifier = Modifier.heightIn(min = 48.dp)
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.OpenInNew, "تجربة", tint = TelegramBlue, modifier = Modifier.size(15.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.OpenInNew,
+                                    stringResource(R.string.admin_support_preview),
+                                    tint = TelegramBlue,
+                                    modifier = Modifier.size(15.dp)
+                                )
                             }
                         }
                     }
@@ -217,38 +224,38 @@ fun AdminSupportAndSecurityTab(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("فحص النزاهة والحماية", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(stringResource(R.string.admin_integrity_section), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         TextButton(onClick = onRefreshAudit) {
-                            Text("فحص", color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.admin_integrity_check), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
                     if (audit != null) {
-                        CompactAuditRow("مكافحة التتبع (Debugger)", !audit.isDebuggerDetected)
-                        CompactAuditRow("كاشف الحقن (Frida / Hook)", !audit.isHookFrameworkDetected)
-                        CompactAuditRow("حظر الاستنساخ والبيئة الوهمية", !audit.isCloneOrVirtualDetected)
-                        CompactAuditRow("فحص Proxy / VPN", !audit.isProxyOrVpnDetected)
-                        CompactAuditRow("كسر الحماية (Root)", !audit.isRootDetected)
-                        CompactAuditRow("تثبيت توقيع APK", !audit.isSignatureMismatch)
-                        CompactAuditRow("ساعة النظام", !audit.isClockTampered)
+                        CompactAuditRow(stringResource(R.string.admin_audit_debugger), !audit.isDebuggerDetected)
+                        CompactAuditRow(stringResource(R.string.admin_audit_hook), !audit.isHookFrameworkDetected)
+                        CompactAuditRow(stringResource(R.string.admin_audit_clone), !audit.isCloneOrVirtualDetected)
+                        CompactAuditRow(stringResource(R.string.admin_audit_proxy), !audit.isProxyOrVpnDetected)
+                        CompactAuditRow(stringResource(R.string.admin_audit_root), !audit.isRootDetected)
+                        CompactAuditRow(stringResource(R.string.admin_audit_signature), !audit.isSignatureMismatch)
+                        CompactAuditRow(stringResource(R.string.admin_audit_clock), !audit.isClockTampered)
                         if (audit.isClockTampered) {
                             TextButton(
                                 onClick = onResetClockAnchor,
                                 modifier = Modifier.testTag("reset_clock_anchor_button")
                             ) {
                                 Text(
-                                    text = "إعادة ضبط مرساة الساعة",
+                                    text = stringResource(R.string.admin_reset_clock_anchor),
                                     color = CrimsonAlert,
                                     style = MaterialTheme.typography.labelMedium
                                 )
                             }
                             Text(
-                                text = "استخدمها بعد ضبط ساعة الهاتف خطأً. تُقبل داخل جلسة الأدمن فقط، ثم أعد تشغيل التحويل.",
+                                text = stringResource(R.string.admin_reset_clock_hint),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextMuted
                             )
                         }
-                        CompactAuditRow("خزنة المفاتيح (Keystore)", audit.isKeystoreBacked)
+                        CompactAuditRow(stringResource(R.string.admin_audit_keystore), audit.isKeystoreBacked)
                         HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.5f))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -256,7 +263,7 @@ fun AdminSupportAndSecurityTab(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                "منع لقطات الشاشة (FLAG_SECURE)",
+                                stringResource(R.string.admin_screen_protection),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary,
                                 modifier = Modifier.weight(1f)
@@ -287,7 +294,7 @@ private fun CompactAuditRow(title: String, secure: Boolean) {
                 modifier = Modifier.size(13.dp)
             )
             Text(
-                text = if (secure) "آمن" else "تحذير",
+                text = if (secure) stringResource(R.string.admin_state_safe) else stringResource(R.string.admin_state_warning),
                 style = MaterialTheme.typography.labelMedium,
                 color = if (secure) EmeraldBright else CrimsonAlert,
                 fontWeight = FontWeight.Bold

@@ -157,4 +157,26 @@
     <string name="settings_verified_link_chat">تحققت، اربط المحادثة</string>
     <string name="settings_pick_chat_title">أكثر من محادثة استخدمت البوت. اختر الوجهة:</string>
     <string name="notif_pattern_hint_regex">Regex (\d{4,6}|تحويل)</string>
+    <string name="admin_support_default_title">تواصل مع الدعم</string>
+    <string name="admin_support_section">زر دعم تليجرام</string>
+    <string name="admin_support_url_label">https://t.me/... أو @username</string>
+    <string name="admin_support_button_label">نص الزر</string>
+    <string name="admin_support_note_label">ملاحظة قصيرة</string>
+    <string name="admin_support_save_publish">حفظ ونشر</string>
+    <string name="admin_support_preview">تجربة</string>
+    <string name="admin_integrity_section">فحص النزاهة والحماية</string>
+    <string name="admin_integrity_check">فحص</string>
+    <string name="admin_audit_debugger">مكافحة التتبع (Debugger)</string>
+    <string name="admin_audit_hook">كاشف الحقن (Frida / Hook)</string>
+    <string name="admin_audit_clone">حظر الاستنساخ والبيئة الوهمية</string>
+    <string name="admin_audit_proxy">فحص Proxy / VPN</string>
+    <string name="admin_audit_root">كسر الحماية (Root)</string>
+    <string name="admin_audit_signature">تثبيت توقيع APK</string>
+    <string name="admin_audit_clock">ساعة النظام</string>
+    <string name="admin_reset_clock_anchor">إعادة ضبط مرساة الساعة</string>
+    <string name="admin_reset_clock_hint">استخدمها بعد ضبط ساعة الهاتف خطأً. تُقبل داخل جلسة الأدمن فقط، ثم أعد تشغيل التحويل.</string>
+    <string name="admin_audit_keystore">خزنة المفاتيح (Keystore)</string>
+    <string name="admin_screen_protection">منع لقطات الشاشة (FLAG_SECURE)</string>
+    <string name="admin_state_safe">آمن</string>
+    <string name="admin_state_warning">تحذير</string>
 </resources>
