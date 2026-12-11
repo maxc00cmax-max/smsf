@@ -3,11 +3,11 @@ package com.example
 import android.database.sqlite.SQLiteDatabase
 import androidx.room.Room
 import com.example.data.AppDatabase
-import com.example.data.DispatchChannelNames
 import com.example.data.DispatchStatus
 import com.example.data.MoneyDirection
 import com.example.data.MoneyMovementEntity
 import com.example.data.SmsDispatchEntity
+import com.example.data.channel.DispatchChannelNames
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

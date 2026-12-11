@@ -2,7 +2,7 @@ package com.example
 
 import android.graphics.Bitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -55,18 +55,22 @@ class MoneyChatBadgeTest {
         }
     }
 
+    private fun string(id: Int, vararg args: Any): String =
+        InstrumentationRegistry.getInstrumentation().targetContext.getString(id, *args)
+
     @Test
     fun anApprovedRowNamesTheChat() {
         render(approved = true, screenshot = "money-badge-approved.png")
+        // Compared against the app's own string, not a copy typed here: a copy drifts from the
+        // resource, and then this test fails for a reason that has nothing to do with the row.
         compose.onNodeWithTag("destination_money_badge_${destination.id}")
-            .assertTextContains("معتمد للأرقام")
-            .assertTextContains(destination.chatId)
+            .assertTextEquals(string(R.string.settings_money_chat_approved, destination.chatId))
     }
 
     @Test
     fun anUnapprovedRowSaysSo() {
         render(approved = false, screenshot = "money-badge-unapproved.png")
         compose.onNodeWithTag("destination_money_badge_${destination.id}")
-            .assertTextContains("مش معتمد")
+            .assertTextEquals(string(R.string.settings_money_chat_not_approved))
     }
 }
