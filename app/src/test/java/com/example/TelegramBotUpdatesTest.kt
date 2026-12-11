@@ -5,11 +5,16 @@ import org.json.JSONArray
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * What the bot is allowed to act on. The two failures that matter: answering a press that came from
  * another chat, and serving the same press twice because the offset did not move.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class TelegramBotUpdatesTest {
 
     private fun payload(vararg items: String): JSONArray = JSONArray("[${items.joinToString(",")}]")

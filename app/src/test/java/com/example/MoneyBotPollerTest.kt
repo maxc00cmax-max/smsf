@@ -11,12 +11,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * The loop behind the buttons, with the network and the storage replaced. What matters: one reply per
  * press, the offset saved before acting, a reset only after confirmation, and never an answer to a
  * chat the destination is not bound to.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class MoneyBotPollerTest {
 
     private class FakeTransport(var payload: JSONArray?) : TelegramBotTransport {
