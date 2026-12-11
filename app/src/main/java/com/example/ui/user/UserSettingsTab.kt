@@ -77,12 +77,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
+import com.example.R
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.NotificationFormatMode
@@ -213,13 +215,13 @@ private fun CompactDestinationsCard(
                 showAddBot = false
             },
             containerColor = ObsidianSurface,
-            title = { Text("إضافة بوت تليجرام", color = TextPrimary) },
+            title = { Text(stringResource(R.string.settings_add_bot_title), color = TextPrimary) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     OutlinedTextField(
                         value = newBotName,
                         onValueChange = { newBotName = it },
-                        label = { Text("اسم الوجهة (مثال: بوت المحل)") },
+                        label = { Text(stringResource(R.string.settings_destination_name_label)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -229,7 +231,7 @@ private fun CompactDestinationsCard(
                         value = newBotToken,
                         onValueChange = { newBotToken = it },
                         visualTransformation = PasswordVisualTransformation(),
-                        label = { Text("توكن البوت من BotFather") },
+                        label = { Text(stringResource(R.string.settings_bot_token_label)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -238,7 +240,7 @@ private fun CompactDestinationsCard(
                     OutlinedTextField(
                         value = newBotChat,
                         onValueChange = { newBotChat = it },
-                        label = { Text("معرّف المحادثة (اتركه فارغاً لنجده تلقائياً)") },
+                        label = { Text(stringResource(R.string.settings_chat_id_label)) },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -261,7 +263,7 @@ private fun CompactDestinationsCard(
                     },
                     modifier = Modifier.testTag("confirm_add_bot_button")
                 ) {
-                    Text("إضافة", color = EmeraldBright)
+                    Text(stringResource(R.string.action_add), color = EmeraldBright)
                 }
             },
             dismissButton = {
@@ -269,7 +271,7 @@ private fun CompactDestinationsCard(
                     newBotToken = ""
                     showAddBot = false
                 }) {
-                    Text("إلغاء", color = TextSecondary)
+                    Text(stringResource(R.string.action_cancel), color = TextSecondary)
                 }
             }
         )
@@ -287,14 +289,14 @@ private fun CompactDestinationsCard(
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                Text("الوجهات", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                Text(stringResource(R.string.settings_destinations_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             }
 
             Text(
                 text = if (destinations.isEmpty()) {
-                    "لا توجد وجهات بعد. أضف رقماً أو بوتاً."
+                    stringResource(R.string.settings_destinations_empty)
                 } else {
-                    "لكل وجهة حالة مستقلة في سجل الإرسال."
+                    stringResource(R.string.settings_destinations_hint)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
@@ -314,9 +316,10 @@ private fun CompactDestinationsCard(
                         )
                         Text(
                             text = when {
-                                !destination.isComplete -> "ناقصة الإعداد"
-                                destination.kind == DestinationKind.SMS -> "رسالة SMS إلى ${destination.phone}"
-                                else -> "بوت تليجرام"
+                                !destination.isComplete -> stringResource(R.string.destination_incomplete)
+                                destination.kind == DestinationKind.SMS ->
+                                    stringResource(R.string.destination_sms_to, destination.phone)
+                                else -> stringResource(R.string.destination_telegram_bot)
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (destination.isComplete) TextSecondary else AmberAccent
@@ -333,7 +336,7 @@ private fun CompactDestinationsCard(
                         onClick = { onDestinationCommand(DestinationCommand.Remove(destination.id)) },
                         modifier = Modifier.testTag("destination_remove_${destination.id}")
                     ) {
-                        Text("حذف", style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+                        Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
                     }
                 }
             }
@@ -350,7 +353,7 @@ private fun CompactDestinationsCard(
             ) {
                 Icon(Icons.Filled.Add, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("إضافة بوت تليجرام", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+                Text(stringResource(R.string.settings_add_bot_action), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
             }
         }
     }
@@ -405,7 +408,7 @@ private fun CompactPermissionsCard(
                         tint = if (perms.allSystemImmunityGranted) EmeraldPrimary else AmberAccent,
                         modifier = Modifier.size(16.dp)
                     )
-                    Text("١. الصلاحيات والخلفية", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text(stringResource(R.string.settings_section_permissions), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
@@ -437,14 +440,14 @@ private fun CompactPermissionsCard(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        CompactPermChip("قراءة SMS", perms.readSms)
-                        CompactPermChip("استقبال SMS", perms.receiveSms)
-                        CompactPermChip("إرسال SMS", perms.sendSms)
-                        CompactPermChip("الشرائح", perms.readPhoneState)
-                        CompactPermChip("التنبيهات", perms.postNotifications)
-                        CompactPermChip("الستارة", perms.notificationAccessGranted)
-                        CompactPermChip("البطارية", perms.batteryOptimizationIgnored)
-                        CompactPermChip("منع السحب", perms.autoRevokeWhitelisted)
+                        CompactPermChip(stringResource(R.string.perm_chip_read_sms), perms.readSms)
+                        CompactPermChip(stringResource(R.string.perm_chip_receive_sms), perms.receiveSms)
+                        CompactPermChip(stringResource(R.string.perm_chip_send_sms), perms.sendSms)
+                        CompactPermChip(stringResource(R.string.perm_chip_sims), perms.readPhoneState)
+                        CompactPermChip(stringResource(R.string.perm_chip_alerts), perms.postNotifications)
+                        CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_battery), perms.batteryOptimizationIgnored)
+                        CompactPermChip(stringResource(R.string.perm_chip_auto_revoke), perms.autoRevokeWhitelisted)
                     }
 
                     if (missingRuntime.isNotEmpty()) {
@@ -458,7 +461,7 @@ private fun CompactPermissionsCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("request_all_permissions_button")
                         ) {
-                            Text("منح صلاحيات الهاتف و SMS", style = MaterialTheme.typography.labelLarge)
+                            Text(stringResource(R.string.settings_grant_phone_permissions), style = MaterialTheme.typography.labelLarge)
                         }
                     }
 
@@ -475,7 +478,7 @@ private fun CompactPermissionsCard(
                         ) {
                             Icon(Icons.Filled.NotificationsActive, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("تفعيل إذن إشعارات الستارة", color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                            Text(stringResource(R.string.settings_grant_notification_access), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
                         }
                     }
 
@@ -501,7 +504,12 @@ private fun CompactPermissionsCard(
                                 ) {
                                     Icon(Icons.Filled.BatteryChargingFull, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("قيود البطارية", color = AmberAccent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text(
+                                        stringResource(R.string.settings_battery_restrictions),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                             if (!perms.autoRevokeWhitelisted) {
@@ -520,7 +528,12 @@ private fun CompactPermissionsCard(
                                 ) {
                                     Icon(Icons.Filled.VerifiedUser, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("منع السحب", color = AmberAccent, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                    Text(
+                                        stringResource(R.string.perm_chip_auto_revoke),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
                                 }
                             }
                         }
@@ -537,7 +550,7 @@ private fun CompactPermissionsCard(
                                 .testTag("oem_background_settings_button")
                         ) {
                             Text(
-                                "تشغيل تلقائي (${oem.manufacturerDisplay})",
+                                stringResource(R.string.settings_auto_start, oem.manufacturerDisplay),
                                 color = EmeraldBright,
                                 style = MaterialTheme.typography.labelMedium,
                                 maxLines = 1,
@@ -555,7 +568,12 @@ private fun CompactPermissionsCard(
                         ) {
                             Icon(Icons.Filled.Settings, null, tint = TextSecondary, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("إعدادات النظام", color = TextSecondary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                            Text(
+                                stringResource(R.string.settings_system_settings),
+                                color = TextSecondary,
+                                style = MaterialTheme.typography.labelMedium,
+                                maxLines = 1
+                            )
                         }
                     }
                 }
@@ -571,7 +589,7 @@ internal fun IncomingSimSelector(state: MainUiState, onSelect: (Int) -> Unit, on
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         onRefreshPermissions()
     }
-    Text("شريحة الاستقبال", style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+    Text(stringResource(R.string.settings_receive_sim), style = MaterialTheme.typography.labelLarge, color = TextPrimary)
     Text(
         ReceiveSimPolicy.describe(selected, state.activeSims),
         style = MaterialTheme.typography.bodySmall,
@@ -579,16 +597,16 @@ internal fun IncomingSimSelector(state: MainUiState, onSelect: (Int) -> Unit, on
         modifier = Modifier.testTag("incoming_sim_active_choice")
     )
     FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-        CompactModeChip("كل الشرائح", selected == ReceiveSimPolicy.ALL) { onSelect(ReceiveSimPolicy.ALL) }
+        CompactModeChip(stringResource(R.string.settings_all_sims), selected == ReceiveSimPolicy.ALL) { onSelect(ReceiveSimPolicy.ALL) }
         state.activeSims.forEach { sim ->
-            CompactModeChip("شريحة ${sim.slotIndex}: ${sim.displayName}", selected == sim.subscriptionId) {
+            CompactModeChip(stringResource(R.string.settings_sim_label, sim.slotIndex, sim.displayName), selected == sim.subscriptionId) {
                 onSelect(sim.subscriptionId)
             }
         }
     }
     if (!state.permissions.readPhoneState) {
         TextButton(onClick = { permissionLauncher.launch(android.Manifest.permission.READ_PHONE_STATE) }) {
-            Text("منح إذن عرض الشرائح", color = EmeraldBright)
+            Text(stringResource(R.string.settings_grant_sim_permission), color = EmeraldBright)
         }
     }
 }
@@ -1364,7 +1382,7 @@ private fun InstalledAppsPickerDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("إلغاء", color = TextSecondary)
+                Text(stringResource(R.string.action_cancel), color = TextSecondary)
             }
         }
     )
