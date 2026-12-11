@@ -18,6 +18,8 @@ import com.example.R
 import com.example.data.DispatchDestinationStore
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
+import com.example.data.OfflineExpiryEnforcer
+import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
 import com.example.data.SecurityRepository
 import com.example.data.VaultBotStateStore
@@ -25,6 +27,7 @@ import com.example.data.channel.TelegramBotHttpTransport
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
 import com.example.security.LicenseHeartbeatState
+import com.example.security.OfflineEditionStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -134,6 +137,12 @@ class SmsForwardService : Service() {
                 val repo = app.securityRepository
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()
+                // A token that lapsed stops forwarding here, even on a phone that is never opened.
+                OfflineExpiryEnforcer(
+                    edition = OfflineEditionStore(app.vault),
+                    currentConfig = { repo.getForwardingConfig() },
+                    saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+                ).enforce()
                 val config = repo.getForwardingConfig()
                 val now = System.currentTimeMillis()
 

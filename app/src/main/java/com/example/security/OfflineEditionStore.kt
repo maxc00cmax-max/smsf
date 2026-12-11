@@ -40,6 +40,14 @@ class OfflineEditionStore(private val vault: VaultStore) {
      */
     fun settingsFrozen(): Boolean = isOfflineEdition() && openedAtMs() > 0L
 
+    /** When the last expiry warning was shown, so it is said once a day and not on every tick. */
+    fun lastExpiryWarningAtMs(): Long = vault.getLong(KEY_EXPIRY_WARNED, 0L)
+
+    fun markExpiryWarned(nowMs: Long) {
+        vault.putLong(KEY_EXPIRY_WARNED, nowMs)
+        vault.flushWrites()
+    }
+
     fun hasPin(): Boolean = vault.getString(KEY_PIN_SALT) != null && vault.getString(KEY_PIN_HASH) != null
 
     /** Six digits, nothing else. Returns false and stores nothing when the shape is wrong. */
@@ -91,6 +99,7 @@ class OfflineEditionStore(private val vault: VaultStore) {
         private const val KEY_DEVICE_ID = "offline_device_id"
         private const val KEY_EXPIRES_AT = "offline_expires_at"
         private const val KEY_OPENED_AT = "offline_opened_at"
+        private const val KEY_EXPIRY_WARNED = "offline_expiry_warned_at"
         private const val KEY_PIN_SALT = "offline_pin_salt"
         private const val KEY_PIN_HASH = "offline_pin_hash"
 

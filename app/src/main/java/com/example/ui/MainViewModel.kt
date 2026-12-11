@@ -17,6 +17,7 @@ import com.example.data.MoneyChatApproval
 import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineActivation
 import com.example.data.OfflineActivationService
+import com.example.data.OfflineExpiryEnforcer
 import com.example.data.OfflineRecovery
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
@@ -235,6 +236,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                 )
             }
+        }
+        viewModelScope.launch {
+            // A lapsed token is said plainly, once a day, and forwarding is already stopped by the
+            // service; this is the part she sees.
+            val expiryMessage = withContext(Dispatchers.IO) { enforceOfflineExpiry() }
+            if (expiryMessage != null) _uiState.update { it.copy(statusBannerMessage = expiryMessage) }
         }
         viewModelScope.launch {
             val approved = withContext(Dispatchers.IO) { approvedMoneyChatIds() }
@@ -1059,6 +1066,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is MoneyChatApproval.Outcome.Refused -> outcome.reason
         }
     }
+
+    private fun enforceOfflineExpiry(): String? = OfflineExpiryEnforcer(
+        edition = editionStore,
+        currentConfig = { securityRepo.getForwardingConfig() },
+        saveConfig = { securityRepo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+    ).enforce()
 
     /** Which destinations currently hold the approved money chat, so the card can show it without a tap. */
     private fun approvedMoneyChatIds(): Set<String> {
