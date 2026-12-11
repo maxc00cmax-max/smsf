@@ -68,9 +68,10 @@ fun AdminSupportAndSecurityTab(
     onResetClockAnchor: () -> Unit
 ) {
     val context = LocalContext.current
+    val defaultSupportTitle = stringResource(R.string.admin_support_default_title)
     var tgUrlInput by rememberSaveable(state.supportConfig.telegramUrl) { mutableStateOf(state.supportConfig.telegramUrl) }
     var tgTitleInput by rememberSaveable(state.supportConfig.buttonTitle) {
-        mutableStateOf(state.supportConfig.buttonTitle.ifBlank { stringResource(R.string.admin_support_default_title) })
+        mutableStateOf(state.supportConfig.buttonTitle.ifBlank { defaultSupportTitle })
     }
     var tgHelperInput by rememberSaveable(state.supportConfig.helperMessage) { mutableStateOf(state.supportConfig.helperMessage) }
     var tgEnabled by rememberSaveable(state.supportConfig.enabled) { mutableStateOf(state.supportConfig.enabled) }

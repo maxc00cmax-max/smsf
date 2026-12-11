@@ -250,7 +250,7 @@ fun AdminDashboardScreen(
                             Tab(
                                 selected = selectedTab == 1,
                                 onClick = { selectedTab = 1 },
-                                text = { Text(stringResource(R.string.admin_check) = MaterialTheme.typography.labelMedium) },
+                                text = { Text(stringResource(R.string.admin_check), style = MaterialTheme.typography.labelMedium) },
                                 icon = { Icon(Icons.AutoMirrored.Filled.ManageSearch, null, modifier = Modifier.size(15.dp)) }
                             )
                             Tab(
@@ -725,7 +725,7 @@ private fun InspectorTab(
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
                     ) {
-                        Text(stringResource(R.string.admin_check) = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(R.string.admin_check), style = MaterialTheme.typography.labelLarge)
                     }
                 }
             }
