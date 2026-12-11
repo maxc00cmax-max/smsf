@@ -13,6 +13,7 @@ import com.example.security.KeystoreVault
 import com.example.security.LicenseHeartbeatState
 import com.example.security.OfflineTokenEngine
 import com.example.security.PendingLicenseRequest
+import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
@@ -349,6 +350,22 @@ class SecurityRepository(
     fun inboxWatermarkId(): Long = vault.getString(INBOX_POSITION_PREF)?.substringAfter(':')?.toLongOrNull()
         ?: Long.MAX_VALUE
 
+    /**
+     * The PIN lockout state, written on every wrong try. It lives in the vault, not in memory, so
+     * force-quitting the app resumes the same count instead of clearing it.
+     */
+    fun pinLockoutState(): PinLockoutPolicy.State {
+        val raw = vault.getString(KEY_PIN_LOCKOUT) ?: return PinLockoutPolicy.State()
+        val attempts = raw.substringBefore(':').toIntOrNull() ?: return PinLockoutPolicy.State()
+        val lockedUntil = raw.substringAfter(':', "").toLongOrNull() ?: 0L
+        return PinLockoutPolicy.State(attempts, lockedUntil)
+    }
+
+    fun savePinLockoutState(state: PinLockoutPolicy.State) {
+        vault.putString(KEY_PIN_LOCKOUT, "${state.wrongAttempts}:${state.lockedUntilMs}")
+        vault.flushWrites()
+    }
+
     fun saveInboxPosition(date: Long, id: Long) {
         vault.putString(INBOX_POSITION_PREF, "$date:$id")
         vault.flushWrites()
@@ -471,5 +488,6 @@ class SecurityRepository(
         private const val KEY_PENDING_LICENSE_REQUEST = "pending_license_request"
         private const val INBOX_POSITION_PREF = "sms_inbox_pos"
         private const val KEY_INBOX_WATERMARK_MS = "inbox_catch_up_watermark_ms"
+        private const val KEY_PIN_LOCKOUT = "pin_lockout_state"
     }
 }
