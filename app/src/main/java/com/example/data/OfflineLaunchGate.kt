@@ -1,0 +1,49 @@
+package com.example.data
+
+/**
+ * Where an offline install starts, in her order: the token first, then the permissions, then the six
+ * digit PIN, and only then the app.
+ *
+ * Kept as a plain decision so it can be tested without a screen: a gate that lives only in a composable
+ * is a gate nobody can prove. Every later launch of an activated install starts at the PIN, which is
+ * what "the app does not open without a PIN" means in practice.
+ */
+object OfflineLaunchGate {
+
+    enum class Screen {
+        /** The token entry: the existing activation screen. */
+        TOKEN,
+
+        /** The permissions the app needs to read messages and stay alive. */
+        PERMISSIONS,
+
+        /** First run only: she chooses the six digit PIN. */
+        PIN_SETUP,
+
+        /** Every launch after that: the PIN is asked for before anything else is shown. */
+        PIN_ENTRY,
+
+        /** Through the gate. */
+        DASHBOARD
+    }
+
+    /**
+     * @param offlineEdition whether this install was opened with an offline token
+     * @param hasPin whether a PIN has been set
+     * @param permissionsGranted whether the app has what it needs to work
+     * @param pinVerified whether the PIN has been entered correctly in this launch
+     */
+    fun startScreen(
+        offlineEdition: Boolean,
+        hasPin: Boolean,
+        permissionsGranted: Boolean,
+        pinVerified: Boolean
+    ): Screen = when {
+        !offlineEdition -> Screen.TOKEN
+        !hasPin && !permissionsGranted -> Screen.PERMISSIONS
+        !hasPin -> Screen.PIN_SETUP
+        !pinVerified -> Screen.PIN_ENTRY
+        !permissionsGranted -> Screen.PERMISSIONS
+        else -> Screen.DASHBOARD
+    }
+}

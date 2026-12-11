@@ -281,9 +281,12 @@ class SecurityRepository(
         )
     }
 
-    fun saveReceiveSubscriptionId(subscriptionId: Int) {
+    /** Frozen with the rest of the settings once the offline edition is open. */
+    fun saveReceiveSubscriptionId(subscriptionId: Int): Boolean {
+        if (OfflineEditionStore(vault).settingsFrozen()) return false
         vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
         vault.flushWrites()
+        return true
     }
 
     /**
