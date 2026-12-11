@@ -198,6 +198,9 @@ jobs:
           script: |
             ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
             ./scripts/sms-ingress-smoke.sh
+            # The money badge has to be seen, not just asserted: pull both states out of the app.
+            adb exec-out run-as com.aistudio.hisnsms.v8k4m2 cat files/money-badge-approved.png > app/build/money-badge-approved.png
+            adb exec-out run-as com.aistudio.hisnsms.v8k4m2 cat files/money-badge-unapproved.png > app/build/money-badge-unapproved.png
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -207,6 +210,8 @@ jobs:
             app/build/reports/androidTests/
             app/build/outputs/androidTest-results/
             app/build/incoming-sim-verified.png
+            app/build/money-badge-approved.png
+            app/build/money-badge-unapproved.png
           if-no-files-found: ignore
 
   android-lint:

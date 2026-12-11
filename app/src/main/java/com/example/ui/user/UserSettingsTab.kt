@@ -312,81 +312,11 @@ private fun CompactDestinationsCard(
             )
 
             destinations.forEach { destination ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = destination.displayLabel(),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextPrimary
-                        )
-                        Text(
-                            text = when {
-                                !destination.isComplete -> stringResource(R.string.destination_incomplete)
-                                destination.kind == DestinationKind.SMS ->
-                                    stringResource(R.string.destination_sms_to, destination.phone)
-                                else -> stringResource(R.string.destination_telegram_bot)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (destination.isComplete) TextSecondary else AmberAccent
-                        )
-                        if (destination.kind == DestinationKind.TELEGRAM) {
-                            val approved = destination.id in state.moneyChatApprovedIds
-                            Text(
-                                text = if (approved) {
-                                    stringResource(R.string.settings_money_chat_approved, destination.chatId)
-                                } else {
-                                    stringResource(R.string.settings_money_chat_not_approved)
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (approved) EmeraldPrimary else TextSecondary,
-                                modifier = Modifier.testTag("destination_money_badge_${destination.id}")
-                            )
-                        }
-                    }
-                    if (destination.kind == DestinationKind.TELEGRAM) {
-                        TextButton(
-                            onClick = {
-                                onDestinationCommand(DestinationCommand.ApproveMoneyChat(destination.id))
-                            },
-                            modifier = Modifier.testTag("destination_approve_money_${destination.id}")
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_money_chat_approve),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = EmeraldPrimary
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                onDestinationCommand(DestinationCommand.RevokeMoneyChat(destination.id))
-                            },
-                            modifier = Modifier.testTag("destination_revoke_money_${destination.id}")
-                        ) {
-                            Text(
-                                stringResource(R.string.settings_money_chat_revoke),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                        }
-                    }
-                    HisnSwitch(
-                        checked = destination.enabled,
-                        onCheckedChange = {
-                            onDestinationCommand(DestinationCommand.SetEnabled(destination.id, it))
-                        },
-                        modifier = Modifier.testTag("destination_switch_${destination.id}")
-                    )
-                    TextButton(
-                        onClick = { onDestinationCommand(DestinationCommand.Remove(destination.id)) },
-                        modifier = Modifier.testTag("destination_remove_${destination.id}")
-                    ) {
-                        Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
-                    }
-                }
+                DestinationRow(
+                    destination = destination,
+                    moneyChatApproved = destination.id in state.moneyChatApprovedIds,
+                    onCommand = onDestinationCommand
+                )
             }
 
             OutlinedButton(
@@ -1861,4 +1791,95 @@ private enum class RetentionChoice(val days: Int, @StringRes val labelRes: Int) 
     THREE(3, R.string.retention_days_3),
     WEEK(7, R.string.retention_days_7),
     MONTH(30, R.string.retention_days_30)
+}
+
+/**
+ * One destination row, and the money-chat state that belongs to it.
+ *
+ * Split out so the emulator test can render it in both states: the badge is the only place she can
+ * see that a chat is approved for money without pressing anything, so it is worth looking at.
+ */
+@Composable
+fun DestinationRow(
+    destination: DispatchDestination,
+    moneyChatApproved: Boolean,
+    onCommand: (DestinationCommand) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("destination_row_${destination.id}"),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = destination.displayLabel(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextPrimary
+            )
+            Text(
+                text = when {
+                    !destination.isComplete -> stringResource(R.string.destination_incomplete)
+                    destination.kind == DestinationKind.SMS ->
+                        stringResource(R.string.destination_sms_to, destination.phone)
+                    else -> stringResource(R.string.destination_telegram_bot)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (destination.isComplete) TextSecondary else AmberAccent
+            )
+            if (destination.kind == DestinationKind.TELEGRAM) {
+                val approved = moneyChatApproved
+                Text(
+                    text = if (approved) {
+                        stringResource(R.string.settings_money_chat_approved, destination.chatId)
+                    } else {
+                        stringResource(R.string.settings_money_chat_not_approved)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (approved) EmeraldPrimary else TextSecondary,
+                    modifier = Modifier.testTag("destination_money_badge_${destination.id}")
+                )
+            }
+        }
+        if (destination.kind == DestinationKind.TELEGRAM) {
+            TextButton(
+                onClick = {
+                    onCommand(DestinationCommand.ApproveMoneyChat(destination.id))
+                },
+                modifier = Modifier.testTag("destination_approve_money_${destination.id}")
+            ) {
+                Text(
+                    stringResource(R.string.settings_money_chat_approve),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldPrimary
+                )
+            }
+            TextButton(
+                onClick = {
+                    onCommand(DestinationCommand.RevokeMoneyChat(destination.id))
+                },
+                modifier = Modifier.testTag("destination_revoke_money_${destination.id}")
+            ) {
+                Text(
+                    stringResource(R.string.settings_money_chat_revoke),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary
+                )
+            }
+        }
+        HisnSwitch(
+            checked = destination.enabled,
+            onCheckedChange = {
+                onCommand(DestinationCommand.SetEnabled(destination.id, it))
+            },
+            modifier = Modifier.testTag("destination_switch_${destination.id}")
+        )
+        TextButton(
+            onClick = { onCommand(DestinationCommand.Remove(destination.id)) },
+            modifier = Modifier.testTag("destination_remove_${destination.id}")
+        ) {
+            Text(stringResource(R.string.action_delete), style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+        }
+    }
 }
