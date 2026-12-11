@@ -14,6 +14,7 @@ import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
 import com.example.data.NotificationRuleDraft
+import com.example.data.RetentionPolicy
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.channel.DispatchChannelNames
@@ -1237,6 +1238,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 securityRepo.getForwardingConfig()
             }
             _uiState.update { it.copy(forwardingConfig = persisted) }
+        }
+    }
+
+    /**
+     * How long a stored message body is kept. The policy reads the saved value on every prune, so
+     * the change takes effect at the next pass instead of at the next restart.
+     */
+    fun setBodyRetentionDays(days: Int) {
+        viewModelScope.launch {
+            val updated = withContext(Dispatchers.IO) {
+                val current = securityRepo.getForwardingConfig()
+                val candidate = current.copy(bodyRetentionDays = RetentionPolicy.normalizedDays(days))
+                securityRepo.saveForwardingConfig(candidate)
+                runCatching { SmsDispatcher(app).pruneRetainedBodies(candidate.bodyRetentionDays) }
+                candidate
+            }
+            _uiState.update { it.copy(forwardingConfig = updated) }
         }
     }
 

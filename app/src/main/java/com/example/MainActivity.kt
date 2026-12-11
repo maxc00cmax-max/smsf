@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
                         onSaveAndTestNotificationRule = viewModel::saveAndTestNotificationRule,
                         onSaveTargetPhoneAndSim = viewModel::saveTargetPhoneAndSim,
                         onSetChannelSelection = viewModel::setChannelSelection,
+                        onSetRetentionDays = viewModel::setBodyRetentionDays,
                         onDestinationCommand = viewModel::handleDestinationCommand,
                         onSetNotificationCapture = viewModel::setNotificationCaptureEnabled,
                         onSetSmsCapture = viewModel::setSmsCaptureEnabled,

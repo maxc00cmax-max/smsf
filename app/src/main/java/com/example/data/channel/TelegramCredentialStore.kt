@@ -1,6 +1,6 @@
 package com.example.data.channel
 
-import com.example.security.KeystoreVault
+import com.example.security.VaultStore
 
 /**
  * Caches the Telegram bot token and destination chat on the device.
@@ -10,7 +10,7 @@ import com.example.security.KeystoreVault
  * The server stays the store of record: this cache exists so forwarding keeps working
  * when the backend is unreachable, and it is refreshed on every app open.
  */
-class TelegramCredentialStore(private val vault: KeystoreVault) {
+class TelegramCredentialStore(private val vault: VaultStore) {
 
     fun save(credentials: TelegramCredentials) {
         vault.putString(KEY_TOKEN, credentials.botToken)

@@ -246,4 +246,10 @@
     <string name="action_lock">قفل</string>
     <string name="settings_inbox_matched">مطابق بالصندوق: %1$d (%2$s)</string>
     <string name="settings_inbox_none">لا توجد رسائل لـ (%1$s).</string>
+    <string name="settings_retention_title">الاحتفاظ بنص الرسائل</string>
+    <string name="settings_retention_hint">بعد المدة دي بيتحذف نص الرسالة من السجل، وبيتبقى المرسل والحالة والوقت عشان تراجعي الإرسال.</string>
+    <string name="retention_days_1">يوم واحد</string>
+    <string name="retention_days_3">٣ أيام</string>
+    <string name="retention_days_7">٧ أيام</string>
+    <string name="retention_days_30">٣٠ يوماً</string>
 </resources>

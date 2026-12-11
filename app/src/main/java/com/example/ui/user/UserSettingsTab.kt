@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -127,6 +128,7 @@ fun LazyListScope.userSettingsSections(
     onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onSetChannelSelection: (ChannelSelection) -> Unit,
+    onSetRetentionDays: (Int) -> Unit,
     onDestinationCommand: (DestinationCommand) -> Unit,
     onConnectTelegram: (String?) -> Unit,
     onConnectTelegramDirect: (String, String) -> Unit,
@@ -175,6 +177,13 @@ fun LazyListScope.userSettingsSections(
         CompactDestinationsCard(
             state = state,
             onDestinationCommand = onDestinationCommand
+        )
+    }
+
+    item(key = "retention_section") {
+        CompactRetentionCard(
+            state = state,
+            onSetRetentionDays = onSetRetentionDays
         )
     }
 
@@ -1764,4 +1773,53 @@ private fun CompactTelegramChannelCard(
             }
         }
     }
+}
+
+/**
+ * How long a stored message body is kept. The row stays and keeps its sender, status and times, so
+ * the log still audits delivery; only the text that carries amounts and codes is cleared.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CompactRetentionCard(
+    state: MainUiState,
+    onSetRetentionDays: (Int) -> Unit
+) {
+    val days = state.forwardingConfig.bodyRetentionDays
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                stringResource(R.string.settings_retention_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary
+            )
+            Text(
+                stringResource(R.string.settings_retention_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                RetentionChoice.entries.forEach { choice ->
+                    CompactModeChip(
+                        label = stringResource(choice.labelRes),
+                        selected = days == choice.days,
+                        onClick = { onSetRetentionDays(choice.days) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The choices a shop actually picks between; the policy clamps anything else. */
+private enum class RetentionChoice(val days: Int, @StringRes val labelRes: Int) {
+    ONE(1, R.string.retention_days_1),
+    THREE(3, R.string.retention_days_3),
+    WEEK(7, R.string.retention_days_7),
+    MONTH(30, R.string.retention_days_30)
 }

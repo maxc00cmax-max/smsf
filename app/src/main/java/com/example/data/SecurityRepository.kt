@@ -17,6 +17,7 @@ import com.example.security.SecurityAuditReport
 import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
 import com.example.security.TokenVerificationResult
+import com.example.security.VaultStore
 import java.net.URI
 
 sealed interface ActivationOutcome {
@@ -33,7 +34,7 @@ sealed interface ActivationOutcome {
 
 class SecurityRepository(
     private val context: Context,
-    private val vault: KeystoreVault = KeystoreVault(context),
+    private val vault: VaultStore = KeystoreVault(context),
     private val tokenEngine: OfflineTokenEngine = OfflineTokenEngine(),
     private val clockGuard: ClockGuard = ClockGuard(vault)
 ) {

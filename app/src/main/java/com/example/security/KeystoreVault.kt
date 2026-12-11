@@ -24,6 +24,9 @@ interface VaultStore {
     fun putBoolean(key: String, value: Boolean)
     fun getBoolean(key: String, defaultValue: Boolean = false): Boolean
     fun remove(key: String)
+
+    /** Commits pending writes. Returns false when the platform refused to persist them. */
+    fun flushWrites(): Boolean
 }
 
 class KeystoreVault(context: Context) : VaultStore {
@@ -51,7 +54,7 @@ class KeystoreVault(context: Context) : VaultStore {
     }
 
     /** Commit queued preference writes before declaring a persisted settings change complete. */
-    fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
+    override fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
 
     override fun getString(key: String): String? {
         synchronized(lock) {
