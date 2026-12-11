@@ -26,6 +26,7 @@ class MoneyBotPollerTest {
 
     private class FakeTransport(var payload: JSONArray?) : TelegramBotTransport {
         val sent = mutableListOf<String>()
+        val sentTo = mutableListOf<String>()
         val sentKeyboard = mutableListOf<Boolean>()
         var failSend = false
 
@@ -39,6 +40,7 @@ class MoneyBotPollerTest {
         ): Boolean {
             if (failSend) return false
             sent += text
+            sentTo += chatId
             sentKeyboard += withKeyboard
             return true
         }
@@ -66,7 +68,7 @@ class MoneyBotPollerTest {
     }
 
     private val now = 1_700_000_000_000L
-    private val destination = MoneyBotPoller.BotDestination(token = "tok", chatId = "555")
+    private val destination = MoneyBotPoller.BotDestination.of(token = "tok", chatId = "555")
 
     private fun update(id: Long, text: String, chatId: String = "555"): String =
         """{"update_id":$id,"message":{"chat":{"id":"$chatId"},"text":"$text"}}"""
@@ -163,5 +165,22 @@ class MoneyBotPollerTest {
         assertEquals(0, result.handled)
         assertTrue(transport.sent.isEmpty())
         assertEquals(61L, state.offset("tok"))
+    }
+
+    @Test
+    fun `one bot serving two chats answers each in its own chat`() = runBlocking {
+        val transport = FakeTransport(
+            JSONArray(
+                "[${update(70, MoneyBotRouter.LABEL_RECEIVED, chatId = "555")}," +
+                    "${update(71, MoneyBotRouter.LABEL_SENT, chatId = "777")}]"
+            )
+        )
+        val state = MemoryState()
+        val both = MoneyBotPoller.BotDestination(token = "tok", chatIds = setOf("555", "777"))
+        val result = poller(transport, state).pollOnce(both)
+
+        assertEquals(2, result.handled)
+        assertEquals(listOf("555", "777"), transport.sentTo)
+        assertEquals(listOf("الإجمالي لـ RECEIVED", "الإجمالي لـ SENT"), transport.sent)
     }
 }

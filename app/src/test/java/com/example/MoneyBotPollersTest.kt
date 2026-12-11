@@ -1,0 +1,124 @@
+package com.example
+
+import com.example.sms.MoneyBotPoller
+import com.example.sms.MoneyBotPollers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The poller supervisor. What matters here: one loop per bot, a failed call backs off instead of
+ * spinning, one bot's trouble never reaches another's, and removing a destination stops its loop.
+ */
+class MoneyBotPollersTest {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+    }
+
+    private fun destination(token: String) = MoneyBotPoller.BotDestination.of(token, "555")
+
+    @Test
+    fun `a failed call waits longer each time`() = runBlocking {
+        val waits = mutableListOf<Long>()
+        var calls = 0
+        val pollers = MoneyBotPollers(
+            scope = scope,
+            pollOnce = {
+                calls++
+                if (calls <= 3) {
+                    MoneyBotPoller.PollResult(0, 0L, fetched = false)
+                } else {
+                    throw CancellationException("stop")
+                }
+            },
+            hello = { },
+            delayFor = { waits += it }
+        )
+        pollers.sync(listOf(destination("tok")))
+        repeat(50) { yield() }
+
+        assertEquals(listOf(2_000L, 4_000L, 8_000L), waits)
+    }
+
+    @Test
+    fun `an exception in one bot does not stop the other, and a healthy bot greets once`() = runBlocking {
+        val greeted = mutableListOf<String>()
+        var healthyCalls = 0
+        val pollers = MoneyBotPollers(
+            scope = scope,
+            pollOnce = { destination ->
+                if (destination.token == "broken") error("boom")
+                healthyCalls++
+                if (healthyCalls >= 3) throw CancellationException("stop")
+                MoneyBotPoller.PollResult(0, 0L)
+            },
+            hello = { destination -> greeted += destination.token },
+            delayFor = { }
+        )
+        pollers.sync(listOf(destination("broken"), destination("good")))
+        repeat(60) { yield() }
+
+        assertEquals(3, healthyCalls)
+        assertEquals(listOf("good"), greeted)
+    }
+
+    @Test
+    fun `one loop per bot even when the bot serves two chats`() = runBlocking {
+        var starts = 0
+        val seen = mutableListOf<Set<String>>()
+        val pollers = MoneyBotPollers(
+            scope = scope,
+            pollOnce = { destination ->
+                starts++
+                seen += destination.chatIds
+                throw CancellationException("stop")
+            },
+            hello = { },
+            delayFor = { }
+        )
+        pollers.sync(
+            listOf(
+                MoneyBotPoller.BotDestination.of("tok", "555"),
+                MoneyBotPoller.BotDestination.of("tok", "777")
+            )
+        )
+        repeat(20) { yield() }
+
+        assertEquals(1, starts)
+        assertEquals(listOf(setOf("555", "777")), seen)
+    }
+
+    @Test
+    fun `removing a destination stops its loop`() = runBlocking {
+        var calls = 0
+        val pollers = MoneyBotPollers(
+            scope = scope,
+            pollOnce = {
+                calls++
+                MoneyBotPoller.PollResult(0, 0L)
+            },
+            hello = { },
+            delayFor = { }
+        )
+        pollers.sync(listOf(destination("tok")))
+        repeat(20) { yield() }
+        val afterFirst = calls
+        assertTrue("the loop should have polled at least once", afterFirst > 0)
+
+        pollers.sync(emptyList())
+        repeat(20) { yield() }
+        assertEquals(afterFirst, calls)
+    }
+}

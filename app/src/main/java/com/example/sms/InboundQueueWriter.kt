@@ -157,12 +157,15 @@ object InboundQueueWriter {
         nowMs: Long
     ) {
         val dao = ledgerDao ?: return
-        runCatching {
-            val row = MoneyLedgerRecorder.toEntity(body, providerIdentity, nowMs) ?: return@runCatching
+        val written = runCatching {
+            val row = MoneyLedgerRecorder.toEntity(body, providerIdentity, nowMs) ?: return@runCatching true
             val operationNumber = row.operationNumber
-            if (operationNumber != null && dao.countByOperationNumber(operationNumber) > 0) return@runCatching
+            if (operationNumber != null && dao.countByOperationNumber(operationNumber) > 0) return@runCatching true
             dao.insertMovement(row)
-        }
+            true
+        }.getOrElse { false }
+        // A write that keeps failing is said out loud once in the app status, not swallowed.
+        if (written) LedgerWriteHealth.recordSuccess() else LedgerWriteHealth.recordFailure()
     }
 
     internal fun targetsFor(config: ForwardingConfig): List<DispatchDestination> = config.enabledDestinations()

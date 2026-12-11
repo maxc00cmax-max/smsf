@@ -11,7 +11,7 @@ import org.json.JSONArray
  * - the offset is saved before an update is acted on, so a process death mid-reply neither repeats a
  *   press nor loses one;
  * - it is given a transport and a state store, so the whole loop can be tested without a network;
- * - it answers only the chat the destination is bound to, one reply per press.
+ * - it answers only the chats the bot is bound to, in the chat the press came from, one reply per press.
  */
 class MoneyBotPoller(
     private val transport: TelegramBotTransport,
@@ -21,15 +21,28 @@ class MoneyBotPoller(
     private val nowMs: () -> Long = { System.currentTimeMillis() }
 ) {
 
-    data class BotDestination(val token: String, val chatId: String)
+    /**
+     * One bot, and every chat it is allowed to answer.
+     *
+     * A single bot can serve the owner and a shop group at once, and Telegram keeps one offset per
+     * bot: two loops on the same token would starve each other, so the chats travel together and the
+     * reply goes to the chat the press came from.
+     */
+    data class BotDestination(val token: String, val chatIds: Set<String>) {
+        companion object {
+            fun of(token: String, chatId: String): BotDestination =
+                BotDestination(token = token, chatIds = setOf(chatId))
+        }
+    }
 
-    data class PollResult(val handled: Int, val nextOffset: Long)
+    /** [fetched] is false when the call itself failed, so the caller can back off instead of spinning. */
+    data class PollResult(val handled: Int, val nextOffset: Long, val fetched: Boolean = true)
 
     /** One poll: fetch, save the offset, then act. Nothing is held in memory between polls. */
     suspend fun pollOnce(destination: BotDestination): PollResult {
         val offset = state.offset(destination.token)
         val payload = transport.getUpdates(destination.token, offset)
-        val batch = TelegramBotUpdates.parse(payload, setOf(destination.chatId), offset)
+        val batch = TelegramBotUpdates.parse(payload, destination.chatIds, offset)
         // Saved first, on purpose: a crash after this point can drop a reply but never repeats a press.
         state.saveOffset(destination.token, batch.nextOffset)
         var handled = 0
@@ -37,7 +50,12 @@ class MoneyBotPoller(
             val action = MoneyBotRouter.route(update.text, state.pendingReset(destination.token), nowMs())
             when (action) {
                 is MoneyBotRouter.Action.ShowTotal -> {
-                    transport.sendMessage(destination.token, destination.chatId, totalsReply(action.direction), true)
+                    transport.sendMessage(
+                        destination.token,
+                        update.chatId,
+                        totalsReply(action.direction),
+                        true
+                    )
                     handled++
                 }
 
@@ -48,7 +66,7 @@ class MoneyBotPoller(
                     )
                     transport.sendMessage(
                         destination.token,
-                        destination.chatId,
+                        update.chatId,
                         "هتصفّر ${labelFor(action.direction)} من دلوقتي. ابعت «${MoneyBotRouter.LABEL_CONFIRM}» خلال دقيقة.",
                         false
                     )
@@ -60,7 +78,7 @@ class MoneyBotPoller(
                     resetBaseline(action.direction)
                     transport.sendMessage(
                         destination.token,
-                        destination.chatId,
+                        update.chatId,
                         "تم التصفير. الحساب بيبدأ من جديد من دلوقتي، والرسائل القديمة زي ما هي.",
                         true
                     )
@@ -75,11 +93,22 @@ class MoneyBotPoller(
                 MoneyBotRouter.Action.Ignored -> Unit
             }
         }
-        return PollResult(handled, batch.nextOffset)
+        return PollResult(handled, batch.nextOffset, fetched = payload != null)
+    }
+
+    /** Puts the buttons under her thumb, once per chat when the bot first connects. */
+    suspend fun greet(destination: BotDestination) {
+        for (chatId in destination.chatIds) {
+            transport.sendMessage(destination.token, chatId, GREETING, true)
+        }
     }
 
     private fun labelFor(direction: VfCashParser.Direction): String =
         if (direction == VfCashParser.Direction.RECEIVED) "المستلم" else "المحوّل"
+
+    companion object {
+        const val GREETING = "البوت شغال. الأزرار تحت: اضغط على اللي تحبه وأنا أرد بالأرقام."
+    }
 }
 
 /** The two network calls the loop needs, so tests can replace them. */

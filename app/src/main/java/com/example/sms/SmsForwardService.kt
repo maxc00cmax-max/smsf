@@ -15,10 +15,13 @@ import androidx.core.content.ContextCompat
 import com.example.HisnApplication
 import com.example.MainActivity
 import com.example.R
+import com.example.data.DispatchDestinationStore
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.SectionMatchMode
 import com.example.data.SecurityRepository
+import com.example.data.VaultBotStateStore
+import com.example.data.channel.TelegramBotHttpTransport
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
 import com.example.security.LicenseHeartbeatState
@@ -34,6 +37,10 @@ import kotlinx.coroutines.launch
 class SmsForwardService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** The bot's own scope: a slow Telegram call must never touch the capture and forward path. */
+    private val moneyBotScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var moneyBotJob: Job? = null
     private var retryLoopJob: Job? = null
     private var lastPruneAtMs = 0L
     private var lastInboxCatchUpAtMs = 0L
@@ -45,6 +52,7 @@ class SmsForwardService : Service() {
         // Immediately enter foreground with lightweight notification (no Main-thread Keystore IO)
         startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
         startRetryMonitorLoop()
+        startMoneyBotLoop()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -75,6 +83,45 @@ class SmsForwardService : Service() {
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    /**
+     * One long-poll loop per bot token, restarted whenever the destination list changes.
+     *
+     * It reads the destinations from the vault every [MONEY_BOT_SYNC_MS] and hands them to
+     * [MoneyBotPollers], which owns the loops. Nothing here reads or writes the capture queue.
+     */
+    private fun startMoneyBotLoop() {
+        moneyBotJob?.cancel()
+        moneyBotJob = moneyBotScope.launch {
+            val app = applicationContext as? HisnApplication ?: return@launch
+            val transport = TelegramBotHttpTransport()
+            val state = VaultBotStateStore(app.vault)
+            val ledger = MoneyLedgerService(app.database.moneyLedgerDao())
+            val poller = MoneyBotPoller(
+                transport = transport,
+                state = state,
+                totalsReply = { direction -> ledger.totalsReply(direction) },
+                resetBaseline = { direction -> ledger.resetBaseline(direction) }
+            )
+            val pollers = MoneyBotPollers(
+                scope = moneyBotScope,
+                pollOnce = { destination -> poller.pollOnce(destination) },
+                hello = { destination -> poller.greet(destination) }
+            )
+            val store = DispatchDestinationStore(app.vault)
+            while (isActive) {
+                val bound = runCatching { store.load() }.getOrDefault(emptyList())
+                    .filter { it.enabled }
+                    .mapNotNull { it.telegramCredentials() }
+                pollers.sync(
+                    bound.groupBy { it.botToken }.map { (token, chats) ->
+                        MoneyBotPoller.BotDestination(token = token, chatIds = chats.map { it.chatId }.toSet())
+                    }
+                )
+                delay(MONEY_BOT_SYNC_MS)
+            }
         }
     }
 
@@ -275,6 +322,8 @@ class SmsForwardService : Service() {
 
     override fun onDestroy() {
         retryLoopJob?.cancel()
+        moneyBotJob?.cancel()
+        moneyBotScope.cancel()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -285,6 +334,7 @@ class SmsForwardService : Service() {
         private const val LOOP_INTERVAL_MS = 45_000L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
         private const val INBOX_CATCH_UP_INTERVAL_MS = 5L * 60L * 1000L
+        private const val MONEY_BOT_SYNC_MS = 30_000L
 
         fun startOrKick(context: Context): Boolean {
             val intent = Intent(context, SmsForwardService::class.java)

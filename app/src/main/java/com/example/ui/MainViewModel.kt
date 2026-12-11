@@ -34,6 +34,7 @@ import com.example.sms.CaptureDecision
 import com.example.sms.CapturedNotificationPreview
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
+import com.example.sms.LedgerWriteHealth
 import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
 import com.example.sms.OemBackgroundGuide
@@ -185,6 +186,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     init {
+        // A ledger write that keeps failing is shown once, then the warning clears itself.
+        LedgerWriteHealth.takeWarning()?.let { warning ->
+            _uiState.update { it.copy(statusBannerMessage = warning) }
+        }
         SmsFailureNotifier.loadPersistedAlert(app)
         observeLocalStreams()
         refreshSystemState()
