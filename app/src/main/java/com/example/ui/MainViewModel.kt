@@ -16,6 +16,7 @@ import com.example.data.MissedInboundEntity
 import com.example.data.MoneyChatApproval
 import com.example.data.NotificationRuleDraft
 import com.example.data.RetentionPolicy
+import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.data.VaultBotStateStore
@@ -887,7 +888,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val current = securityRepo.getForwardingConfig()
             if (!current.isDestinationReady && current.isForwardingEnabled) {
                 val safe = current.copy(isForwardingEnabled = false)
-                securityRepo.saveForwardingConfig(safe)
+                // The app's own safety write, not hers: a frozen install must still be able to stop
+                // forwarding when it has nowhere to deliver.
+                securityRepo.saveForwardingConfig(safe, SaveOrigin.INTERNAL)
                 SmsForwardService.stop(app)
                 securityRepo.getForwardingConfig()
             } else {

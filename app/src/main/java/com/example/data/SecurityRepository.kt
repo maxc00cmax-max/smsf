@@ -11,6 +11,7 @@ import com.example.security.ClockStatus
 import com.example.security.DeviceFingerprintProvider
 import com.example.security.KeystoreVault
 import com.example.security.LicenseHeartbeatState
+import com.example.security.OfflineEditionStore
 import com.example.security.OfflineTokenEngine
 import com.example.security.PendingLicenseRequest
 import com.example.security.PinLockoutPolicy
@@ -285,7 +286,15 @@ class SecurityRepository(
         vault.flushWrites()
     }
 
-    fun saveForwardingConfig(config: ForwardingConfig) {
+    /**
+     * @param origin who is saving. Her own changes are refused once the offline edition is activated
+     * and has been opened, because she asked that nobody changes the settings after that. The app's
+     * own safety writes (switching forwarding off when there is nowhere to deliver) still go through,
+     * or a frozen install could end up running with no destination.
+     * @return false when the settings are frozen and nothing was written.
+     */
+    fun saveForwardingConfig(config: ForwardingConfig, origin: SaveOrigin = SaveOrigin.USER): Boolean {
+        if (origin == SaveOrigin.USER && OfflineEditionStore(vault).settingsFrozen()) return false
         vault.putBoolean(KEY_CFG_SMS_ENABLED, config.smsForwardingEnabled)
         vault.putString(KEY_CFG_SECTION, config.sectionName.trim())
         vault.putString(KEY_CFG_MODE, config.matchMode.name)
@@ -320,6 +329,7 @@ class SecurityRepository(
             captureAll = config.notificationCaptureAll,
             captureOngoing = config.notificationCaptureOngoing
         )
+        return true
     }
 
     /** Rewrites the plain capture snapshot from the encrypted configuration. Run at startup. */
