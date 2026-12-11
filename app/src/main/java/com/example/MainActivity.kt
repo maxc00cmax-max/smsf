@@ -15,6 +15,7 @@ import com.example.ui.AppScreen
 import com.example.ui.MainViewModel
 import com.example.ui.activation.ActivationScreen
 import com.example.ui.admin.AdminDashboardScreen
+import com.example.ui.gate.OfflinePinScreen
 import com.example.ui.gate.PermissionsGateScreen
 import com.example.ui.theme.HisnSmsTheme
 import com.example.ui.user.UserDashboardScreen
@@ -53,6 +54,12 @@ class MainActivity : ComponentActivity() {
                         onInputChange = viewModel::updateActivationInput,
                         onSubmit = viewModel::submitActivation,
                         onSaveBackendUrl = viewModel::saveCloudBackendUrl
+                    )
+
+                    AppScreen.PIN_SETUP, AppScreen.PIN_ENTRY -> OfflinePinScreen(
+                        state = uiState,
+                        onPinChange = viewModel::updateOfflinePin,
+                        onSubmit = viewModel::submitOfflinePin
                     )
 
                     AppScreen.USER_DASHBOARD -> UserDashboardScreen(

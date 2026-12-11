@@ -15,6 +15,8 @@ import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
 import com.example.data.MoneyChatApproval
 import com.example.data.NotificationRuleDraft
+import com.example.data.OfflineActivation
+import com.example.data.OfflineActivationService
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
@@ -29,6 +31,8 @@ import com.example.data.cloud.TelegramChatCandidate
 import com.example.security.AdminSessionPolicy
 import com.example.security.LicenseHeartbeatState
 import com.example.security.LicenseIssuePolicy
+import com.example.security.OfflineEditionStore
+import com.example.security.OfflinePinGate
 import com.example.security.PendingLicenseRequest
 import com.example.security.SecurityAuditReport
 import com.example.security.TokenInspection
@@ -74,6 +78,13 @@ import kotlinx.coroutines.withContext
 
 enum class AppScreen {
     ACTIVATION,
+
+    /** First run of the offline edition: she chooses the six digit PIN. */
+    PIN_SETUP,
+
+    /** Every later launch of the offline edition: the PIN comes before anything else. */
+    PIN_ENTRY,
+
     USER_DASHBOARD,
     ADMIN_DASHBOARD
 }
@@ -131,6 +142,14 @@ data class MainUiState(
     val statusBannerMessage: String? = null,
     /** Destination ids whose Telegram chat is the approved money chat. Shown as a badge, not a guess. */
     val moneyChatApprovedIds: Set<String> = emptySet(),
+    val offlineEdition: Boolean = false,
+    val offlinePin: String = "",
+    val offlinePinConfirm: String = "",
+    val offlinePinError: String? = null,
+    /** True once the PIN has been entered correctly in this launch. */
+    val offlinePinVerified: Boolean = false,
+    val offlinePinLockedSeconds: Long = 0L,
+    val offlineNeedsAdmin: Boolean = false,
     val adminSessionActive: Boolean = false,
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
@@ -154,6 +173,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val cloudRepo = app.cloudRepository
     private val dispatchDao = app.database.smsDispatchDao()
     private val telegramDirect = TelegramDirectConnector()
+    private val editionStore by lazy { OfflineEditionStore(app.vault) }
+    private val pinGate by lazy {
+        OfflinePinGate(
+            edition = editionStore,
+            readLockout = { securityRepo.pinLockoutState() },
+            saveLockout = { securityRepo.savePinLockoutState(it) }
+        )
+    }
 
     private var adminSessionId: String? = null
     private var refreshJob: Job? = null
@@ -191,6 +218,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     init {
+        if (editionStore.isOfflineEdition()) {
+            // The PIN comes before anything else, on every launch, and before the first refresh.
+            _uiState.update {
+                it.copy(
+                    offlineEdition = true,
+                    currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
+                )
+            }
+        }
         viewModelScope.launch {
             val approved = withContext(Dispatchers.IO) { approvedMoneyChatIds() }
             _uiState.update { it.copy(moneyChatApprovedIds = approved) }
@@ -287,6 +323,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             _uiState.update { cur ->
                 val nextScreen = when {
+                    // The offline edition's PIN gate outranks everything, including a valid licence.
+                    editionStore.isOfflineEdition() && !cur.offlinePinVerified ->
+                        if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                     cur.adminSessionActive && cur.currentScreen == AppScreen.ADMIN_DASHBOARD ->
                         AppScreen.ADMIN_DASHBOARD
                     cur.adminSessionActive && cur.currentScreen == AppScreen.USER_DASHBOARD && snapshot.license is LicenseSessionState.ActiveUser ->
@@ -350,6 +389,77 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /** Digits only, at most six: the field cannot hold anything the gate would refuse. */
+    fun updateOfflinePin(value: String, confirming: Boolean) {
+        val digits = value.filter { it.isDigit() }.take(6)
+        _uiState.update {
+            if (confirming) {
+                it.copy(offlinePinConfirm = digits, offlinePinError = null)
+            } else {
+                it.copy(offlinePin = digits, offlinePinError = null)
+            }
+        }
+    }
+
+    /**
+     * Setup asks for the PIN twice; every later launch asks once. A wrong PIN goes through
+     * OfflinePinGate, which is where the counting, the waits and the admin-token threshold live.
+     */
+    fun submitOfflinePin() {
+        val state = _uiState.value
+        val settingUp = state.currentScreen == AppScreen.PIN_SETUP
+        val result = with(pinGate) {
+            if (settingUp) setPin(state.offlinePin, state.offlinePinConfirm) else submit(state.offlinePin)
+        }
+        when (result) {
+            OfflinePinGate.Result.Accepted -> {
+                _uiState.update {
+                    it.copy(
+                        currentScreen = AppScreen.USER_DASHBOARD,
+                        offlinePinVerified = true,
+                        offlinePin = "",
+                        offlinePinConfirm = "",
+                        offlinePinError = null,
+                        offlinePinLockedSeconds = 0L,
+                        offlineNeedsAdmin = false,
+                        statusBannerMessage = if (settingUp) "تم حفظ الرقم السري" else null
+                    )
+                }
+                refreshSystemState()
+            }
+
+            is OfflinePinGate.Result.PinRejected -> _uiState.update { it.copy(offlinePinError = result.reason) }
+
+            is OfflinePinGate.Result.Wrong -> _uiState.update {
+                it.copy(
+                    offlinePin = "",
+                    offlinePinLockedSeconds = result.lockedForSeconds,
+                    offlinePinError = if (result.lockedForSeconds > 0L) {
+                        "الرقم غلط. استنى ${result.lockedForSeconds} ثانية."
+                    } else {
+                        "الرقم غلط. فاضل ${result.attemptsBeforeAdmin} محاولات قبل ما تحتاج توكين الأدمن."
+                    }
+                )
+            }
+
+            is OfflinePinGate.Result.Locked -> _uiState.update {
+                it.copy(
+                    offlinePin = "",
+                    offlinePinLockedSeconds = result.secondsRemaining,
+                    offlinePinError = "استنى ${result.secondsRemaining} ثانية."
+                )
+            }
+
+            OfflinePinGate.Result.NeedsAdminToken -> _uiState.update {
+                it.copy(
+                    offlinePin = "",
+                    offlineNeedsAdmin = true,
+                    offlinePinError = "المحاولات خلصت. توكين الأدمن بس هو اللي يفتح."
+                )
+            }
+        }
+    }
+
     fun updateActivationInput(value: String) {
         val sanitized = value.filterNot { Character.getType(it) == Character.FORMAT.toInt() }
         _uiState.update { it.copy(activationInput = sanitized, activationError = null) }
@@ -360,6 +470,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val raw = _uiState.value.activationInput
         _uiState.update { it.copy(isActivating = true, activationError = null) }
         viewModelScope.launch {
+            when (val offline = withContext(Dispatchers.IO) { OfflineActivationService(app.vault).activate(raw) }) {
+                is OfflineActivation.Activated -> {
+                    _uiState.update {
+                        it.copy(
+                            offlineEdition = true,
+                            currentScreen = AppScreen.PIN_SETUP,
+                            activationInput = "",
+                            activationError = null,
+                            isActivating = false,
+                            statusBannerMessage = "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                        )
+                    }
+                    return@launch
+                }
+
+                is OfflineActivation.Rejected -> {
+                    _uiState.update { it.copy(isActivating = false, activationError = offline.reason) }
+                    return@launch
+                }
+
+                OfflineActivation.NotAnOfflineToken -> Unit
+            }
             val outcome = withContext(Dispatchers.IO) {
                 securityRepo.attemptActivation(raw)
             }
