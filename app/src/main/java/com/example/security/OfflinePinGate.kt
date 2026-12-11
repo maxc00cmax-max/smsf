@@ -40,8 +40,10 @@ class OfflinePinGate(
     fun submit(pin: String): Result {
         val now = nowMs()
         val state = readLockout()
-        if (state.isLocked(now)) return Result.Locked((state.remainingLockMs(now) + 999L) / 1000L)
+        // The admin threshold is checked first on purpose: once the tries are gone, waiting out the
+        // cooldown must not look like a way back in. The admin token is the only door from here.
         if (state.needsAdminToken()) return Result.NeedsAdminToken
+        if (state.isLocked(now)) return Result.Locked((state.remainingLockMs(now) + 999L) / 1000L)
 
         if (edition.verifyPin(pin)) {
             saveLockout(PinLockoutPolicy.onCorrectPin())
