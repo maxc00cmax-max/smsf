@@ -227,4 +227,50 @@ class DispatchQueueDatabaseTest {
         assertEquals(DispatchStatus.SENT, dao.getById(accepted)?.status)
         assertEquals(listOf(other), dao.getActionableBatch(2_000_000L).map { it.id })
     }
+
+    @Test
+    fun aBurstIsDrainedInArrivalOrderAndOnlyOneMessagePerDestinationIsInFlight() {
+        // Round two of her audit: if a lot of messages arrive at once, does the app order them or
+        // choke? The drain answers both halves: the oldest goes first, and only one message per
+        // destination is ever in flight, so a slow send cannot overtake an older one.
+        runBlocking {
+            val base = 1_000_000L
+            // Inserted newest first on purpose: arrival order is the timestamp, not the insert order.
+            (40 downTo 1).forEach { n ->
+                dao.insert(row(hash = "burst-$n", createdAtMs = base + n * 1_000L))
+            }
+
+            val first = dao.getActionableBatch(nowMs = base + 100_000L)
+            assertEquals("one message per destination in flight", 1, first.size)
+            assertEquals("the oldest message goes first", "burst-1", first.single().dedupeHash)
+
+            // The next one does not overtake it: with the first still queued, the drain offers nothing.
+            assertTrue(dao.getActionableBatch(nowMs = base + 100_000L).isEmpty())
+        }
+    }
+
+    @Test
+    fun aBurstBeyondTheCapDropsTheOldestAndSaysWhy() {
+        // Back-pressure: the queue has a ceiling, the oldest goes first when it is hit, and the
+        // dropped rows stay visible with a reason instead of vanishing.
+        runBlocking {
+            val base = 2_000_000L
+            (1..620).forEach { n ->
+                dao.insert(row(hash = "cap-$n", createdAtMs = base + n * 1_000L))
+            }
+            assertEquals(620, dao.countQueued())
+
+            val dropped = com.example.data.QueueCapPolicy.trim(dao, nowMs = base + 900_000L, cap = 500)
+
+            assertEquals("the excess is dropped", 120, dropped)
+            assertEquals("the queue sits inside the cap", 500, dao.countQueued())
+            val oldest = dao.getById(1L)
+            assertEquals("the oldest row is the one that goes", "DROPPED", oldest?.status)
+            assertEquals(
+                "and it says why",
+                com.example.data.QueueCapPolicy.DROP_REASON,
+                oldest?.errorReason
+            )
+        }
+    }
 }
