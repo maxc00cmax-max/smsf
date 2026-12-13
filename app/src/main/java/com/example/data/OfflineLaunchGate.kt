@@ -69,4 +69,14 @@ object OfflineLaunchGate {
      */
     fun renewalDue(expiresAtMs: Long, nowMs: Long): Boolean =
         expiresAtMs > 0L && OfflineExpiryPolicy.state(expiresAtMs, nowMs) == OfflineExpiryPolicy.State.EXPIRED
+
+    /**
+     * The same question for an install that is already the offline edition.
+     *
+     * Different answer for one case on purpose: a stored expiry of zero on an activated install is
+     * not "a token that never expires", because activation refuses a user token without a date. It
+     * is a corrupted or cleared value, so the install asks for a token instead of running for ever.
+     */
+    fun renewalDueForEdition(expiresAtMs: Long, nowMs: Long): Boolean =
+        expiresAtMs <= 0L || renewalDue(expiresAtMs, nowMs)
 }

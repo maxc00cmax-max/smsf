@@ -25,7 +25,18 @@ class OfflineExpiryEnforcer(
     fun enforce(): String? {
         if (!edition.isOfflineEdition()) return null
         val now = nowMs()
-        return when (OfflineExpiryPolicy.state(edition.expiresAtMs(), now)) {
+        val expiresAtMs = edition.expiresAtMs()
+        // Zero means no expiry was ever recorded, which cannot happen for a user token: activation
+        // refuses one without a date. So it is a corrupted or cleared value, and the safe reading is
+        // the strict one: treat it as run out rather than as a licence that never ends.
+        if (expiresAtMs <= 0L) {
+            val config = currentConfig()
+            if (config.isForwardingEnabled) {
+                saveConfig(config.copy(isForwardingEnabled = false))
+            }
+            return OfflineExpiryPolicy.STOPPED
+        }
+        return when (OfflineExpiryPolicy.state(expiresAtMs, now)) {
             OfflineExpiryPolicy.State.ACTIVE -> null
 
             OfflineExpiryPolicy.State.GRACE -> {
