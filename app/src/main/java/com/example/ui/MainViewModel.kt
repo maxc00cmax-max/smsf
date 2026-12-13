@@ -23,6 +23,7 @@ import com.example.data.OfflineActivationService
 import com.example.data.OfflineExpiryEnforcer
 import com.example.data.OfflineLaunchGate
 import com.example.data.OfflineRecovery
+import com.example.data.PinRecoveryRoute
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
@@ -783,8 +784,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(isActivating = false, activationError = recovery.reason)
                     }
 
-                    OfflineRecovery.NotAnOfflineToken -> _uiState.update {
-                        it.copy(isActivating = false, activationError = "ده مش توكين أدمن للنسخة دي")
+                    OfflineRecovery.NotAnOfflineToken -> when (
+                        PinRecoveryRoute.afterOfflineRejection(
+                            licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
+                            serverConfigured = cloudRepo.isServerConfigured()
+                        )
+                    ) {
+                        // The gated build's admin token is the server's master token, and only the
+                        // server can judge it: it opens an admin session, and that grant is what
+                        // clears the lock. Nothing is wiped and the count starts again.
+                        PinRecoveryRoute.Route.SERVER_ADMIN_TOKEN -> {
+                            cloudRepo.openAdminSession(raw).onSuccess { grant ->
+                                adminSessionId = grant.session
+                                securityRepo.saveAdminSession(grant.session, grant.expiresAtMs)
+                                withContext(Dispatchers.IO) {
+                                    securityRepo.savePinLockoutState(PinLockoutPolicy.onAdminRecovery())
+                                    editionStore.clearPin()
+                                }
+                                _uiState.update {
+                                    it.copy(
+                                        currentScreen = AppScreen.PIN_SETUP,
+                                        adminSessionActive = true,
+                                        adminSessionExpiresAtMs = grant.expiresAtMs,
+                                        offlinePinRecoverable = true,
+                                        offlineRecoveringAdmin = false,
+                                        offlineNeedsAdmin = false,
+                                        offlinePinVerified = false,
+                                        offlinePin = "",
+                                        offlinePinConfirm = "",
+                                        offlinePinError = null,
+                                        offlinePinLockedSeconds = 0L,
+                                        activationInput = "",
+                                        activationError = null,
+                                        isActivating = false,
+                                        statusBannerMessage = "توكين الأدمن مقبول. اختار رقم سري جديد."
+                                    )
+                                }
+                            }.onFailure { err ->
+                                _uiState.update {
+                                    it.copy(
+                                        isActivating = false,
+                                        activationError = err.message ?: "التوكين مرفوض من السيرفر"
+                                    )
+                                }
+                            }
+                        }
+
+                        PinRecoveryRoute.Route.OFFLINE_ADMIN_TOKEN,
+                        PinRecoveryRoute.Route.REFUSED -> _uiState.update {
+                            it.copy(isActivating = false, activationError = "ده مش توكين أدمن للنسخة دي")
+                        }
                     }
                 }
             }
