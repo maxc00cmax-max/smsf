@@ -95,6 +95,7 @@ fun UserDashboardScreen(
     onClearHistory: () -> Unit,
     onClearMissed: () -> Unit,
     onRequeueNotDelivered: () -> Unit,
+    onEndSession: () -> Unit,
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
     onStartOfflineTokenEntry: () -> Unit,
@@ -278,7 +279,8 @@ fun UserDashboardScreen(
                         onConnectTelegramDirect = onConnectTelegramDirect,
                         onTestTelegram = onTestTelegram,
                         onRunLiveSimTest = onRunLiveSimTest,
-                        onDismissDiagnostic = onDismissSettingsDiagnostic
+                        onDismissDiagnostic = onDismissSettingsDiagnostic,
+                        onEndSession = onEndSession
                     )
 
                     item(key = "not_delivered") {
