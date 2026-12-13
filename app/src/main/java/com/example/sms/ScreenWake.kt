@@ -1,14 +1,17 @@
 package com.example.sms
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import com.example.R
 
 /**
@@ -76,9 +79,21 @@ object ScreenWake {
      * lighting up for a message that was then dropped would be a lie.
      */
     fun wake(context: Context) {
+        // The wake rides on a notification, so it needs the notification permission on the versions
+        // that have one. Without it the platform refuses the call, and the screen simply stays off.
+        if (!canNotify(context)) return
         runCatching {
             ensureChannel(context)
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, buildNotification(context))
         }
+    }
+
+    private fun canNotify(context: Context): Boolean {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 }
