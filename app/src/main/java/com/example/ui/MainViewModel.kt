@@ -607,6 +607,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             token = token,
             serverConfigured = cloudRepo.isServerConfigured(),
             looksLikeLicenceToken = token.startsWith(OfflineTokenEngine.TOKEN_PREFIX),
+            looksLikeOfflineToken = token.startsWith(OfflineToken.PREFIX),
             tokenShaped = AdminSessionPolicy.isTokenShaped(token)
         )
         when (val verdict = verdictResult) {

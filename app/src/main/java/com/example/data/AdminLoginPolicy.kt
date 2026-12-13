@@ -15,6 +15,7 @@ object AdminLoginPolicy {
     const val REASON_EMPTY_TOKEN = "الصق توكين الأدمن الأول"
     const val REASON_NO_SERVER = "مفيش رابط سيرفر محفوظ على الجهاز ده. احفظ الرابط الأول."
     const val REASON_LICENCE_TOKEN = "ده توكين ترخيص، مش توكين أدمن"
+    const val REASON_OFFLINE_TOKEN = "ده توكين النسخة الأوفلاين، مكانه شاشة النسخة مش هنا"
     const val REASON_SHAPE = "شكل التوكين مش صح — راجع إنك لصقت التوكين كله"
 
     sealed interface Verdict {
@@ -26,9 +27,10 @@ object AdminLoginPolicy {
     /**
      * Local refusals only: everything that can be settled without touching the network.
      *
-     * @param looksLikeLicenceToken true when what she pasted is a licence token (`HF1.`). The two
-     * credentials are not interchangeable, and saying so on the phone is better than a server
-     * round trip that comes back "wrong token" and leaves her wondering which token she holds.
+     * @param looksLikeLicenceToken true when what she pasted is a licence token (`HF1.`) or an
+     * offline edition token (`smsf1.`). None of the three credentials are interchangeable, and
+     * saying which one she is holding on the phone is better than a server round trip that comes
+     * back "wrong token" and leaves her wondering.
      * @param tokenShaped false when the input cannot be an admin token at all after normalisation,
      * which the server would reject with the same reason after a wasted request.
      */
@@ -36,10 +38,12 @@ object AdminLoginPolicy {
         token: String,
         serverConfigured: Boolean,
         looksLikeLicenceToken: Boolean = false,
+        looksLikeOfflineToken: Boolean = false,
         tokenShaped: Boolean = true
     ): Verdict = when {
         token.isBlank() -> Verdict.Refused(REASON_EMPTY_TOKEN)
         looksLikeLicenceToken -> Verdict.Refused(REASON_LICENCE_TOKEN)
+        looksLikeOfflineToken -> Verdict.Refused(REASON_OFFLINE_TOKEN)
         !tokenShaped -> Verdict.Refused(REASON_SHAPE)
         !serverConfigured -> Verdict.Refused(REASON_NO_SERVER)
         else -> Verdict.Ready
