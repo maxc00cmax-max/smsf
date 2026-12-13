@@ -122,6 +122,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             }
         }
         SmsWatchdogJobService.schedule(context)
+        // The screen comes on for a captured message, after it is written and never before.
+        if (written > 0) ScreenWake.wake(context)
         val startedFgs = SmsForwardService.startOrKick(context)
         if (!startedFgs && written > 0) {
             SmsDispatcher(context).drainQueue()

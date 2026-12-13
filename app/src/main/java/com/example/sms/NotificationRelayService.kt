@@ -227,6 +227,10 @@ class NotificationRelayService : NotificationListenerService() {
 
             val detail = if (mirroredFor.isNotEmpty()) "مكرر من رسالة SMS لبعض الوجهات" else appLabel
             recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
+            // She asked for the screen to come on when something is captured. It happens here, after
+            // the capture is queued, never before: a screen lighting up for something that was then
+            // dropped would be a lie.
+            ScreenWake.wake(applicationContext)
             val startedFgs = SmsForwardService.startOrKick(applicationContext)
             if (!startedFgs) {
                 SmsDispatcher(applicationContext).drainQueue()
