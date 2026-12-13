@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.AdminEntryPolicy
+import com.example.data.AdminLoginPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.DispatchDestination
@@ -38,6 +39,7 @@ import com.example.security.LicenseIssuePolicy
 import com.example.security.OfflineEditionStore
 import com.example.security.OfflinePinGate
 import com.example.security.OfflineToken
+import com.example.security.OfflineTokenEngine
 import com.example.security.PendingLicenseRequest
 import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
@@ -554,8 +556,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAdminLoginInput(value: String) {
-        val sanitized = value.filterNot { Character.getType(it) == Character.FORMAT.toInt() }
-        _uiState.update { it.copy(adminLoginInput = sanitized, adminLoginError = null) }
+        _uiState.update {
+            it.copy(adminLoginInput = AdminLoginPolicy.sanitize(value), adminLoginError = null)
+        }
     }
 
     fun updateAdminServerUrlDraft(value: String) {
@@ -599,16 +602,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun submitAdminLogin() {
         if (_uiState.value.isActivating) return
-        val token = _uiState.value.adminLoginInput.trim()
-        if (token.isEmpty()) {
-            _uiState.update { it.copy(adminLoginError = "الصق توكين الأدمن الأول") }
-            return
-        }
-        if (!cloudRepo.isServerConfigured()) {
-            _uiState.update {
-                it.copy(adminLoginError = "مفيش رابط سيرفر محفوظ على الجهاز ده. احفظ الرابط الأول.")
+        val token = AdminLoginPolicy.sanitize(_uiState.value.adminLoginInput)
+        val verdictResult = AdminLoginPolicy.check(
+            token = token,
+            serverConfigured = cloudRepo.isServerConfigured(),
+            looksLikeLicenceToken = token.startsWith(OfflineTokenEngine.TOKEN_PREFIX),
+            tokenShaped = AdminSessionPolicy.isTokenShaped(token)
+        )
+        when (val verdict = verdictResult) {
+            is AdminLoginPolicy.Verdict.Refused -> {
+                _uiState.update { it.copy(adminLoginError = verdict.reason) }
+                return
             }
-            return
+
+            AdminLoginPolicy.Verdict.Ready -> Unit
         }
         _uiState.update { it.copy(isActivating = true, adminLoginError = null) }
         viewModelScope.launch {
