@@ -1902,7 +1902,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             withContext(Dispatchers.IO) {
                 val cfg = securityRepo.getForwardingConfig().copy(isForwardingEnabled = false)
-                securityRepo.saveForwardingConfig(cfg)
+                // The app's own safety write: logging out must switch forwarding off even on a phone
+                // whose settings are locked, or a locked shop keeps a service armed with no licence.
+                securityRepo.saveForwardingConfig(cfg, SaveOrigin.INTERNAL)
                 cloudRepo.clearLicenseSession()
                 securityRepo.revokeCurrentDeviceLicense()
             }
@@ -1922,7 +1924,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 val cfg = securityRepo.getForwardingConfig().copy(isForwardingEnabled = false)
-                securityRepo.saveForwardingConfig(cfg)
+                // The app's own safety write: logging out must switch forwarding off even on a phone
+                // whose settings are locked, or a locked shop keeps a service armed with no licence.
+                securityRepo.saveForwardingConfig(cfg, SaveOrigin.INTERNAL)
                 cloudRepo.clearLicenseSession()
                 securityRepo.revokeCurrentDeviceLicense()
             }
@@ -1991,14 +1995,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun setBodyRetentionDays(days: Int) {
         viewModelScope.launch {
-            val updated = withContext(Dispatchers.IO) {
+            var refused = false
+            val saved = withContext(Dispatchers.IO) {
                 val current = securityRepo.getForwardingConfig()
                 val candidate = current.copy(bodyRetentionDays = RetentionPolicy.normalizedDays(days))
-                securityRepo.saveForwardingConfig(candidate)
-                runCatching { SmsDispatcher(app).pruneRetainedBodies(candidate.bodyRetentionDays) }
-                candidate
+                // A refused save must not prune: shortening retention from a locked phone would
+                // throw away bodies that were never saved to be thrown away, and the chip would show
+                // a window the app never accepted.
+                if (securityRepo.saveForwardingConfig(candidate)) {
+                    runCatching { SmsDispatcher(app).pruneRetainedBodies(candidate.bodyRetentionDays) }
+                    candidate
+                } else {
+                    refused = true
+                    securityRepo.getForwardingConfig()
+                }
             }
-            _uiState.update { it.copy(forwardingConfig = updated) }
+            _uiState.update {
+                if (refused) {
+                    it.copy(
+                        forwardingConfig = saved,
+                        statusBannerMessage = "الإعدادات مقفولة. مدة الاحتفاظ مش هتتغير."
+                    )
+                } else {
+                    it.copy(forwardingConfig = saved)
+                }
+            }
         }
     }
 

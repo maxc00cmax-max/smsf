@@ -63,4 +63,19 @@ class SettingsFreezeTest {
         assertTrue(repository.saveForwardingConfig(stopped, SaveOrigin.INTERNAL))
         assertFalse(repository.getForwardingConfig().isForwardingEnabled)
     }
+
+    @Test
+    fun `the retention window cannot be shortened from a locked phone`() {
+        // Round seven: a locked phone must not be able to change how long bodies are kept. The save is
+        // refused and the stored window stays what it was, so the chip on screen cannot show a value
+        // the app never accepted.
+        val repository = repo()
+        repository.saveForwardingConfig(repository.getForwardingConfig().copy(bodyRetentionDays = 30))
+        OfflineEditionStore(vault).activate("device-1", 0L, 1_000L)
+
+        assertFalse(
+            repository.saveForwardingConfig(repository.getForwardingConfig().copy(bodyRetentionDays = 1))
+        )
+        assertEquals(30, repository.getForwardingConfig().bodyRetentionDays)
+    }
 }
