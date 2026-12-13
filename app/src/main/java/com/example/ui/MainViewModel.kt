@@ -388,7 +388,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     deviceId = snapshot.deviceId,
                     licenseState = snapshot.license,
                     offlineRenewalDue = editionStore.isOfflineEdition() &&
-                        OfflineLaunchGate.renewalDue(editionStore.expiresAtMs(), System.currentTimeMillis()),
+                        OfflineLaunchGate.renewalDueForEdition(
+                            editionStore.expiresAtMs(),
+                            System.currentTimeMillis()
+                        ),
                     securityAudit = snapshot.audit,
                     permissions = snapshot.perms,
                     oemGuide = snapshot.oemGuide,
@@ -676,7 +679,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             OfflinePinGate.Result.Accepted -> {
                 // A lapsed token is the one thing that outranks the dashboard after a correct PIN:
                 // renewal is the only way forwarding comes back, so it has to be reachable.
-                val renewalDue = OfflineLaunchGate.renewalDue(
+                val renewalDue = OfflineLaunchGate.renewalDueForEdition(
                     editionStore.expiresAtMs(),
                     System.currentTimeMillis()
                 )
