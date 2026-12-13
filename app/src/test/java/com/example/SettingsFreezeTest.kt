@@ -2,6 +2,7 @@ package com.example
 
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ChannelSelection
 import com.example.data.SaveOrigin
 import com.example.data.SecurityRepository
 import com.example.security.KeystoreVault
@@ -77,5 +78,24 @@ class SettingsFreezeTest {
             repository.saveForwardingConfig(repository.getForwardingConfig().copy(bodyRetentionDays = 1))
         )
         assertEquals(30, repository.getForwardingConfig().bodyRetentionDays)
+    }
+
+    @Test
+    fun `the channel choice cannot be changed from a locked phone`() {
+        // Round eight: the same rule as the retention window. A refused save leaves the stored choice
+        // alone, and the screen reads the stored choice, so a locked phone never shows a channel the
+        // app did not accept.
+        val repository = repo()
+        repository.saveForwardingConfig(
+            repository.getForwardingConfig().copy(channelSelection = ChannelSelection.SMS_ONLY)
+        )
+        OfflineEditionStore(vault).activate("device-1", 0L, 1_000L)
+
+        assertFalse(
+            repository.saveForwardingConfig(
+                repository.getForwardingConfig().copy(channelSelection = ChannelSelection.BOTH)
+            )
+        )
+        assertEquals(ChannelSelection.SMS_ONLY, repository.getForwardingConfig().channelSelection)
     }
 }
