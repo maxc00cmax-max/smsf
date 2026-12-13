@@ -1,6 +1,6 @@
 package com.example
 
-import com.example.sms.NotificationListenerGuard
+import com.example.sms.FrameworkCallbackGuard
 import kotlinx.coroutines.CancellationException
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -12,12 +12,12 @@ import org.junit.Test
  * takes the whole app process down with it and stops SMS forwarding too, or cancellation being
  * swallowed, which would leave the service unable to stop its own work.
  */
-class NotificationListenerGuardTest {
+class FrameworkCallbackGuardTest {
 
     @Test
     fun `an exception inside the callback does not escape`() {
         var reachedAfter = false
-        NotificationListenerGuard.guard { throw IllegalStateException("a notification with no text") }
+        FrameworkCallbackGuard.guard { throw IllegalStateException("a notification with no text") }
         reachedAfter = true
         assertEquals("the callback returned normally", true, reachedAfter)
     }
@@ -25,7 +25,7 @@ class NotificationListenerGuardTest {
     @Test
     fun `an error is swallowed the same way an exception is`() {
         var reachedAfter = false
-        NotificationListenerGuard.guard { throw StackOverflowError() }
+        FrameworkCallbackGuard.guard { throw StackOverflowError() }
         reachedAfter = true
         assertEquals("the callback returned normally", true, reachedAfter)
     }
@@ -34,7 +34,7 @@ class NotificationListenerGuardTest {
     fun `cancellation is not swallowed`() {
         var thrown: Throwable? = null
         try {
-            NotificationListenerGuard.guard { throw CancellationException("the service is stopping") }
+            FrameworkCallbackGuard.guard { throw CancellationException("the service is stopping") }
         } catch (t: Throwable) {
             thrown = t
         }
@@ -48,7 +48,7 @@ class NotificationListenerGuardTest {
     @Test
     fun `a normal callback runs once`() {
         var runs = 0
-        NotificationListenerGuard.guard { runs++ }
+        FrameworkCallbackGuard.guard { runs++ }
         assertEquals(1, runs)
     }
 }

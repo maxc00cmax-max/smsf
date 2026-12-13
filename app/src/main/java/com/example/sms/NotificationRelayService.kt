@@ -49,8 +49,8 @@ class NotificationRelayService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         // A notification that cannot be read is one missed message, not a dead app that also stops
-        // forwarding SMS. The rule lives in NotificationListenerGuard so it can be tested.
-        NotificationListenerGuard.guard { onNotificationPostedSafely(sbn) }
+        // forwarding SMS. The rule lives in FrameworkCallbackGuard so it can be tested.
+        FrameworkCallbackGuard.guard { onNotificationPostedSafely(sbn) }
     }
 
     private fun onNotificationPostedSafely(sbn: StatusBarNotification?) {
