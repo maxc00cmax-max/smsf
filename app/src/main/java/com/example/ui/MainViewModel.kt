@@ -2071,6 +2071,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setChannelSelection(selection: ChannelSelection) {
         viewModelScope.launch {
+            var refused = false
             val updated = withContext(Dispatchers.IO) {
                 val current = securityRepo.getForwardingConfig()
                 val candidate = current.copy(channelSelection = selection)
@@ -2079,22 +2080,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     candidate
                 }
-                securityRepo.saveForwardingConfig(saved)
-                saved
+                // A refused save must not be shown as if it had happened, and must not stop the
+                // service on the strength of a change the app never stored.
+                if (securityRepo.saveForwardingConfig(saved)) {
+                    saved
+                } else {
+                    refused = true
+                    securityRepo.getForwardingConfig()
+                }
             }
-            if (!updated.isForwardingEnabled) {
+            if (!refused && !updated.isForwardingEnabled) {
                 SmsForwardService.stop(app)
                 SmsWatchdogJobService.cancel(app)
             }
             _uiState.update {
-                it.copy(
-                    forwardingConfig = updated,
-                    telegramStatusMessage = if (selection.usesTelegram && !updated.telegramConnected) {
-                        "اخترت تليجرام: اربط المحادثة أولاً ثم شغّل التوجيه"
-                    } else {
-                        it.telegramStatusMessage
-                    }
-                )
+                if (refused) {
+                    it.copy(
+                        forwardingConfig = updated,
+                        statusBannerMessage = "الإعدادات مقفولة. القنوات مش هتتغير."
+                    )
+                } else {
+                    it.copy(
+                        forwardingConfig = updated,
+                        telegramStatusMessage = if (selection.usesTelegram && !updated.telegramConnected) {
+                            "اخترت تليجرام: اربط المحادثة أولاً ثم شغّل التوجيه"
+                        } else {
+                            it.telegramStatusMessage
+                        }
+                    )
+                }
             }
             refreshSystemState()
         }
@@ -2233,8 +2247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         candidate
                     }
-                    securityRepo.saveForwardingConfig(saved)
-                    saved
+                    if (securityRepo.saveForwardingConfig(saved)) saved else securityRepo.getForwardingConfig()
                 }
             }
             _uiState.update {
