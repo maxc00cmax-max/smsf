@@ -9,7 +9,14 @@
 # address as saved, or the backend not being reached at all.
 set -uo pipefail
 
-APK="${1:?usage: artifact-login-proof.sh path/to/signed.apk}"
+# The emulator runner executes each line of the workflow script in its own shell, so nothing set on
+# one line survives to the next. With no argument, find the downloaded artifact here instead.
+if [ "$#" -ge 1 ] && [ -n "$1" ]; then
+  APK="$1"
+else
+  APK=$(find artifact -name '*.apk' | head -n1)
+fi
+[ -n "${APK:-}" ] || { echo "FAIL: no APK under artifact/" >&2; exit 1; }
 PKG="com.aistudio.hisnsms.v8k4m2"
 OUT="proof-screens"
 SERVER_REFUSAL="كلمة مرور الأدمن غير صحيحة"

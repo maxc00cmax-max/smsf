@@ -60,8 +60,7 @@ jobs:
             -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
             -camera-back none -camera-front none -no-snapshot
           script: |
-            apk=$(find artifact -name '*.apk' | head -n1)
-            bash scripts/artifact-login-proof.sh "$apk"
+            bash scripts/artifact-login-proof.sh
 
       - name: Upload the screenshots taken from the artifact
         if: always()
