@@ -80,6 +80,9 @@ class SmsCaptureWithoutNotificationsTest {
 
         override suspend fun countQueued(): Int = 0
 
+        override suspend fun countDeliveredNow(): Int =
+            rows.count { it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED }
+
         override suspend fun oldestQueuedIds(limit: Int): List<Long> = emptyList()
 
         override suspend fun dropQueued(ids: List<Long>, reason: String, nowMs: Long): Int = 0
