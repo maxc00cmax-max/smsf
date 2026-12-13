@@ -56,6 +56,7 @@ import com.example.sms.CapturedNotificationPreview
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.LedgerWriteHealth
+import com.example.sms.ManualSendPolicy
 import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
 import com.example.sms.OemBackgroundGuide
@@ -1273,6 +1274,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (securityRepo.runSecurityAudit().hasCriticalThreat) {
                     return@withContext "تعذر الاختبار: تم رصد بيئة غير آمنة."
                 }
+                // Round nine: a test send went straight to the dispatcher, so an unlicensed app could
+                // still put a message through her bot. The licence rule now applies to this tap too.
+                if (ManualSendPolicy.testSend(
+                        securityRepo.evaluateActiveLicense() is LicenseSessionState.ActiveUser
+                    ) != ManualSendPolicy.Action.SEND
+                ) {
+                    return@withContext "الاشتراك مش مفعّل. اختبار الإرسال مش هيشتغل."
+                }
                 val destination = securityRepo.getForwardingConfig().enabledDestinations()
                     .filter { it.kind == DestinationKind.TELEGRAM }.singleOrNull()
                     ?: return@withContext "اختر بوت تليجرام واحداً قبل اختبار الإرسال"
@@ -1527,6 +1536,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                     return@withContext -1L
                 }
+                // Round nine: the SIM test sent straight to the dispatcher, past the licence gate.
+                if (ManualSendPolicy.testSend(
+                        securityRepo.evaluateActiveLicense() is LicenseSessionState.ActiveUser
+                    ) != ManualSendPolicy.Action.SEND
+                ) {
+                    _uiState.update {
+                        it.copy(
+                            simTestOutcome = it.simTestOutcome.copy(
+                                messageArabic = "الاشتراك مش مفعّل. اختبار الشريحة مش هيشتغل.",
+                                timestampMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    return@withContext -1L
+                }
                 val id = dispatchDao.insert(
                     SmsDispatchEntity(
                         originalSender = "اختبار الشريحة",
@@ -1562,10 +1586,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun retryDispatch(id: Long) {
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                dispatchDao.resetForManualRetry(id, System.currentTimeMillis())
-                val started = SmsForwardService.startOrKick(app)
-                if (!started) SmsDispatcher(app).drainQueue()
+            val refusal = withContext(Dispatchers.IO) {
+                val repo = app.securityRepository
+                // The same expiry rule the running service applies, so a lapsed offline token cannot
+                // be sent past by a tap in the log either.
+                OfflineExpiryEnforcer(
+                    edition = editionStore,
+                    currentConfig = { repo.getForwardingConfig() },
+                    saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+                ).enforce()
+                val licenceActive = repo.evaluateActiveLicense() is LicenseSessionState.ActiveUser
+                val config = repo.getForwardingConfig()
+                when (ManualSendPolicy.retry(licenceActive, config.isForwardingEnabled)) {
+                    ManualSendPolicy.Action.REFUSE_NOT_LICENSED ->
+                        "الاشتراك مش مفعّل. الرسالة مش هتتبعت."
+                    ManualSendPolicy.Action.REFUSE_FORWARDING_OFF ->
+                        "التوجيه متوقف. شغّل التوجيه الأول عشان الرسالة تتبعت."
+                    ManualSendPolicy.Action.SEND -> {
+                        dispatchDao.resetForManualRetry(id, System.currentTimeMillis())
+                        val started = SmsForwardService.startOrKick(app)
+                        if (!started) SmsDispatcher(app).drainQueue()
+                        null
+                    }
+                }
+            }
+            if (refusal != null) {
+                _uiState.update { it.copy(statusBannerMessage = refusal) }
             }
         }
     }
