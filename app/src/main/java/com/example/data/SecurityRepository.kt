@@ -206,8 +206,9 @@ class SecurityRepository(
     }
 
     fun revokeCurrentDeviceLicense() {
+        // The session lives with the cloud repository, which clears it alongside the token; this
+        // removes the licence itself.
         vault.remove(KEY_ACTIVE_TOKEN)
-        vault.remove(KEY_LICENSE_SESSION)
     }
 
     fun runSecurityAudit(): SecurityAuditReport {

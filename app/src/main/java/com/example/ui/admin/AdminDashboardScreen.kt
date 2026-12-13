@@ -85,6 +85,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.LicenseUseStatePolicy
 import com.example.data.cloud.CloudLicenseModel
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
