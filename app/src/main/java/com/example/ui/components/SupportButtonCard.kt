@@ -33,9 +33,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.cloud.SupportConfigModel
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.TelegramBlue
 import com.example.ui.theme.TelegramContainer
-import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 @Composable
@@ -73,9 +73,11 @@ fun TelegramSupportCard(
                     }
                     runCatching { context.startActivity(intent) }
                 },
+                // White on this blue measures 2.75:1. The near-black background colour
+                // measures 6.34:1, so the label stays readable in a bright shop.
                 colors = ButtonDefaults.buttonColors(
                     containerColor = TelegramBlue,
-                    contentColor = TextPrimary
+                    contentColor = ObsidianBg
                 ),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
