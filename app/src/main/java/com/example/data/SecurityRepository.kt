@@ -303,7 +303,7 @@ class SecurityRepository(
      * @return false when the settings are frozen and nothing was written.
      */
     fun saveForwardingConfig(config: ForwardingConfig, origin: SaveOrigin = SaveOrigin.USER): Boolean {
-        if (origin == SaveOrigin.USER && OfflineEditionStore(vault).settingsFrozen()) return false
+        if (origin == SaveOrigin.USER && SettingsLockStore(vault).locked()) return false
         vault.putBoolean(KEY_CFG_SMS_ENABLED, config.smsForwardingEnabled)
         vault.putString(KEY_CFG_SECTION, config.sectionName.trim())
         vault.putString(KEY_CFG_MODE, config.matchMode.name)

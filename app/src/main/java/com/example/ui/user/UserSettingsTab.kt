@@ -138,6 +138,33 @@ fun LazyListScope.userSettingsSections(
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
 ) {
+    if (state.settingsFrozen) {
+        item(key = "settings_frozen") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AmberContainer),
+                border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_frozen_banner")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "الإعدادات مقفولة",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "التطبيق اشتغل وبعت رسالة، فالتعديل اتقفل زي ما طلبتي: بعد التشغيل محدش يعدّل الإعدادات. " +
+                            "الرسائل بتتحوّل زي ما هي، والسجل شغال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent
+                    )
+                }
+            }
+        }
+    }
+
     val diag = state.settingsDiagnostic
     if (diag != null) {
         item(key = "settings_diag") {

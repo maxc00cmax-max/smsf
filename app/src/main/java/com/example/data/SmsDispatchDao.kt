@@ -33,6 +33,10 @@ interface SmsDispatchDao {
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
     fun observeSuccessCount(): Flow<Int>
 
+    /** How many messages have actually gone out, read once, for the settings latch. */
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
+    suspend fun countDeliveredNow(): Int
+
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
     fun observePendingCount(): Flow<Int>
 

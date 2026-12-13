@@ -27,6 +27,8 @@ import com.example.data.PinRecoveryRoute
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
+import com.example.data.SettingsFreezePolicy
+import com.example.data.SettingsLockStore
 import com.example.data.SmsDispatchEntity
 import com.example.data.VaultBotStateStore
 import com.example.data.channel.DispatchChannelNames
@@ -110,6 +112,8 @@ data class MainUiState(
     val deviceId: String = "",
     val licenseState: LicenseSessionState = LicenseSessionState.Locked,
     val securityAudit: SecurityAuditReport? = null,
+    /** Her own settings saves are refused: the offline edition's rule, or the gated build's latch. */
+    val settingsFrozen: Boolean = false,
     val permissions: PermissionsSnapshot = PermissionsSnapshot(
         readSms = false,
         receiveSms = false,
@@ -351,6 +355,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSystemState() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            var lockedNow = false
             val snapshot = withContext(Dispatchers.IO) {
                 val devId = securityRepo.deviceId
                 val license = securityRepo.evaluateActiveLicense()
@@ -363,6 +368,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val flagSecure = securityRepo.isScreenCaptureProtectionEnabled()
                 val backendUrl = securityRepo.getCloudBackendUrl()
                 val heartbeat = securityRepo.getHeartbeatState()
+
+                // The gated build's one-way settings latch: it sets once the shop is set up and a
+                // message has actually gone out, and nothing clears it afterwards.
+                if (
+                    SettingsFreezePolicy.shouldLatch(
+                        gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
+                        licenceActive = license is LicenseSessionState.ActiveUser,
+                        destinationReady = cfg.isDestinationReady,
+                        deliveredCount = dispatchDao.countDeliveredNow(),
+                        alreadyLatched = SettingsLockStore(app.vault).latchedAtMs() > 0L
+                    )
+                ) {
+                    SettingsLockStore(app.vault).latch()
+                }
+                lockedNow = SettingsLockStore(app.vault).locked()
 
                 if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
                     SmsWatchdogJobService.schedule(app)
@@ -403,6 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             System.currentTimeMillis()
                         ),
                     securityAudit = snapshot.audit,
+                    settingsFrozen = lockedNow,
                     permissions = snapshot.perms,
                     oemGuide = snapshot.oemGuide,
                     activeSims = snapshot.sims,
@@ -1879,11 +1900,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {
         viewModelScope.launch {
+            var refused = false
             val persisted = withContext(Dispatchers.IO) {
-                securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
+                refused = !securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
                 securityRepo.getForwardingConfig()
             }
-            _uiState.update { it.copy(forwardingConfig = persisted) }
+            _uiState.update {
+                if (refused) {
+                    // A tap that changes nothing must say why, or the control is a dead end.
+                    it.copy(
+                        forwardingConfig = persisted,
+                        statusBannerMessage = "الإعدادات مقفولة. التعديل مش هيتحفظ."
+                    )
+                } else {
+                    it.copy(forwardingConfig = persisted)
+                }
+            }
         }
     }
 
