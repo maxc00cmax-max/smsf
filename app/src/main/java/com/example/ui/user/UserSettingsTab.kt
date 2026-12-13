@@ -92,6 +92,7 @@ import com.example.data.DispatchDestination
 import com.example.data.NotificationFormatMode
 import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
+import com.example.data.TelegramConnectRoute
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
@@ -137,6 +138,33 @@ fun LazyListScope.userSettingsSections(
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit
 ) {
+    if (state.settingsFrozen) {
+        item(key = "settings_frozen") {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = AmberContainer),
+                border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("settings_frozen_banner")
+            ) {
+                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = "الإعدادات مقفولة",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = "التطبيق اشتغل وبعت رسالة، فالتعديل اتقفل زي ما طلبتي: بعد التشغيل محدش يعدّل الإعدادات. " +
+                            "الرسائل بتتحوّل زي ما هي، والسجل شغال.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent
+                    )
+                }
+            }
+        }
+    }
+
     val diag = state.settingsDiagnostic
     if (diag != null) {
         item(key = "settings_diag") {
@@ -311,6 +339,17 @@ private fun CompactDestinationsCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+
+            // Where the messages go is the setting that matters most, so it locks with the rest and
+            // says so, and names the door that still works.
+            if (state.settingsFrozen && !state.adminSessionActive) {
+                Text(
+                    text = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AmberAccent,
+                    modifier = Modifier.testTag("destinations_locked_hint")
+                )
+            }
 
             destinations.forEach { destination ->
                 DestinationRow(
@@ -1627,13 +1666,16 @@ private fun CompactTelegramChannelCard(
                     }
                 }
 
-                // The ungated build has no licence token, so the server-mediated connect below
-                // cannot identify the shop. It connects straight to Telegram instead: the token is
-                // proved with getMe, the chat is found from getUpdates, and nothing is saved until
-                // a real test message arrives.
+                // Two routes to the same thing, in every build. The direct one connects straight to
+                // Telegram: the token is proved with getMe, the chat is found from getUpdates, and
+                // nothing is saved until a real test message arrives. The server-mediated one needs
+                // the licence to identify the shop. The gated build used to offer only the second,
+                // so a shop whose server route failed had no way to connect Telegram at all; that is
+                // the gap this closes, and the no-login build has had the direct route all along.
                 var directToken by rememberSaveable { mutableStateOf("") }
+                var directRouteChosen by rememberSaveable { mutableStateOf(false) }
 
-                if (!connected && !BuildConfig.LICENSE_GATE_ENABLED) {
+                if (!connected) {
                     Text(
                         stringResource(R.string.settings_paste_bot_token_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -1650,7 +1692,10 @@ private fun CompactTelegramChannelCard(
                             .testTag("telegram_direct_token_input")
                     )
                     Button(
-                        onClick = { onConnectTelegramDirect(directToken, "") },
+                        onClick = {
+                            directRouteChosen = true
+                            onConnectTelegramDirect(directToken, "")
+                        },
                         enabled = !state.telegramBusy && directToken.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -1724,10 +1769,13 @@ private fun CompactTelegramChannelCard(
                     state.telegramCandidates.forEach { candidate ->
                         OutlinedButton(
                             onClick = {
-                                if (BuildConfig.LICENSE_GATE_ENABLED) {
-                                    onConnectTelegram(candidate.chatId)
-                                } else {
+                                // Whichever route produced this list is the route that finishes it:
+                                // a chat picked from the direct list must not be handed to the server
+                                // call, which would look for a token that is not there.
+                                if (TelegramConnectRoute.usesDirect(BuildConfig.LICENSE_GATE_ENABLED, directRouteChosen)) {
                                     onConnectTelegramDirect(directToken, candidate.chatId)
+                                } else {
+                                    onConnectTelegram(candidate.chatId)
                                 }
                             },
                             border = BorderStroke(1.dp, ObsidianBorder),

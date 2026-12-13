@@ -85,7 +85,7 @@ class SmsQueueReliabilityTest {
     }
 
     @Test
-    fun finishedRowsAreDroppedPastRetentionWhileUnfinishedOnesStay() = runBlocking {
+    fun onlyDeliveredRowsAgeOutWhileAnythingStillOwedStays() = runBlocking {
         val db = database("queue-prune.db")
         val dao = db.smsDispatchDao()
         val now = 100L * RetentionPolicy.DAY_MS
@@ -99,9 +99,12 @@ class SmsQueueReliabilityTest {
 
         val deleted = dao.deleteTerminalBefore(cutoff)
 
-        assertEquals(2, deleted)
+        // Delivery state first, age second: a failed send is a message the shop never received, so
+        // it keeps its row and its text however old it is. Only what reached the destination ages out.
+        assertEquals(1, deleted)
         assertEquals(null, dao.getById(oldDelivered))
-        assertEquals(null, dao.getById(oldFailed))
+        assertNotNull("a failed send is still owed, so it stays", dao.getById(oldFailed))
+        assertEquals("تم استلام 250 جنيه", dao.getById(oldFailed)?.messageBody)
         assertNotNull("a message still waiting is never pruned", dao.getById(oldPending))
         assertNotNull("recent history is kept", dao.getById(freshDelivered))
     }

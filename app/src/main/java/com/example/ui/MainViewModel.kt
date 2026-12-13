@@ -11,6 +11,7 @@ import com.example.data.AdminLoginPolicy
 import com.example.data.AdminServerAddressPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
+import com.example.data.DestinationLockPolicy
 import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -23,9 +24,12 @@ import com.example.data.OfflineActivationService
 import com.example.data.OfflineExpiryEnforcer
 import com.example.data.OfflineLaunchGate
 import com.example.data.OfflineRecovery
+import com.example.data.PinRecoveryRoute
 import com.example.data.RetentionPolicy
 import com.example.data.SaveOrigin
 import com.example.data.SectionMatchMode
+import com.example.data.SettingsFreezePolicy
+import com.example.data.SettingsLockStore
 import com.example.data.SmsDispatchEntity
 import com.example.data.VaultBotStateStore
 import com.example.data.channel.DispatchChannelNames
@@ -109,6 +113,8 @@ data class MainUiState(
     val deviceId: String = "",
     val licenseState: LicenseSessionState = LicenseSessionState.Locked,
     val securityAudit: SecurityAuditReport? = null,
+    /** Her own settings saves are refused: the offline edition's rule, or the gated build's latch. */
+    val settingsFrozen: Boolean = false,
     val permissions: PermissionsSnapshot = PermissionsSnapshot(
         readSms = false,
         receiveSms = false,
@@ -263,6 +269,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                 )
             }
+        } else if (BuildConfig.LICENSE_GATE_ENABLED && editionStore.hasPin()) {
+            // The gated build's PIN gate. A PIN that exists means this phone has been set up, so the
+            // first thing it shows is the PIN: not the activation screen, and not one frame of the
+            // dashboard while the first refresh runs.
+            _uiState.update { it.copy(currentScreen = AppScreen.PIN_ENTRY) }
         }
         viewModelScope.launch {
             // A lapsed token is said plainly, once a day, and forwarding is already stopped by the
@@ -345,6 +356,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshSystemState() {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
+            var lockedNow = false
             val snapshot = withContext(Dispatchers.IO) {
                 val devId = securityRepo.deviceId
                 val license = securityRepo.evaluateActiveLicense()
@@ -357,6 +369,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val flagSecure = securityRepo.isScreenCaptureProtectionEnabled()
                 val backendUrl = securityRepo.getCloudBackendUrl()
                 val heartbeat = securityRepo.getHeartbeatState()
+
+                // The gated build's one-way settings latch: it sets once the shop is set up and a
+                // message has actually gone out, and nothing clears it afterwards.
+                if (
+                    SettingsFreezePolicy.shouldLatch(
+                        gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
+                        licenceActive = license is LicenseSessionState.ActiveUser,
+                        destinationReady = cfg.isDestinationReady,
+                        deliveredCount = dispatchDao.countDeliveredNow(),
+                        alreadyLatched = SettingsLockStore(app.vault).latchedAtMs() > 0L
+                    )
+                ) {
+                    SettingsLockStore(app.vault).latch()
+                }
+                lockedNow = SettingsLockStore(app.vault).locked()
 
                 if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
                     SmsWatchdogJobService.schedule(app)
@@ -381,6 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             System.currentTimeMillis()
                         ),
                         offlineEdition = editionStore.isOfflineEdition(),
+                        gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
                         offlinePinVerified = cur.offlinePinVerified,
                         hasPin = editionStore.hasPin(),
                         licenceActive = snapshot.license is LicenseSessionState.ActiveUser
@@ -396,6 +424,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             System.currentTimeMillis()
                         ),
                     securityAudit = snapshot.audit,
+                    settingsFrozen = lockedNow,
                     permissions = snapshot.perms,
                     oemGuide = snapshot.oemGuide,
                     activeSims = snapshot.sims,
@@ -777,8 +806,56 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         it.copy(isActivating = false, activationError = recovery.reason)
                     }
 
-                    OfflineRecovery.NotAnOfflineToken -> _uiState.update {
-                        it.copy(isActivating = false, activationError = "ده مش توكين أدمن للنسخة دي")
+                    OfflineRecovery.NotAnOfflineToken -> when (
+                        PinRecoveryRoute.afterOfflineRejection(
+                            licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
+                            serverConfigured = cloudRepo.isServerConfigured()
+                        )
+                    ) {
+                        // The gated build's admin token is the server's master token, and only the
+                        // server can judge it: it opens an admin session, and that grant is what
+                        // clears the lock. Nothing is wiped and the count starts again.
+                        PinRecoveryRoute.Route.SERVER_ADMIN_TOKEN -> {
+                            cloudRepo.openAdminSession(raw).onSuccess { grant ->
+                                adminSessionId = grant.session
+                                securityRepo.saveAdminSession(grant.session, grant.expiresAtMs)
+                                withContext(Dispatchers.IO) {
+                                    securityRepo.savePinLockoutState(PinLockoutPolicy.onAdminRecovery())
+                                    editionStore.clearPin()
+                                }
+                                _uiState.update {
+                                    it.copy(
+                                        currentScreen = AppScreen.PIN_SETUP,
+                                        adminSessionActive = true,
+                                        adminSessionExpiresAtMs = grant.expiresAtMs,
+                                        offlinePinRecoverable = true,
+                                        offlineRecoveringAdmin = false,
+                                        offlineNeedsAdmin = false,
+                                        offlinePinVerified = false,
+                                        offlinePin = "",
+                                        offlinePinConfirm = "",
+                                        offlinePinError = null,
+                                        offlinePinLockedSeconds = 0L,
+                                        activationInput = "",
+                                        activationError = null,
+                                        isActivating = false,
+                                        statusBannerMessage = "توكين الأدمن مقبول. اختار رقم سري جديد."
+                                    )
+                                }
+                            }.onFailure { err ->
+                                _uiState.update {
+                                    it.copy(
+                                        isActivating = false,
+                                        activationError = err.message ?: "التوكين مرفوض من السيرفر"
+                                    )
+                                }
+                            }
+                        }
+
+                        PinRecoveryRoute.Route.OFFLINE_ADMIN_TOKEN,
+                        PinRecoveryRoute.Route.REFUSED -> _uiState.update {
+                            it.copy(isActivating = false, activationError = "ده مش توكين أدمن للنسخة دي")
+                        }
                     }
                 }
             }
@@ -864,15 +941,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     cooldownJob?.cancel()
+                    // The licence is live, so the PIN gate takes over: she chooses the six digits
+                    // now, and every launch after this asks for them.
+                    val pinAlreadySet = withContext(Dispatchers.IO) { editionStore.hasPin() }
+                    val pinFirst = BuildConfig.LICENSE_GATE_ENABLED && !pinAlreadySet
                     _uiState.update {
                         it.copy(
-                            currentScreen = AppScreen.USER_DASHBOARD,
+                            currentScreen = if (pinFirst) AppScreen.PIN_SETUP else AppScreen.USER_DASHBOARD,
                             licenseState = outcome.state,
                             activationInput = "",
                             activationError = null,
                             isActivating = false,
                             cooldownSeconds = 0L,
-                            statusBannerMessage = "تم التفعيل بنجاح"
+                            statusBannerMessage = if (pinFirst) {
+                                "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                            } else {
+                                "تم التفعيل بنجاح"
+                            }
                         )
                     }
                     refreshSystemState()
@@ -1222,6 +1307,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * running that cannot deliver anything.
      */
     fun handleDestinationCommand(command: DestinationCommand) {
+        if (
+            !DestinationLockPolicy.canChange(
+                settingsLocked = SettingsLockStore(app.vault).locked(),
+                adminSessionActive = _uiState.value.adminSessionActive
+            )
+        ) {
+            // A control that does nothing must say why, and name the door that works.
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل."
+                )
+            }
+            return
+        }
         when (command) {
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
                 withContext(Dispatchers.IO) {
@@ -1816,11 +1915,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {
         viewModelScope.launch {
+            var refused = false
             val persisted = withContext(Dispatchers.IO) {
-                securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
+                refused = !securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
                 securityRepo.getForwardingConfig()
             }
-            _uiState.update { it.copy(forwardingConfig = persisted) }
+            _uiState.update {
+                if (refused) {
+                    // A tap that changes nothing must say why, or the control is a dead end.
+                    it.copy(
+                        forwardingConfig = persisted,
+                        statusBannerMessage = "الإعدادات مقفولة. التعديل مش هيتحفظ."
+                    )
+                } else {
+                    it.copy(forwardingConfig = persisted)
+                }
+            }
         }
     }
 

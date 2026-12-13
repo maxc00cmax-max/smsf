@@ -193,6 +193,30 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
+    fun retentionNeverClearsABodyThatHasNotBeenDelivered() = runBlocking {
+        // The rule: delivery state first, age second. A message the shop never received keeps its
+        // text however old it is, because that text is the money notification itself. Only a
+        // delivered row ages out.
+        val now = 100L * RetentionPolicy.DAY_MS
+        val old = now - 30L * RetentionPolicy.DAY_MS
+        val deliveredId = dao.insert(row("ret-delivered", status = DispatchStatus.DELIVERED, createdAtMs = old))
+        val pendingId = dao.insert(row("ret-pending", status = DispatchStatus.PENDING, createdAtMs = old))
+        val failedId = dao.insert(row("ret-failed", status = DispatchStatus.FAILED, createdAtMs = old))
+
+        val cutoff = RetentionPolicy.cutoffMs(now, 7)
+        assertEquals("only the delivered row is redacted", 1, dao.pruneBodiesBefore(cutoff, RetentionPolicy.REDACTED_BODY, now))
+
+        assertEquals(RetentionPolicy.REDACTED_BODY, dao.getById(deliveredId)?.messageBody)
+        assertEquals("still owed, still readable", "تم استلام 250 جنيه", dao.getById(pendingId)?.messageBody)
+        assertEquals("a failed send is still owed", "تم استلام 250 جنيه", dao.getById(failedId)?.messageBody)
+
+        assertEquals("only the delivered row is removed", 1, dao.deleteTerminalBefore(cutoff))
+        assertNull("the delivered row is gone", dao.getById(deliveredId))
+        assertEquals("the pending row stays", DispatchStatus.PENDING, dao.getById(pendingId)?.status)
+        assertEquals("the failed row stays, with its text", "تم استلام 250 جنيه", dao.getById(failedId)?.messageBody)
+    }
+
+    @Test
     fun multipartReceiptsAreUniquePerPartAndAttempt() = runBlocking {
         val id = dao.insert(row("multipart", status = DispatchStatus.SENDING))
         val receipts = db.smsPartReceiptDao()
@@ -226,5 +250,65 @@ class DispatchQueueDatabaseTest {
         assertEquals("وجهة محذوفة", dao.getById(queued)?.errorReason)
         assertEquals(DispatchStatus.SENT, dao.getById(accepted)?.status)
         assertEquals(listOf(other), dao.getActionableBatch(2_000_000L).map { it.id })
+    }
+
+    @Test
+    fun aBurstIsDrainedInArrivalOrderAndOnlyOneMessagePerDestinationIsInFlight() {
+        // Round two of her audit: if a lot of messages arrive at once, does the app order them or
+        // choke? The drain answers both halves: the oldest goes first, and only one message per
+        // destination is ever in flight, so a slow send cannot overtake an older one.
+        runBlocking {
+            val base = 1_000_000L
+            // Inserted newest first on purpose: arrival order is the timestamp, not the insert order.
+            (40 downTo 1).forEach { n ->
+                dao.insert(row(hash = "burst-$n", createdAtMs = base + n * 1_000L))
+            }
+
+            val first = dao.getActionableBatch(nowMs = base + 100_000L)
+            assertEquals("one message per destination in flight", 1, first.size)
+            assertEquals("the oldest message goes first", "burst-1", first.single().dedupeHash)
+
+            // The next one does not overtake it: while the oldest is still owed, the drain offers the
+            // same message again and never a newer one.
+            val second = dao.getActionableBatch(nowMs = base + 100_000L)
+            assertEquals("the head of the queue stays the head", 1, second.size)
+            assertEquals("and it is the same message", "burst-1", second.single().dedupeHash)
+        }
+    }
+
+    @Test
+    fun aBurstOfSixHundredAndTwentyAllReachesTheDestinationInOrder() {
+        // Her question, answered the way the shop experiences it: after a 620 message burst, every
+        // one of them reaches the destination, in arrival order, and nothing is dropped. Volume is
+        // answered by storage and a paced drain, not by discarding money messages.
+        runBlocking {
+            val base = 2_000_000L
+            (1..620).forEach { n ->
+                dao.insert(row(hash = "burst-$n", createdAtMs = base + n * 1_000L))
+            }
+            assertEquals("every message is queued", 620, dao.countQueued())
+
+            val delivered = mutableListOf<String>()
+            var guard = 0
+            while (guard++ < 2_000) {
+                val batch = dao.getActionableBatch(nowMs = base + 900_000L)
+                if (batch.isEmpty()) break
+                batch.forEach {
+                    delivered += it.dedupeHash
+                    dao.updateStatus(it.id, DispatchStatus.SENT, null, base + 900_000L)
+                }
+            }
+
+            assertEquals("all 620 reach the destination", 620, delivered.size)
+            assertEquals("none is dropped", 0, dao.countQueued())
+            assertEquals(
+                "and in arrival order",
+                (1..620).map { "burst-$it" },
+                delivered
+            )
+            val droppedRows = (1L..620L).mapNotNull { dao.getById(it) }
+                .count { it.status == DispatchStatus.DROPPED }
+            assertEquals("nothing was discarded for volume", 0, droppedRows)
+        }
     }
 }
