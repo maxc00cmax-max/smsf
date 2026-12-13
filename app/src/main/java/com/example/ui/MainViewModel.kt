@@ -7,6 +7,7 @@ import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.AdminEntryPolicy
+import com.example.data.AdminLoginPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.DispatchDestination
@@ -554,8 +555,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateAdminLoginInput(value: String) {
-        val sanitized = value.filterNot { Character.getType(it) == Character.FORMAT.toInt() }
-        _uiState.update { it.copy(adminLoginInput = sanitized, adminLoginError = null) }
+        _uiState.update {
+            it.copy(adminLoginInput = AdminLoginPolicy.sanitize(value), adminLoginError = null)
+        }
     }
 
     fun updateAdminServerUrlDraft(value: String) {
@@ -599,16 +601,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun submitAdminLogin() {
         if (_uiState.value.isActivating) return
-        val token = _uiState.value.adminLoginInput.trim()
-        if (token.isEmpty()) {
-            _uiState.update { it.copy(adminLoginError = "الصق توكين الأدمن الأول") }
-            return
-        }
-        if (!cloudRepo.isServerConfigured()) {
-            _uiState.update {
-                it.copy(adminLoginError = "مفيش رابط سيرفر محفوظ على الجهاز ده. احفظ الرابط الأول.")
+        val token = AdminLoginPolicy.sanitize(_uiState.value.adminLoginInput)
+        when (val verdict = AdminLoginPolicy.check(token, cloudRepo.isServerConfigured())) {
+            is AdminLoginPolicy.Verdict.Refused -> {
+                _uiState.update { it.copy(adminLoginError = verdict.reason) }
+                return
             }
-            return
+
+            AdminLoginPolicy.Verdict.Ready -> Unit
         }
         _uiState.update { it.copy(isActivating = true, adminLoginError = null) }
         viewModelScope.launch {
