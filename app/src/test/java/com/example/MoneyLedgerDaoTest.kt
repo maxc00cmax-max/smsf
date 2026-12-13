@@ -135,4 +135,32 @@ class MoneyLedgerDaoTest {
         assertEquals(1, totals.receivedCount)
         assertTrue(dao.movementsBetween(0L, Long.MAX_VALUE).single().operationNumber == null)
     }
+
+    @Test
+    fun `a burst of money messages counts every movement once, and a resend adds nothing`() = runBlocking {
+        // Round six: her money under a burst. Fifty real movements, then the same ten provider rows
+        // delivered again by the carrier. The database itself refuses the second copy of a provider
+        // row, so a resend cannot become a second payment even if two paths race to write it.
+        (1..50).forEach { n ->
+            dao.insertMovement(
+                movement("inbox:burst:$n", MoneyDirection.RECEIVED, amountMinor = 250_00L, operationNumber = "OP$n")
+            )
+        }
+        var refused = 0
+        (1..10).forEach { n ->
+            try {
+                dao.insertMovement(
+                    movement("inbox:burst:$n", MoneyDirection.RECEIVED, amountMinor = 250_00L, operationNumber = "OP$n")
+                )
+            } catch (_: Throwable) {
+                refused++
+            }
+        }
+
+        assertEquals("every resend was refused by the database", 10, refused)
+        assertEquals("fifty movements, not sixty", 50, dao.movementsBetween(0L, Long.MAX_VALUE).size)
+        val totals = dao.totalsBetween(0L, Long.MAX_VALUE)
+        assertEquals("fifty payments of 250", 50 * 250_00L, totals.receivedMinor)
+        assertEquals(50, totals.receivedCount)
+    }
 }
