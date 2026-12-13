@@ -52,10 +52,14 @@ class SmsForwardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        // Immediately enter foreground with lightweight notification (no Main-thread Keystore IO)
-        startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
-        startRetryMonitorLoop()
-        startMoneyBotLoop()
+        // The foreground notification is the service's life support: if the system refuses it, the
+        // service is finished either way, but the app must not die with it.
+        FrameworkCallbackGuard.guard {
+            // Immediately enter foreground with lightweight notification (no Main-thread Keystore IO)
+            startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
+        }
+        FrameworkCallbackGuard.guard { startRetryMonitorLoop() }
+        FrameworkCallbackGuard.guard { startMoneyBotLoop() }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -65,14 +69,19 @@ class SmsForwardService : Service() {
         }
 
         serviceScope.launch {
-            val app = applicationContext as HisnApplication
-            val config = app.securityRepository.getForwardingConfig()
-            val license = app.securityRepository.evaluateActiveLicense()
-            if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
-                runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
+            // The service is restarted by the system all day, and everything below reads the vault,
+            // the licence and the database. One throw here used to end the process, which meant the
+            // forwarding stopped with the app that was supposed to do it.
+            FrameworkCallbackGuard.guard {
+                val app = applicationContext as HisnApplication
+                val config = app.securityRepository.getForwardingConfig()
+                val license = app.securityRepository.evaluateActiveLicense()
+                if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
+                    runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
+                }
+                refreshNotificationAsync()
+                drainWithWakeLock()
             }
-            refreshNotificationAsync()
-            drainWithWakeLock()
         }
         return START_STICKY
     }
