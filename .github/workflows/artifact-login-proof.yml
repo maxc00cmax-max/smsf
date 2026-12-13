@@ -1,0 +1,72 @@
+name: Artifact login proof
+
+# Proves the exact signed APK, not a debug build: downloads the release artifact from the run that
+# made it, installs it on an emulator and drives it with adb. No credential of hers is used - the
+# login step types a wrong token and expects the live server's own refusal on screen, which proves
+# the artifact reaches her backend. Accepted login with her master token stays hers to close.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Release workflow run id that holds the signed APK
+        required: true
+      apk_artifact:
+        description: Artifact name inside that run
+        required: false
+        default: release-apk-nogate
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  artifact-login:
+    name: signed artifact on an emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download the signed APK from the release run
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.apk_artifact }}
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifact
+
+      - name: Show what was downloaded
+        run: |
+          find artifact -type f -exec ls -la {} \;
+          find artifact -name '*.apk' -exec sha256sum {} \;
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Install the signed artifact and drive it
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 30
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          emulator-boot-timeout: 900
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+            -camera-back none -camera-front none -no-snapshot
+          script: |
+            apk=$(find artifact -name '*.apk' | head -n1)
+            bash scripts/artifact-login-proof.sh "$apk"
+
+      - name: Upload the screenshots taken from the artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: artifact-login-screens
+          path: proof-screens
+          if-no-files-found: warn
