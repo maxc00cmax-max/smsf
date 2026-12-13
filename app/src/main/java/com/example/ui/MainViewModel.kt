@@ -357,32 +357,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             _uiState.update { cur ->
-                val nextScreen = when {
-                    // A screen she opened for the token must not be bounced by a background refresh.
-                    cur.currentScreen == AppScreen.OFFLINE_TOKEN_ENTRY -> AppScreen.OFFLINE_TOKEN_ENTRY
-                    // The admin login she opened stays put for the same reason.
-                    cur.currentScreen == AppScreen.ADMIN_LOGIN -> AppScreen.ADMIN_LOGIN
-                    // An admin session that has run out goes back to the login rather than to a panel
-                    // whose every action would fail: the panel is only usable with a live session.
-                    cur.adminSessionActive && AdminEntryPolicy.sessionExpired(
-                        cur.adminSessionExpiresAtMs,
-                        System.currentTimeMillis()
-                    ) -> AppScreen.ADMIN_LOGIN
-                    // The offline edition's PIN gate outranks everything, including a valid licence.
-                    editionStore.isOfflineEdition() && !cur.offlinePinVerified ->
-                        if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
-                    // The offline edition has no licence token, so the licence branches below would
-                    // send a verified offline install back to the activation screen.
-                    editionStore.isOfflineEdition() -> AppScreen.USER_DASHBOARD
-                    cur.adminSessionActive && cur.currentScreen == AppScreen.ADMIN_DASHBOARD ->
-                        AppScreen.ADMIN_DASHBOARD
-                    cur.adminSessionActive && cur.currentScreen == AppScreen.USER_DASHBOARD && snapshot.license is LicenseSessionState.ActiveUser ->
-                        AppScreen.USER_DASHBOARD
-                    snapshot.license is LicenseSessionState.ActiveUser ->
-                        AppScreen.USER_DASHBOARD
-                    else ->
-                        AppScreen.ACTIVATION
-                }
+                // Which screen she lands on is decided in one tested place: LaunchDestination.
+                val nextScreen = LaunchDestination.nextScreen(
+                    LaunchDestination.State(
+                        currentScreen = cur.currentScreen,
+                        adminSessionActive = cur.adminSessionActive,
+                        adminSessionExpired = cur.adminSessionActive && AdminEntryPolicy.sessionExpired(
+                            cur.adminSessionExpiresAtMs,
+                            System.currentTimeMillis()
+                        ),
+                        offlineEdition = editionStore.isOfflineEdition(),
+                        offlinePinVerified = cur.offlinePinVerified,
+                        hasPin = editionStore.hasPin(),
+                        licenceActive = snapshot.license is LicenseSessionState.ActiveUser
+                    )
+                )
                 cur.copy(
                     currentScreen = nextScreen,
                     deviceId = snapshot.deviceId,
@@ -685,7 +674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
                 _uiState.update {
                     it.copy(
-                        currentScreen = if (renewalDue) AppScreen.OFFLINE_TOKEN_ENTRY else AppScreen.USER_DASHBOARD,
+                        currentScreen = LaunchDestination.afterPin(renewalDue),
                         offlineRenewalDue = renewalDue,
                         offlinePinVerified = true,
                         offlinePin = "",
