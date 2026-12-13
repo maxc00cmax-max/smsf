@@ -1627,13 +1627,16 @@ private fun CompactTelegramChannelCard(
                     }
                 }
 
-                // The ungated build has no licence token, so the server-mediated connect below
-                // cannot identify the shop. It connects straight to Telegram instead: the token is
-                // proved with getMe, the chat is found from getUpdates, and nothing is saved until
-                // a real test message arrives.
+                // Two routes to the same thing, in every build. The direct one connects straight to
+                // Telegram: the token is proved with getMe, the chat is found from getUpdates, and
+                // nothing is saved until a real test message arrives. The server-mediated one needs
+                // the licence to identify the shop. The gated build used to offer only the second,
+                // so a shop whose server route failed had no way to connect Telegram at all; that is
+                // the gap this closes, and the no-login build has had the direct route all along.
                 var directToken by rememberSaveable { mutableStateOf("") }
+                var directRouteChosen by rememberSaveable { mutableStateOf(false) }
 
-                if (!connected && !BuildConfig.LICENSE_GATE_ENABLED) {
+                if (!connected) {
                     Text(
                         stringResource(R.string.settings_paste_bot_token_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -1650,7 +1653,10 @@ private fun CompactTelegramChannelCard(
                             .testTag("telegram_direct_token_input")
                     )
                     Button(
-                        onClick = { onConnectTelegramDirect(directToken, "") },
+                        onClick = {
+                            directRouteChosen = true
+                            onConnectTelegramDirect(directToken, "")
+                        },
                         enabled = !state.telegramBusy && directToken.isNotBlank(),
                         colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -1724,10 +1730,13 @@ private fun CompactTelegramChannelCard(
                     state.telegramCandidates.forEach { candidate ->
                         OutlinedButton(
                             onClick = {
-                                if (BuildConfig.LICENSE_GATE_ENABLED) {
-                                    onConnectTelegram(candidate.chatId)
-                                } else {
+                                // Whichever route produced this list is the route that finishes it:
+                                // a chat picked from the direct list must not be handed to the server
+                                // call, which would look for a token that is not there.
+                                if (TelegramConnectRoute.usesDirect(BuildConfig.LICENSE_GATE_ENABLED, directRouteChosen)) {
                                     onConnectTelegramDirect(directToken, candidate.chatId)
+                                } else {
+                                    onConnectTelegram(candidate.chatId)
                                 }
                             },
                             border = BorderStroke(1.dp, ObsidianBorder),
