@@ -1,5 +1,7 @@
 package com.example.ui.admin
 
+import android.app.Activity
+import android.view.WindowManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -28,12 +30,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -67,6 +71,22 @@ fun AdminLoginScreen(
     onSubmit: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val context = LocalContext.current
+
+    // The same protection the panel and the activation screen take: while this screen is open the
+    // admin token is on it, and a screenshot or a recents thumbnail would carry it off the phone.
+    DisposableEffect(state.screenCaptureProtectionEnabled) {
+        val window = (context as? Activity)?.window
+        if (state.screenCaptureProtectionEnabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+
     val canSubmit = state.adminLoginInput.isNotBlank() && !state.isActivating
     val serverReady = state.isServerConfigured
     // Hidden by default: this is the credential that opens the panel, and a shoulder is cheaper to

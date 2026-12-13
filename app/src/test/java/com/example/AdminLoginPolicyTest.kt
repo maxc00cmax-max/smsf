@@ -47,6 +47,16 @@ class AdminLoginPolicyTest {
     }
 
     @Test
+    fun `an offline edition token is named as belonging to the other screen`() {
+        val verdict = AdminLoginPolicy.check(
+            token = "smsf1.abc.def",
+            serverConfigured = true,
+            looksLikeOfflineToken = true
+        )
+        assertEquals(AdminLoginPolicy.REASON_OFFLINE_TOKEN, (verdict as AdminLoginPolicy.Verdict.Refused).reason)
+    }
+
+    @Test
     fun `something too short to be an admin token is refused before the network`() {
         val verdict = AdminLoginPolicy.check(token = "ab", serverConfigured = true, tokenShaped = false)
         assertEquals(AdminLoginPolicy.REASON_SHAPE, (verdict as AdminLoginPolicy.Verdict.Refused).reason)
