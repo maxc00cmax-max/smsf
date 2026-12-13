@@ -146,18 +146,17 @@ class MoneyLedgerDaoTest {
                 movement("inbox:burst:$n", MoneyDirection.RECEIVED, amountMinor = 250_00L, operationNumber = "OP$n")
             )
         }
+        // Room answers -1 for an insert it ignored, so the refusal is visible to the caller rather
+        // than being an exception the writer would have to catch.
         var refused = 0
         (1..10).forEach { n ->
-            try {
-                dao.insertMovement(
-                    movement("inbox:burst:$n", MoneyDirection.RECEIVED, amountMinor = 250_00L, operationNumber = "OP$n")
-                )
-            } catch (_: Throwable) {
-                refused++
-            }
+            val inserted = dao.insertMovement(
+                movement("inbox:burst:$n", MoneyDirection.RECEIVED, amountMinor = 250_00L, operationNumber = "OP$n")
+            )
+            if (inserted == -1L) refused++
         }
 
-        assertEquals("every resend was refused by the database", 10, refused)
+        assertEquals("every resend was ignored by the database", 10, refused)
         assertEquals("fifty movements, not sixty", 50, dao.movementsBetween(0L, Long.MAX_VALUE).size)
         val totals = dao.totalsBetween(0L, Long.MAX_VALUE)
         assertEquals("fifty payments of 250", 50 * 250_00L, totals.receivedMinor)
