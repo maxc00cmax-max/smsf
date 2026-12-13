@@ -10,6 +10,7 @@ import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchDao
 import com.example.data.SmsDispatchEntity
 import com.example.sms.InboundQueueWriter
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
@@ -163,6 +164,56 @@ class SmsInboundWriterTest {
         assertEquals(3, write(dispatchDao, missedDao, config(), incoming, subId = -1))
         assertEquals(listOf(0, 3, -1), dispatchDao.rows.map { it.subscriptionId })
         assertTrue(missedDao.rows.isEmpty())
+    }
+
+    @Test
+    fun aBurstOfThreeHundredMessagesQueuesEveryOneExactlyOnce() {
+        // Her question in round two: if a lot of messages arrive at once, does the app order them
+        // or choke? This is the writer's half of that answer: 300 distinct messages written
+        // concurrently, every one queued, none twice, none lost.
+        val dispatchDao = InMemoryDispatchDao()
+        val missedDao = InMemoryMissedDao()
+        val messages = (1..300).map {
+            InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام $it جنيه", 0, "inbox:$it")
+        }
+
+        val written = runBlocking {
+            messages.map { message ->
+                async(Dispatchers.Default) {
+                    InboundQueueWriter.write(config(), listOf(message), 2, dispatchDao, missedDao, now)
+                }
+            }.awaitAll()
+        }
+
+        assertEquals(300, written.sum())
+        assertEquals(300, dispatchDao.rows.size)
+        assertEquals(300, dispatchDao.rows.map { it.messageBody }.toSet().size)
+        assertTrue(missedDao.rows.isEmpty())
+    }
+
+    @Test
+    fun theSameBurstArrivingOnBothPathsAtOnceIsStillQueuedOnce() {
+        // The broadcast and the inbox catch-up can both see the whole burst. The queue must end up
+        // with one row per message, not two.
+        val dispatchDao = InMemoryDispatchDao()
+        val missedDao = InMemoryMissedDao()
+        val messages = (1..120).map {
+            InboundQueueWriter.InboundMessage("VF-Cash", "تم استلام $it جنيه", 0, "inbox:$it")
+        }
+
+        val written = runBlocking {
+            listOf(
+                async(Dispatchers.Default) {
+                    InboundQueueWriter.write(config(), messages, 2, dispatchDao, missedDao, now)
+                },
+                async(Dispatchers.Default) {
+                    InboundQueueWriter.write(config(), messages, 2, dispatchDao, missedDao, now)
+                }
+            ).awaitAll()
+        }
+
+        assertEquals(120, dispatchDao.rows.size)
+        assertEquals(120, written.sum())
     }
 
     @Test
