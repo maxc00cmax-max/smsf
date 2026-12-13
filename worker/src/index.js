@@ -46,7 +46,8 @@ const PUBLIC_RATE_LIMITS = {
   "/v1/license/status": 60,
   "/v1/license/logout": 30,
   "/v1/channel/credentials": 30,
-  "/v1/channel/connect": 10
+  "/v1/channel/connect": 10,
+  "/v1/admin/session": 30
 };
 
 // Cloudflare sets CF-Connecting-IP at the edge and overwrites anything the caller sent, so it is
@@ -128,15 +129,27 @@ class ResponseBuilder {
   }
 }
 
+/**
+ * Every body this API accepts is a handful of short fields; the largest is a licence token. The cap
+ * is therefore generous and still tiny, and it is checked before the body is buffered, because the
+ * body is read before the rate limiter runs: an unbounded read would let one caller make the worker
+ * buffer megabytes it will never use.
+ */
+const MAX_BODY_BYTES = 8 * 1024;
+
+/** @returns {{ok: boolean, body: object}} ok=false means the body was over the cap. */
 async function readJsonBody(request) {
-  if (request.method === "GET" || request.method === "HEAD") return {};
+  if (request.method === "GET" || request.method === "HEAD") return { ok: true, body: {} };
+  const declared = Number(request.headers.get("content-length") || 0);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return { ok: false, body: {} };
   try {
     const text = await request.text();
-    if (!text) return {};
+    if (!text) return { ok: true, body: {} };
+    if (text.length > MAX_BODY_BYTES) return { ok: false, body: {} };
     const parsed = JSON.parse(text);
-    return parsed && typeof parsed === "object" ? parsed : {};
+    return { ok: true, body: parsed && typeof parsed === "object" ? parsed : {} };
   } catch {
-    return {};
+    return { ok: true, body: {} };
   }
 }
 
@@ -505,15 +518,21 @@ async function auditAdminRoute({ req, db, action, out }) {
 
 async function handleRequest(request, env) {
   const url = new URL(request.url);
-  const req = {
+  const res = new ResponseBuilder();
+  // Declared before the try so the failure log below always has a route to name.
+  let req = {
     method: request.method,
     path: url.pathname,
     ip: request.headers.get("cf-connecting-ip") || "",
-    body: await readJsonBody(request),
+    body: {},
     get: (name) => request.headers.get(name) || ""
   };
-  const res = new ResponseBuilder();
   try {
+    const read = await readJsonBody(request);
+    if (!read.ok) {
+      return res.status(413).json({ ok: false, error: "الطلب أكبر من المسموح" }).toResponse();
+    }
+    req = { ...req, body: read.body };
     const db = createStore(env && env.DB);
     const out = await route({ req, res, env, db });
     return (out || res).toResponse();
