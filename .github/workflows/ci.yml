@@ -217,6 +217,8 @@ jobs:
             app/build/admin-login-empty.png
             app/build/admin-login-filled.png
             app/build/admin-login-no-server.png
+            app/build/admin-panel-empty.png
+            app/build/admin-panel-licences.png
           if-no-files-found: ignore
 
   android-lint:

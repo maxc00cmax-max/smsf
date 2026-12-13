@@ -104,6 +104,18 @@ for name in ("admin-login-empty", "admin-login-filled", "admin-login-no-server")
     data = Path(f"app/build/{name}.png").read_bytes()
     assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
     assert len(data) > 2000, f"{name} is too small to be a screenshot"'
+
+# The panel itself: the thing she has been asking for, photographed with a live session.
+adb shell am instrument -w -r -e class com.example.AdminPanelScreenShotTest "$runner" | tee /tmp/admin-panel-instrumentation.log
+grep -Eq '^OK ' /tmp/admin-panel-instrumentation.log
+for shot in admin-panel-empty admin-panel-licences; do
+  adb exec-out run-as "$app" cat "files/$shot.png" > "app/build/$shot.png"
+done
+python3 -c 'from pathlib import Path
+for name in ("admin-panel-empty", "admin-panel-licences"):
+    data = Path(f"app/build/{name}.png").read_bytes()
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
+    assert len(data) > 2000, f"{name} is too small to be a screenshot"'
 adb shell pm grant "$app" android.permission.READ_SMS
 adb shell pm grant "$app" android.permission.RECEIVE_SMS
 instrument arm -e smsIngress arm
