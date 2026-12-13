@@ -111,6 +111,9 @@ object VfCashParser {
         val principal = minorUnits(match.groupValues[1])
         val fee = minorUnits(match.groupValues[3])
         if (principal == null || fee == null) return Result.Unknown("مبلغ أو مصاريف غير مقروءة")
+        if (principal > MAX_AMOUNT_MINOR || fee > MAX_AMOUNT_MINOR) {
+            return Result.Unknown("مبلغ كبير بشكل غير معتاد")
+        }
         return Result.Money(
             Movement(
                 direction = Direction.SENT,
@@ -129,6 +132,7 @@ object VfCashParser {
     private fun parseReceived(structured: String, text: String): Result? {
         val match = moneyReceived.find(structured) ?: return null
         val amount = minorUnits(match.groupValues[1]) ?: return Result.Unknown("مبلغ غير مقروء")
+        if (amount > MAX_AMOUNT_MINOR) return Result.Unknown("مبلغ كبير بشكل غير معتاد")
         return Result.Money(
             Movement(
                 direction = Direction.RECEIVED,
@@ -172,10 +176,22 @@ object VfCashParser {
         )
     }
 
+    /**
+     * The largest amount this app will believe: one billion pounds, in piastres.
+     *
+     * A wallet message that claims more than that is not a payment, it is a garbled line, and a
+     * number that size in a total would swamp every real movement. It is refused and counted as
+     * unreadable rather than added.
+     */
+    const val MAX_AMOUNT_MINOR = 100_000_000_000L
+
     /** "590" and "50.00" both become piastres. */
     internal fun minorUnits(raw: String): Long? {
         val parts = raw.trim().split('.')
         val pounds = parts.getOrNull(0)?.toLongOrNull() ?: return null
+        // A line with more digits than this cannot be a pound amount, and multiplying it would
+        // silently overflow into a negative number that then subtracts from the total.
+        if (pounds > Long.MAX_VALUE / 100L) return null
         val piastres = when (parts.size) {
             1 -> 0L
             2 -> parts[1].padEnd(2, '0').take(2).toLongOrNull() ?: return null

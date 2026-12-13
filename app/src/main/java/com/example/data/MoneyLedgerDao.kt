@@ -29,18 +29,35 @@ interface MoneyLedgerDao {
     @Query("SELECT * FROM money_baselines ORDER BY baselineMs DESC, id DESC")
     suspend fun baselines(): List<MoneyBaselineEntity>
 
+    /**
+     * The totals between two instants, with one movement counted once.
+     *
+     * The write path already refuses a second row with an operation number it has seen, but that is a
+     * read-then-write check: two captures of the same message a millisecond apart can both pass it,
+     * and one of them arrives as a notification while the other arrives as an SMS. So the sum itself
+     * keeps only the first row for each operation number, which is the same rule the parser's own
+     * totals use and the same rule the tests assert.
+     */
     @Query(
         """
         SELECT
-          COALESCE(SUM(CASE WHEN direction = 'RECEIVED' THEN amountMinor ELSE 0 END), 0) AS receivedMinor,
-          COALESCE(SUM(CASE WHEN direction = 'RECEIVED' THEN 1 ELSE 0 END), 0) AS receivedCount,
-          COALESCE(SUM(CASE WHEN direction = 'SENT' THEN amountMinor ELSE 0 END), 0) AS sentPrincipalMinor,
-          COALESCE(SUM(CASE WHEN direction = 'SENT' THEN 1 ELSE 0 END), 0) AS sentCount,
-          COALESCE(SUM(CASE WHEN direction = 'SENT' THEN COALESCE(feeMinor, 0) ELSE 0 END), 0) AS feeMinor,
-          COALESCE(SUM(CASE WHEN direction = 'SKIPPED' THEN 1 ELSE 0 END), 0) AS skippedCount,
-          COALESCE(SUM(CASE WHEN currency <> 'EGP' THEN 1 ELSE 0 END), 0) AS otherCurrencyCount
-        FROM money_movements
-        WHERE occurredAtMs >= :fromMs AND occurredAtMs <= :toMs
+          COALESCE(SUM(CASE WHEN m.direction = 'RECEIVED' THEN m.amountMinor ELSE 0 END), 0) AS receivedMinor,
+          COALESCE(SUM(CASE WHEN m.direction = 'RECEIVED' THEN 1 ELSE 0 END), 0) AS receivedCount,
+          COALESCE(SUM(CASE WHEN m.direction = 'SENT' THEN m.amountMinor ELSE 0 END), 0) AS sentPrincipalMinor,
+          COALESCE(SUM(CASE WHEN m.direction = 'SENT' THEN 1 ELSE 0 END), 0) AS sentCount,
+          COALESCE(SUM(CASE WHEN m.direction = 'SENT' THEN COALESCE(m.feeMinor, 0) ELSE 0 END), 0) AS feeMinor,
+          COALESCE(SUM(CASE WHEN m.direction = 'SKIPPED' THEN 1 ELSE 0 END), 0) AS skippedCount,
+          COALESCE(SUM(CASE WHEN m.currency <> 'EGP' THEN 1 ELSE 0 END), 0) AS otherCurrencyCount
+        FROM money_movements m
+        WHERE m.occurredAtMs >= :fromMs AND m.occurredAtMs <= :toMs
+          AND (
+            m.operationNumber IS NULL
+            OR m.id = (
+              SELECT MIN(d.id) FROM money_movements d
+              WHERE d.operationNumber = m.operationNumber
+                AND d.occurredAtMs >= :fromMs AND d.occurredAtMs <= :toMs
+            )
+          )
         """
     )
     suspend fun totalsBetween(fromMs: Long, toMs: Long): MoneyTotalsRow

@@ -36,11 +36,19 @@ object MoneyLedgerPolicy {
         return String.format(Locale.US, "%s%,d.%02d جنيه", sign, absolute / 100, absolute % 100)
     }
 
-    /** "من 10/12/2026 22:55 إلى 11/12/2026 04:30" */
+    /**
+     * "من 10/12/2026 22:55 إلى 11/12/2026 04:30".
+     *
+     * With no reset pressed yet the window starts at zero, and printing 01/01/1970 would read as a
+     * broken figure rather than as "everything since the first message". So that case says what it
+     * is instead of showing a date that never happened.
+     */
     fun periodArabic(window: Window, zone: TimeZone): String {
         val format = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.US)
         format.timeZone = zone
-        return "من ${format.format(Date(window.fromMs))} إلى ${format.format(Date(window.toMs))}"
+        val to = format.format(Date(window.toMs))
+        val from = if (window.fromMs <= 0L) "أول رسالة محسوبة" else format.format(Date(window.fromMs))
+        return "من $from إلى $to"
     }
 
     /**
