@@ -326,6 +326,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (status == CloudLicenseModel.STATUS_EXPIRED) "انتهت صلاحية التوكين من السيرفر"
                                 else "تم إلغاء التوكين من السيرفر"
                             )
+                        } else if (status == "locked") {
+                            // The one login has been logged out: the token is spent, so the phone
+                            // goes back to the gate until the panel issues a new one.
+                            revokeDeviceLicenseAndLock(
+                                "الجلسة انتهت. اطلب توكين جديد من الأدمن."
+                            )
                         }
                     }
             } else {
@@ -843,8 +849,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             tokenString = outcome.state.token,
                             deviceId = securityRepo.deviceId
                         )
-                        serverRes.onSuccess { support ->
-                            _uiState.update { it.copy(supportConfig = support) }
+                        serverRes.onSuccess { claim ->
+                            withContext(Dispatchers.IO) { cloudRepo.saveLicenseSession(claim.session) }
+                            _uiState.update { it.copy(supportConfig = claim.support) }
                         }.onFailure { err ->
                             withContext(Dispatchers.IO) { securityRepo.revokeCurrentDeviceLicense() }
                             _uiState.update {
@@ -1730,11 +1737,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Logging out: ends the session on the server, then puts the phone back on the gate. The token
+     * stays spent there, so the same one cannot get back in and she has to issue a new one.
+     */
+    fun logoutAndReturnToGate() {
+        viewModelScope.launch {
+            val token = (_uiState.value.licenseState as? LicenseSessionState.ActiveUser)?.token.orEmpty()
+            val session = cloudRepo.licenseSession()
+            if (token.isNotBlank() && session.isNotBlank() && cloudRepo.isServerConfigured()) {
+                withContext(Dispatchers.IO) {
+                    cloudRepo.logoutLicenseSession(token, securityRepo.deviceId, session)
+                }
+            }
+            withContext(Dispatchers.IO) {
+                val cfg = securityRepo.getForwardingConfig().copy(isForwardingEnabled = false)
+                securityRepo.saveForwardingConfig(cfg)
+                cloudRepo.clearLicenseSession()
+                securityRepo.revokeCurrentDeviceLicense()
+            }
+            SmsForwardService.stop(app)
+            SmsWatchdogJobService.cancel(app)
+            _uiState.update {
+                it.copy(
+                    licenseState = LicenseSessionState.Locked,
+                    currentScreen = AppScreen.ACTIVATION,
+                    statusBannerMessage = "تم تسجيل الخروج. اطلب توكين جديد من الأدمن."
+                )
+            }
+        }
+    }
+
     fun revokeDeviceLicenseAndLock(customMessage: String = "تم القفل") {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 val cfg = securityRepo.getForwardingConfig().copy(isForwardingEnabled = false)
                 securityRepo.saveForwardingConfig(cfg)
+                cloudRepo.clearLicenseSession()
                 securityRepo.revokeCurrentDeviceLicense()
             }
             SmsForwardService.stop(app)

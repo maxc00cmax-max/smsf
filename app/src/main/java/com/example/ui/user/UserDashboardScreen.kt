@@ -19,7 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.ExitToApp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
@@ -198,7 +198,7 @@ fun UserDashboardScreen(
                                         .size(48.dp)
                                         .testTag("lock_app_button")
                                 ) {
-                                    Icon(Icons.Filled.Lock, stringResource(R.string.action_lock), tint = CrimsonAlert, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.ExitToApp, stringResource(R.string.action_logout), tint = CrimsonAlert, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }

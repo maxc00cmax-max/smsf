@@ -109,7 +109,7 @@ class MainActivity : ComponentActivity() {
                         onClearHistory = viewModel::clearDispatchHistory,
                         onClearMissed = viewModel::clearMissedInbound,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
-                        onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
+                        onLockApp = { viewModel.logoutAndReturnToGate() },
                         onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
                         onStartAdminLogin = viewModel::startAdminLogin,
                         onBannerShown = viewModel::clearBanner
