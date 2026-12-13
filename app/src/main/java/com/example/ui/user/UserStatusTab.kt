@@ -312,9 +312,24 @@ private fun MiniMetricPill(
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = "$label:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+            // One line each. At the largest system text size the label used to wrap its colon onto a
+            // second line inside the pill, which reads as two separate labels.
+            Text(
+                text = "$label:",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary,
+                maxLines = 1,
+                softWrap = false
+            )
             Spacer(Modifier.width(4.dp))
-            Text(text = value, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
+            Text(
+                text = value,
+                style = MaterialTheme.typography.titleMedium,
+                color = accent,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

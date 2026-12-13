@@ -83,11 +83,13 @@ for name in ("offline-pin-setup", "offline-pin-entry"):
 # connectedAndroidTest and takes the files directory with it.
 adb shell am instrument -w -r -e class com.example.UiUxRoundSevenTest "$runner" | tee /tmp/ui-ux-round-seven.log
 grep -Eq '^OK ' /tmp/ui-ux-round-seven.log
-for shot in offline-pin-short-screen urgent-failure-banner; do
+adb shell am instrument -w -r -e class com.example.RoundThreeLargeTextTest "$runner" | tee /tmp/round-three-large-text.log
+grep -Eq '^OK ' /tmp/round-three-large-text.log
+for shot in offline-pin-short-screen urgent-failure-banner metric-pills-large-text; do
   adb exec-out run-as "$app" cat "files/$shot.png" > "app/build/$shot.png"
 done
 python3 -c 'from pathlib import Path
-for name in ("offline-pin-short-screen", "urgent-failure-banner"):
+for name in ("offline-pin-short-screen", "urgent-failure-banner", "metric-pills-large-text"):
     data = Path(f"app/build/{name}.png").read_bytes()
     assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
     assert len(data) > 2000, f"{name} is too small to be a screenshot"'
