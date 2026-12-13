@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.BuildConfig
 import com.example.HisnApplication
 import com.example.data.ActivationOutcome
+import com.example.data.AdminEntryPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.DispatchDestination
@@ -86,6 +87,9 @@ enum class AppScreen {
 
     /** The offline token: first activation in the ungated build, and renewal when it lapses. */
     OFFLINE_TOKEN_ENTRY,
+
+    /** The admin panel's door on a build that never shows the activation screen. */
+    ADMIN_LOGIN,
 
     /** First run of the offline edition: she chooses the six digit PIN. */
     PIN_SETUP,
@@ -169,6 +173,11 @@ data class MainUiState(
      */
     val offlinePinRecoverable: Boolean = false,
     val adminSessionActive: Boolean = false,
+    /** What she has typed on the admin login screen. Never logged, never persisted. */
+    val adminLoginInput: String = "",
+    val adminLoginError: String? = null,
+    /** The server address she is editing on that screen, seeded from the saved one. */
+    val adminServerUrlDraft: String = "",
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
     val telegramBotUsername: String = "",
@@ -349,6 +358,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val nextScreen = when {
                     // A screen she opened for the token must not be bounced by a background refresh.
                     cur.currentScreen == AppScreen.OFFLINE_TOKEN_ENTRY -> AppScreen.OFFLINE_TOKEN_ENTRY
+                    // The admin login she opened stays put for the same reason.
+                    cur.currentScreen == AppScreen.ADMIN_LOGIN -> AppScreen.ADMIN_LOGIN
+                    // An admin session that has run out goes back to the login rather than to a panel
+                    // whose every action would fail: the panel is only usable with a live session.
+                    cur.adminSessionActive && AdminEntryPolicy.sessionExpired(
+                        cur.adminSessionExpiresAtMs,
+                        System.currentTimeMillis()
+                    ) -> AppScreen.ADMIN_LOGIN
                     // The offline edition's PIN gate outranks everything, including a valid licence.
                     editionStore.isOfflineEdition() && !cur.offlinePinVerified ->
                         if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
@@ -503,6 +520,124 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 OfflineActivation.NotAnOfflineToken -> _uiState.update {
                     it.copy(isActivating = false, activationError = OfflineToken.REASON_FORMAT)
+                }
+            }
+        }
+    }
+
+    /** The admin panel's door: a screen of its own, because the ungated build has no activation one. */
+    fun startAdminLogin() {
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.ADMIN_LOGIN,
+                adminLoginInput = "",
+                adminLoginError = null,
+                adminServerUrlDraft = it.cloudBackendUrl,
+                isActivating = false
+            )
+        }
+    }
+
+    fun cancelAdminLogin() {
+        _uiState.update {
+            it.copy(
+                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
+                    AppScreen.USER_DASHBOARD
+                } else {
+                    AppScreen.ACTIVATION
+                },
+                adminLoginInput = "",
+                adminLoginError = null,
+                isActivating = false
+            )
+        }
+    }
+
+    fun updateAdminLoginInput(value: String) {
+        val sanitized = value.filterNot { Character.getType(it) == Character.FORMAT.toInt() }
+        _uiState.update { it.copy(adminLoginInput = sanitized, adminLoginError = null) }
+    }
+
+    fun updateAdminServerUrlDraft(value: String) {
+        _uiState.update { it.copy(adminServerUrlDraft = value, adminLoginError = null) }
+    }
+
+    /**
+     * Saves the server address from the login screen, so the address can be set on a build that has
+     * no activation screen. The same rule as everywhere else: https, a real host, no port games.
+     */
+    fun saveAdminServerUrl() {
+        val raw = _uiState.value.adminServerUrlDraft.trim()
+        if (raw.isEmpty()) {
+            _uiState.update { it.copy(adminLoginError = "اكتب رابط السيرفر الأول") }
+            return
+        }
+        viewModelScope.launch {
+            val ok = withContext(Dispatchers.IO) { securityRepo.saveCloudBackendUrl(raw) }
+            _uiState.update {
+                if (ok) {
+                    it.copy(
+                        cloudBackendUrl = securityRepo.getCloudBackendUrl(),
+                        isServerConfigured = cloudRepo.isServerConfigured(),
+                        adminServerUrlDraft = securityRepo.getCloudBackendUrl(),
+                        adminLoginError = null,
+                        statusBannerMessage = "تم حفظ رابط السيرفر"
+                    )
+                } else {
+                    it.copy(adminLoginError = "الرابط لازم يبدأ بـ https:// ويكون دومين حقيقي")
+                }
+            }
+        }
+    }
+
+    /**
+     * Opens an admin session with the token she pasted.
+     *
+     * The same server route the activation screen uses, so there is one gate and not two: the token
+     * is proved by the server, never by the phone, and the session it returns is what the panel's
+     * actions carry. When the server refuses, its own message is shown rather than a generic one.
+     */
+    fun submitAdminLogin() {
+        if (_uiState.value.isActivating) return
+        val token = _uiState.value.adminLoginInput.trim()
+        if (token.isEmpty()) {
+            _uiState.update { it.copy(adminLoginError = "الصق توكين الأدمن الأول") }
+            return
+        }
+        if (!cloudRepo.isServerConfigured()) {
+            _uiState.update {
+                it.copy(adminLoginError = "مفيش رابط سيرفر محفوظ على الجهاز ده. احفظ الرابط الأول.")
+            }
+            return
+        }
+        _uiState.update { it.copy(isActivating = true, adminLoginError = null) }
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) { cloudRepo.openAdminSession(token) }
+            result.onSuccess { grant ->
+                adminSessionId = grant.session
+                withContext(Dispatchers.IO) {
+                    securityRepo.saveAdminSession(grant.session, grant.expiresAtMs)
+                }
+                val audit = withContext(Dispatchers.IO) { securityRepo.runSecurityAudit() }
+                _uiState.update {
+                    it.copy(
+                        currentScreen = AppScreen.ADMIN_DASHBOARD,
+                        adminSessionActive = true,
+                        adminSessionExpiresAtMs = grant.expiresAtMs,
+                        adminLoginInput = "",
+                        adminLoginError = null,
+                        isActivating = false,
+                        securityAudit = audit,
+                        statusBannerMessage = "تم فتح لوحة الأدمن"
+                    )
+                }
+                refreshServerLicensesAsAdmin()
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isActivating = false,
+                        adminLoginError = err.message ?: "تعذر فتح جلسة الأدمن"
+                    )
                 }
             }
         }

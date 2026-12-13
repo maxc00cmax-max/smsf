@@ -45,6 +45,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
+import com.example.data.AdminEntryPolicy
 import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationRuleDraft
@@ -96,6 +97,7 @@ fun UserDashboardScreen(
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
     onStartOfflineTokenEntry: () -> Unit,
+    onStartAdminLogin: () -> Unit,
     onBannerShown: () -> Unit
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -210,6 +212,12 @@ fun UserDashboardScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     contentPadding = PaddingValues(vertical = 8.dp)
                 ) {
+                    if (AdminEntryPolicy.entryVisible(BuildConfig.LICENSE_GATE_ENABLED)) {
+                        item {
+                            adminEntryCard(onStart = onStartAdminLogin)
+                        }
+                    }
+
                     if (OfflineLaunchGate.offlineTokenEntryVisible(
                             licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
                             offlineEdition = state.offlineEdition,
@@ -377,6 +385,43 @@ private fun offlineTokenEntryCard(renewal: Boolean, onStart: () -> Unit) {
                     text = if (renewal) "جدّد التوكين" else "فعّل توكين النسخة",
                     color = EmeraldBright
                 )
+            }
+        }
+    }
+}
+
+/**
+ * The admin panel's door on a build that never shows the activation screen.
+ *
+ * The panel, the login and the token minting have been in this app all along; without this card the
+ * only way in was a screen the ungated build opens past, which is why the panel looked broken.
+ */
+@Composable
+private fun adminEntryCard(onStart: () -> Unit) {
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = "لوحة الأدمن",
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary
+            )
+            Text(
+                text = "لوحة الأدمن والتوكينات: ادخل بتوكين الأدمن.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            TextButton(
+                onClick = onStart,
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("open_admin_login")
+            ) {
+                Text(text = "افتح لوحة الأدمن", color = EmeraldBright)
             }
         }
     }
