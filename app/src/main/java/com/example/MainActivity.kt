@@ -109,8 +109,9 @@ class MainActivity : ComponentActivity() {
                         onClearHistory = viewModel::clearDispatchHistory,
                         onClearMissed = viewModel::clearMissedInbound,
                         onRequeueNotDelivered = viewModel::requeueNotDelivered,
+                        onEndSession = viewModel::logoutAndReturnToGate,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
-                        onLockApp = { viewModel.logoutAndReturnToGate() },
+                        onLockApp = { viewModel.lockApp() },
                         onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
                         onStartAdminLogin = viewModel::startAdminLogin,
                         onBannerShown = viewModel::clearBanner

@@ -221,6 +221,7 @@ jobs:
             app/build/admin-panel-licences.png
             app/build/offline-pin-short-screen.png
             app/build/urgent-failure-banner.png
+            app/build/metric-pills-large-text.png
           if-no-files-found: ignore
 
   android-lint:

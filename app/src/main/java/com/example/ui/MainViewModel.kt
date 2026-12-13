@@ -9,6 +9,7 @@ import com.example.data.ActivationOutcome
 import com.example.data.AdminEntryPolicy
 import com.example.data.AdminLoginPolicy
 import com.example.data.AdminServerAddressPolicy
+import com.example.data.AppLockPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.DestinationLockPolicy
@@ -1867,6 +1868,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * Logging out: ends the session on the server, then puts the phone back on the gate. The token
      * stays spent there, so the same one cannot get back in and she has to issue a new one.
      */
+    /**
+     * The lock button: lock to the PIN when there is one, and only end the session when there is not.
+     *
+     * Before the PIN existed this button was the only lock, and it ended the licence: a shop owner who
+     * tapped it needed a new token from the admin. With a PIN, locking must not cost her anything.
+     */
+    fun lockApp() {
+        if (AppLockPolicy.action(editionStore.hasPin()) == AppLockPolicy.Action.END_SESSION) {
+            logoutAndReturnToGate()
+            return
+        }
+        _uiState.update {
+            it.copy(
+                currentScreen = AppScreen.PIN_ENTRY,
+                offlinePinVerified = false,
+                offlinePin = "",
+                offlinePinConfirm = "",
+                offlinePinError = null,
+                statusBannerMessage = "التطبيق اتقفل. ادخل الرقم السري."
+            )
+        }
+    }
+
     fun logoutAndReturnToGate() {
         viewModelScope.launch {
             val token = (_uiState.value.licenseState as? LicenseSessionState.ActiveUser)?.token.orEmpty()
