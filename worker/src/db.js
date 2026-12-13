@@ -181,6 +181,63 @@ class Store {
 
   // Activation: bind the licence to a device only while it is still unbound, in one statement,
   // so two phones activating at the same instant cannot both win.
+  /**
+   * Consume a licence token for its one login, and hold the session it opens.
+   *
+   * The guard is `firstUsedAtMs IS NULL`, so two phones activating at the same instant cannot both
+   * win: the loser's update changes nothing and the handler refuses it. A token that has been used
+   * once stays used for good, which is what "valid for one login" means; the way back is a new token
+   * issued from the panel, not the same token twice.
+   */
+  async consumeLicenseTokenIfUnused(collection, id, deviceId, sessionId, nowMs) {
+    const result = await this.d1
+      .prepare(
+        `UPDATE ${TABLE}
+            SET body = json_set(body,
+                  '$.firstUsedAtMs', ?,
+                  '$.boundDeviceId', ?,
+                  '$.sessionId', ?,
+                  '$.sessionStartedAtMs', ?,
+                  '$.updatedAtMs', ?),
+                updated_at_ms = ?
+          WHERE collection = ? AND doc_id = ?
+            AND json_extract(body, '$.firstUsedAtMs') IS NULL`
+      )
+      .bind(
+        Number(nowMs),
+        String(deviceId),
+        String(sessionId),
+        Number(nowMs),
+        Number(nowMs),
+        Number(nowMs),
+        collection,
+        id
+      )
+      .run();
+    return changesOf(result) > 0;
+  }
+
+  /**
+   * End the live session a token opened. The token stays spent; this only takes the session away,
+   * so a second login with the same token is refused and the panel has to issue a new one.
+   */
+  async endLicenseSession(collection, id, sessionId, nowMs) {
+    const result = await this.d1
+      .prepare(
+        `UPDATE ${TABLE}
+            SET body = json_set(body,
+                  '$.sessionId', NULL,
+                  '$.loggedOutAtMs', ?,
+                  '$.updatedAtMs', ?),
+                updated_at_ms = ?
+          WHERE collection = ? AND doc_id = ?
+            AND json_extract(body, '$.sessionId') = ?`
+      )
+      .bind(Number(nowMs), Number(nowMs), Number(nowMs), collection, id, String(sessionId))
+      .run();
+    return changesOf(result) > 0;
+  }
+
   async bindDeviceIfUnbound(collection, id, deviceId, nowMs) {
     const result = await this.d1
       .prepare(

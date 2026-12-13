@@ -137,9 +137,12 @@ test("issue, status, activate, revoke: the whole licence lifecycle", async () =>
   assert.equal(stolen.status, 403);
   assert.equal(stolen.body.ok, false);
 
-  // The same phone activating again is fine.
+  // The same phone activating again is refused: a token is good for one login, and a second one
+  // needs a new token from the panel. This assertion used to expect 200 and was changed with the
+  // single-use rule she asked for on 13 December.
   const again = await call(target, "POST", "/v1/license/activate", { token, deviceId: DEVICE_A });
-  assert.equal(again.status, 200);
+  assert.equal(again.status, 409);
+  assert.match(again.body.error, /\u062a\u0648\u0643\u064a\u0646 \u062c\u062f\u064a\u062f/);
 
   const revoked = await call(target, "POST", "/v1/admin/license/revoke", {
     tokenHash: issued.body.tokenHash,

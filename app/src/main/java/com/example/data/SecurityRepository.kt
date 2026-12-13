@@ -207,6 +207,7 @@ class SecurityRepository(
 
     fun revokeCurrentDeviceLicense() {
         vault.remove(KEY_ACTIVE_TOKEN)
+        vault.remove(KEY_LICENSE_SESSION)
     }
 
     fun runSecurityAudit(): SecurityAuditReport {

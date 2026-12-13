@@ -881,6 +881,12 @@ private fun ServerLicensesTab(
                             Text(statusText, style = MaterialTheme.typography.labelMedium, color = statusColor, fontWeight = FontWeight.Bold)
                         }
                         Text(stringResource(R.string.admin_token_preview, lic.tokenPreview), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        // Whether the one login has been used, and whether it was logged out after.
+                        Text(
+                            text = LicenseUseStatePolicy.label(lic.firstUsedAtMs, lic.loggedOutAtMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextMuted
+                        )
                         Text(
                             text = stringResource(R.string.admin_device_line, lic.boundDeviceId.ifBlank { lic.targetDeviceId }),
                             style = MaterialTheme.typography.labelMedium,

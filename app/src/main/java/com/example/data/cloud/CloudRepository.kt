@@ -106,13 +106,17 @@ class CloudRepository(
         }
     }
 
+    /**
+     * Claims the licence on the server for its one login. The response carries the session that
+     * login opened; a logout ends it, and the token itself stays spent.
+     */
     suspend fun verifyAndClaimLicenseOnServer(
         tokenString: String,
         deviceId: String
-    ): Result<SupportConfigModel> = withContext(Dispatchers.IO) {
+    ): Result<LicenseClaim> = withContext(Dispatchers.IO) {
         val url = baseUrl()
         if (url.isEmpty()) {
-            return@withContext Result.success(getCachedSupportConfig())
+            return@withContext Result.success(LicenseClaim(getCachedSupportConfig(), session = ""))
         }
         try {
             val bodyJson = JSONObject()
@@ -133,12 +137,59 @@ class CloudRepository(
                     val errMsg = json.optString("error").ifBlank { "رفض السيرفر هذا التوكين" }
                     return@withContext Result.failure(IllegalStateException(errMsg))
                 }
-                Result.success(support)
+                Result.success(LicenseClaim(support, json.optString("session")))
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(IllegalStateException("تعذر التحقق من السيرفر", e))
+        }
+    }
+
+    /**
+     * The session the one login opened, kept in the vault beside the licence. It is what a logout
+     * ends; the admin panel never sees it.
+     */
+    fun saveLicenseSession(session: String) {
+        if (session.isBlank()) vault.remove(KEY_LICENSE_SESSION) else vault.putString(KEY_LICENSE_SESSION, session)
+    }
+
+    fun licenseSession(): String = vault.getString(KEY_LICENSE_SESSION).orEmpty()
+
+    fun clearLicenseSession() {
+        vault.remove(KEY_LICENSE_SESSION)
+    }
+
+    /**
+     * Ends the session the login opened. The token stays spent on the server, which is the rule:
+     * after a logout the customer needs a new token from the panel.
+     */
+    suspend fun logoutLicenseSession(
+        tokenString: String,
+        deviceId: String,
+        session: String
+    ): Result<Boolean> = withContext(Dispatchers.IO) {
+        val url = baseUrl()
+        if (url.isEmpty() || session.isBlank()) return@withContext Result.success(false)
+        try {
+            val bodyJson = JSONObject()
+                .put("token", tokenString.trim())
+                .put("deviceId", deviceId)
+                .put("session", session)
+                .toString()
+            val req = Request.Builder()
+                .url("$url/v1/license/logout")
+                .post(bodyJson.toRequestBody(JSON_MEDIA))
+                .build()
+            httpClient.newCall(req).execute().use { resp ->
+                val raw = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(raw) }.getOrNull() ?: JSONObject()
+                Result.success(resp.isSuccessful && json.optBoolean("ok", false))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -265,7 +316,9 @@ class CloudRepository(
                                 status = o.optString("status", CloudLicenseModel.STATUS_ACTIVE),
                                 expiresAtMs = o.optLong("expiresAtMs", 0L),
                                 boundDeviceId = o.optString("boundDeviceId"),
-                                createdAtMs = o.optLong("createdAtMs", 0L)
+                                createdAtMs = o.optLong("createdAtMs", 0L),
+                                firstUsedAtMs = o.optLong("firstUsedAtMs", 0L),
+                                loggedOutAtMs = o.optLong("loggedOutAtMs", 0L)
                             )
                         )
                     }
@@ -677,6 +730,7 @@ class CloudRepository(
     }
 
     companion object {
+        private const val KEY_LICENSE_SESSION = "lic_session"
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private const val KEY_CACHE_TG_URL = "cache_tg_url"
         private const val KEY_CACHE_TG_TITLE = "cache_tg_title"

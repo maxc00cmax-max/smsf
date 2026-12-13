@@ -46,6 +46,15 @@ data class CloudLicensePage(
     val offset: Int = 0
 )
 
+/**
+ * What a successful login returns: the support config, and the session that login opened. The
+ * session is what a logout ends, and it never travels to the admin panel.
+ */
+data class LicenseClaim(
+    val support: SupportConfigModel,
+    val session: String
+)
+
 data class CloudLicenseModel(
     val tokenHash: String = "",
     val tokenPreview: String = "",
@@ -56,7 +65,11 @@ data class CloudLicenseModel(
     val status: String = STATUS_ACTIVE,
     val expiresAtMs: Long = 0L,
     val boundDeviceId: String = "",
-    val createdAtMs: Long = 0L
+    val createdAtMs: Long = 0L,
+    /** When the token was used for its one login. Zero means it has not been used yet. */
+    val firstUsedAtMs: Long = 0L,
+    /** When that session was logged out. Zero means it never was. */
+    val loggedOutAtMs: Long = 0L
 ) {
     val revokedRemotely: Boolean
         get() = status == STATUS_REVOKED

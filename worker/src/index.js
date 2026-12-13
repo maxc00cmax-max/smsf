@@ -44,6 +44,7 @@ const PUBLIC_RATE_LIMITS = {
   "/v1/support": 60,
   "/v1/license/activate": 30,
   "/v1/license/status": 60,
+  "/v1/license/logout": 30,
   "/v1/channel/credentials": 30,
   "/v1/channel/connect": 10
 };
@@ -139,6 +140,12 @@ async function readJsonBody(request) {
   }
 }
 
+/** A session id for one login: opaque, unguessable, and never re-served to anyone. */
+function randomSessionId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 async function route({ req, res, env, db }) {
   const path = req.path || "/";
 
@@ -190,34 +197,61 @@ async function route({ req, res, env, db }) {
         result = { ok: false, status: 403, error: "التوكين مخصص لجهاز آخر" };
       } else if (lic.boundDeviceId && lic.boundDeviceId !== deviceId) {
         result = { ok: false, status: 403, error: "التوكين مستخدم على جهاز آخر" };
-      } else if (!lic.boundDeviceId) {
+      } else if (typeof lic.firstUsedAtMs === "number" && lic.firstUsedAtMs > 0) {
+        // One login per token: a spent token is refused in its own words, because the shop owner
+        // has to know that a new token is what unblocks the customer.
+        result = { ok: false, status: 409, error: "التوكين ده اتستخدم قبل كده وهو صالح لدخول واحد بس. اطلب توكين جديد من الأدمن." };
+      } else {
         // One conditional statement instead of a transaction: two phones activating at the same
-        // instant cannot both bind, and the loser re-reads and is refused.
-        const bound = await db.bindDeviceIfUnbound("licenses", hash, deviceId, Date.now());
-        if (!bound) {
+        // instant cannot both win, and the loser is refused with the words a second login gets.
+        const session = randomSessionId();
+        const consumed = await db.consumeLicenseTokenIfUnused(
+          "licenses",
+          hash,
+          deviceId,
+          session,
+          Date.now()
+        );
+        if (consumed) {
+          result = {
+            ok: true,
+            status: 200,
+            session,
+            license: {
+              status: lic.status,
+              expiresAtMs: lic.expiresAtMs,
+              deviceBound: Boolean(lic.deviceBound)
+            }
+          };
+        } else {
           const after = (await licRef.get()).data() || {};
-          if (after.boundDeviceId && after.boundDeviceId !== deviceId) {
-            result = { ok: false, status: 403, error: "التوكين مستخدم على جهاز آخر" };
-          }
+          result =
+            after.boundDeviceId && after.boundDeviceId !== deviceId
+              ? { ok: false, status: 403, error: "التوكين مستخدم على جهاز آخر" }
+              : { ok: false, status: 409, error: "التوكين ده اتستخدم قبل كده وهو صالح لدخول واحد بس. اطلب توكين جديد من الأدمن." };
         }
-      }
-      if (!result) {
-        result = {
-          ok: true,
-          status: 200,
-          license: {
-            status: lic.status,
-            expiresAtMs: lic.expiresAtMs,
-            deviceBound: Boolean(lic.deviceBound)
-          }
-        };
       }
     }
     const support = await readSupportConfig({ db });
     if (!result.ok) {
       return res.status(result.status).json({ ok: false, error: result.error, support });
     }
-    return res.status(200).json({ ok: true, license: result.license, support });
+    return res.status(200).json({ ok: true, license: result.license, session: result.session, support });
+  }
+
+  // Logging out ends the session the token opened. The token stays spent, which is the rule she
+  // asked for: after a logout the customer needs a new token from the panel.
+  if (req.method === "POST" && path === "/v1/license/logout") {
+    const body = req.body || {};
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const session = typeof body.session === "string" ? body.session.trim() : "";
+    if (!token.startsWith("HF1.") || token.length > 512 || !/^[a-f0-9]{32,64}$/.test(session)) {
+      return res.status(400).json({ ok: false, error: "طلب تسجيل الخروج غير صالح" });
+    }
+    const ended = await db.endLicenseSession("licenses", sha256Hex(token), session, Date.now());
+    // Idempotent on purpose: a phone that logs out twice, or whose first call timed out, must
+    // not be told it failed to log out.
+    return res.status(200).json({ ok: true, ended });
   }
 
   if (req.method === "POST" && path === "/v1/license/status") {
@@ -238,6 +272,12 @@ async function route({ req, res, env, db }) {
     }
     if (typeof lic.expiresAtMs === "number" && Date.now() >= lic.expiresAtMs) {
       return res.status(200).json({ status: "expired", support, channels: channelApi.channelStatusForLicense(lic) });
+    }
+    // One login per token: once it has been used and its session has ended, the phone is locked
+    // out until the panel issues a new token. Licences that predate single-use tokens have no
+    // firstUsedAtMs and keep working as they did.
+    if (typeof lic.firstUsedAtMs === "number" && lic.firstUsedAtMs > 0 && !lic.sessionId) {
+      return res.status(200).json({ status: "locked", support });
     }
     return res.status(200).json({ status: "active", support, channels: channelApi.channelStatusForLicense(lic) });
   }
@@ -363,6 +403,9 @@ async function route({ req, res, env, db }) {
         const item = { ...data, telegram: telegram.summarizeTelegramForAdmin(data.telegram) };
         // The issued token is shown once, at issuance; the list never re-serves it.
         delete item.token;
+        // The live session is a credential: the panel shows whether a token was used and
+        // whether it is still logged in, never the session itself.
+        delete item.sessionId;
         return item;
       });
       return res.status(200).json({ ok: true, items, limit, offset, hasMore });
