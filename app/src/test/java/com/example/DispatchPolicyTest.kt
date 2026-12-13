@@ -73,6 +73,10 @@ class DispatchPolicyTest {
 
         override suspend fun countDeliveredNow(): Int = 0
 
+        override suspend fun countDropped(): Int = 0
+
+        override suspend fun requeueDropped(nowMs: Long): Int = 0
+
         override suspend fun oldestQueuedIds(limit: Int): List<Long> = emptyList()
 
         override suspend fun dropQueued(ids: List<Long>, reason: String, nowMs: Long): Int = 0

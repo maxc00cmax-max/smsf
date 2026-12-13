@@ -165,6 +165,20 @@ interface SmsDispatchDao {
     )
     suspend fun deleteTerminalBefore(cutoffMs: Long): Int
 
+    /** Rows the ceiling took out of the queue. They are owed to the shop and must be visible. */
+    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status = 'DROPPED'")
+    suspend fun countDropped(): Int
+
+    /** Puts every dropped row back in the queue, so nothing is silently lost. */
+    @Query(
+        """
+        UPDATE sms_dispatches
+        SET status = 'PENDING', errorReason = NULL, nextRetryAtMs = 0, updatedAtMs = :nowMs
+        WHERE status = 'DROPPED'
+        """
+    )
+    suspend fun requeueDropped(nowMs: Long): Int
+
     @Query(
         """
         UPDATE sms_dispatches SET status = 'FAILED', errorReason = :reason, updatedAtMs = :now

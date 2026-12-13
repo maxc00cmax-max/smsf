@@ -94,6 +94,7 @@ fun UserDashboardScreen(
     onRetryDispatch: (Long) -> Unit,
     onClearHistory: () -> Unit,
     onClearMissed: () -> Unit,
+    onRequeueNotDelivered: () -> Unit,
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
     onStartOfflineTokenEntry: () -> Unit,
@@ -279,6 +280,13 @@ fun UserDashboardScreen(
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissDiagnostic = onDismissSettingsDiagnostic
                     )
+
+                    item(key = "not_delivered") {
+                        UserNotDeliveredCard(
+                            count = state.notDeliveredCount,
+                            onRequeue = onRequeueNotDelivered
+                        )
+                    }
 
                     item(key = "missed_inbound") {
                         UserMissedInboundCard(

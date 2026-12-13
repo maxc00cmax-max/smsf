@@ -115,6 +115,8 @@ data class MainUiState(
     val securityAudit: SecurityAuditReport? = null,
     /** Her own settings saves are refused: the offline edition's rule, or the gated build's latch. */
     val settingsFrozen: Boolean = false,
+    /** Messages the queue ceiling took out. Owed to the shop, so the dashboard says how many. */
+    val notDeliveredCount: Int = 0,
     val permissions: PermissionsSnapshot = PermissionsSnapshot(
         readSms = false,
         receiveSms = false,
@@ -357,6 +359,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
             var lockedNow = false
+            var notDeliveredNow = 0
             val snapshot = withContext(Dispatchers.IO) {
                 val devId = securityRepo.deviceId
                 val license = securityRepo.evaluateActiveLicense()
@@ -384,6 +387,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SettingsLockStore(app.vault).latch()
                 }
                 lockedNow = SettingsLockStore(app.vault).locked()
+                notDeliveredNow = dispatchDao.countDropped()
 
                 if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
                     SmsWatchdogJobService.schedule(app)
@@ -425,6 +429,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ),
                     securityAudit = snapshot.audit,
                     settingsFrozen = lockedNow,
+                    notDeliveredCount = notDeliveredNow,
                     permissions = snapshot.perms,
                     oemGuide = snapshot.oemGuide,
                     activeSims = snapshot.sims,
@@ -1306,6 +1311,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * that no longer has a ready destination switches forwarding off rather than leaving a service
      * running that cannot deliver anything.
      */
+    /**
+     * Puts every message the ceiling took out back in the queue.
+     *
+     * Her rule is that nothing is lost to volume, and a count with no way to act on it is its own dead
+     * end: the dashboard shows how many are owed and this is the button that resends them.
+     */
+    fun requeueNotDelivered() {
+        viewModelScope.launch {
+            val count = withContext(Dispatchers.IO) { dispatchDao.requeueDropped(System.currentTimeMillis()) }
+            refreshSystemState()
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (count > 0) {
+                        "رجّعت $count رسالة للطابور، وهتتبعت بالترتيب."
+                    } else {
+                        "مفيش رسائل محتاجة إعادة إرسال."
+                    }
+                )
+            }
+        }
+    }
+
     fun handleDestinationCommand(command: DestinationCommand) {
         if (
             !DestinationLockPolicy.canChange(

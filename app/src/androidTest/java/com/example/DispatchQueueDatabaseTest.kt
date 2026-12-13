@@ -217,6 +217,28 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
+    fun whatTheCeilingTookOutIsCountedAndCanBePutBack() = runBlocking {
+        // Nothing is lost to volume without a trace: a row the ceiling dropped is counted for the
+        // dashboard, and the button puts every one of them back in the queue.
+        val now = 3_000_000L
+        dao.insert(row("kept", status = DispatchStatus.DROPPED, createdAtMs = now - 3_000L, errorReason = "الطابور وصل حده الأقصى"))
+        dao.insert(row("kept2", status = DispatchStatus.DROPPED, createdAtMs = now - 2_000L, errorReason = "الطابور وصل حده الأقصى"))
+        dao.insert(row("kept3", status = DispatchStatus.DROPPED, createdAtMs = now - 1_000L, errorReason = "الطابور وصل حده الأقصى"))
+        dao.insert(row("already-sent", status = DispatchStatus.SENT, createdAtMs = now - 500L))
+
+        assertEquals("three are owed", 3, dao.countDropped())
+        assertEquals("and they are not counted as queued", 0, dao.countQueued())
+
+        assertEquals("the button requeues all three", 3, dao.requeueDropped(now))
+        assertEquals("nothing is owed any more", 0, dao.countDropped())
+        assertEquals("and they are back in the queue", 3, dao.countQueued())
+
+        val requeued = dao.getActionableBatch(nowMs = now + 1_000L).single()
+        assertEquals("the oldest goes first", "kept", requeued.dedupeHash)
+        assertEquals("with no leftover reason", null, requeued.errorReason)
+    }
+
+    @Test
     fun multipartReceiptsAreUniquePerPartAndAttempt() = runBlocking {
         val id = dao.insert(row("multipart", status = DispatchStatus.SENDING))
         val receipts = db.smsPartReceiptDao()
