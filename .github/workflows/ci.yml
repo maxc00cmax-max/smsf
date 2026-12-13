@@ -198,6 +198,7 @@ jobs:
           script: |
             ./gradlew --no-daemon --stacktrace connectedDebugAndroidTest
             ./scripts/sms-ingress-smoke.sh
+            ./scripts/pull-ui-screenshots.sh
       - name: Upload instrumented test reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -219,6 +220,8 @@ jobs:
             app/build/admin-login-no-server.png
             app/build/admin-panel-empty.png
             app/build/admin-panel-licences.png
+            app/build/offline-pin-short-screen.png
+            app/build/urgent-failure-banner.png
           if-no-files-found: ignore
 
   android-lint:

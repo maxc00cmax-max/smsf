@@ -53,6 +53,7 @@ import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TelegramBlue
@@ -168,7 +169,7 @@ fun AdminSupportAndSecurityTab(
                         Button(
                             onClick = { onSaveSupportConfig(tgUrlInput, tgTitleInput, tgHelperInput, tgEnabled) },
                             enabled = !state.isSavingSupportConfig,
-                            colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue, contentColor = TextPrimary),
+                            colors = ButtonDefaults.buttonColors(containerColor = TelegramBlue, contentColor = ObsidianBg),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier
@@ -177,7 +178,7 @@ fun AdminSupportAndSecurityTab(
                                 .testTag("admin_save_tg_button")
                         ) {
                             if (state.isSavingSupportConfig) {
-                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = TextPrimary)
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = ObsidianBg)
                             } else {
                                 Text(stringResource(R.string.admin_support_save_publish), style = MaterialTheme.typography.labelLarge)
                             }

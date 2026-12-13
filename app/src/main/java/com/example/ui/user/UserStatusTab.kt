@@ -137,9 +137,11 @@ fun LazyListScope.userHeroSection(
                                     state.forwardingConfig.preferredSubscriptionId
                                 )
                             },
+                            // White on this red measures 3.44:1, under the 4.5:1 the rest of the
+                            // palette holds to. The near-black background colour measures 5.08:1.
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = CrimsonAlert,
-                                contentColor = TextPrimary
+                                contentColor = ObsidianBg
                             ),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier
