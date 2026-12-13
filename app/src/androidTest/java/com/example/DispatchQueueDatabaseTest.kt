@@ -250,27 +250,38 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
-    fun aBurstBeyondTheCapDropsTheOldestAndSaysWhy() {
-        // Back-pressure: the queue has a ceiling, the oldest goes first when it is hit, and the
-        // dropped rows stay visible with a reason instead of vanishing.
+    fun aBurstOfSixHundredAndTwentyAllReachesTheDestinationInOrder() {
+        // Her question, answered the way the shop experiences it: after a 620 message burst, every
+        // one of them reaches the destination, in arrival order, and nothing is dropped. Volume is
+        // answered by storage and a paced drain, not by discarding money messages.
         runBlocking {
             val base = 2_000_000L
             (1..620).forEach { n ->
-                dao.insert(row(hash = "cap-$n", createdAtMs = base + n * 1_000L))
+                dao.insert(row(hash = "burst-$n", createdAtMs = base + n * 1_000L))
             }
-            assertEquals(620, dao.countQueued())
+            assertEquals("every message is queued", 620, dao.countQueued())
 
-            val dropped = com.example.data.QueueCapPolicy.trim(dao, nowMs = base + 900_000L, cap = 500)
+            val delivered = mutableListOf<String>()
+            var guard = 0
+            while (guard++ < 2_000) {
+                val batch = dao.getActionableBatch(nowMs = base + 900_000L)
+                if (batch.isEmpty()) break
+                batch.forEach {
+                    delivered += it.dedupeHash
+                    dao.updateStatus(it.id, DispatchStatus.SENT, null, base + 900_000L)
+                }
+            }
 
-            assertEquals("the excess is dropped", 120, dropped)
-            assertEquals("the queue sits inside the cap", 500, dao.countQueued())
-            val oldest = dao.getById(1L)
-            assertEquals("the oldest row is the one that goes", "DROPPED", oldest?.status)
+            assertEquals("all 620 reach the destination", 620, delivered.size)
+            assertEquals("none is dropped", 0, dao.countQueued())
             assertEquals(
-                "and it says why",
-                com.example.data.QueueCapPolicy.DROP_REASON,
-                oldest?.errorReason
+                "and in arrival order",
+                (1..620).map { "burst-$it" },
+                delivered
             )
+            val droppedRows = (1L..620L).mapNotNull { dao.getById(it) }
+                .count { it.status == DispatchStatus.DROPPED }
+            assertEquals("nothing was discarded for volume", 0, droppedRows)
         }
     }
 }

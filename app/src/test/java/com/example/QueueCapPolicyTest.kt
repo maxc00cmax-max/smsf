@@ -90,6 +90,19 @@ class QueueCapPolicyTest {
     }
 
     @Test
+    fun `a burst of six hundred and twenty loses nothing`() = runBlocking {
+        // Her question in round two, and the answer that matters: volume must not cost a message.
+        // The working ceiling is a safety net far above any burst, so a 620 message morning drops
+        // nothing at all.
+        queue(620)
+        assertEquals(0, QueueCapPolicy.trim(db.smsDispatchDao(), nowMs = 2_000L))
+        assertEquals(620, db.smsDispatchDao().countQueued())
+        val dropped = (1..620).mapNotNull { db.smsDispatchDao().getById(it.toLong()) }
+            .count { it.status == DispatchStatus.DROPPED }
+        assertEquals("nothing may be dropped by volume", 0, dropped)
+    }
+
+    @Test
     fun `a queue inside the cap is left alone`() = runBlocking {
         queue(3)
         assertEquals(0, QueueCapPolicy.trim(db.smsDispatchDao(), nowMs = 2_000L, cap = 5))
