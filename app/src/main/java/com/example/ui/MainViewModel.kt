@@ -39,6 +39,7 @@ import com.example.security.LicenseIssuePolicy
 import com.example.security.OfflineEditionStore
 import com.example.security.OfflinePinGate
 import com.example.security.OfflineToken
+import com.example.security.OfflineTokenEngine
 import com.example.security.PendingLicenseRequest
 import com.example.security.PinLockoutPolicy
 import com.example.security.SecurityAuditReport
@@ -602,7 +603,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun submitAdminLogin() {
         if (_uiState.value.isActivating) return
         val token = AdminLoginPolicy.sanitize(_uiState.value.adminLoginInput)
-        when (val verdict = AdminLoginPolicy.check(token, cloudRepo.isServerConfigured())) {
+        val verdictResult = AdminLoginPolicy.check(
+            token = token,
+            serverConfigured = cloudRepo.isServerConfigured(),
+            looksLikeLicenceToken = token.startsWith(OfflineTokenEngine.TOKEN_PREFIX),
+            tokenShaped = AdminSessionPolicy.isTokenShaped(token)
+        )
+        when (val verdict = verdictResult) {
             is AdminLoginPolicy.Verdict.Refused -> {
                 _uiState.update { it.copy(adminLoginError = verdict.reason) }
                 return

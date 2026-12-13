@@ -14,6 +14,8 @@ object AdminLoginPolicy {
 
     const val REASON_EMPTY_TOKEN = "الصق توكين الأدمن الأول"
     const val REASON_NO_SERVER = "مفيش رابط سيرفر محفوظ على الجهاز ده. احفظ الرابط الأول."
+    const val REASON_LICENCE_TOKEN = "ده توكين ترخيص، مش توكين أدمن"
+    const val REASON_SHAPE = "شكل التوكين مش صح — راجع إنك لصقت التوكين كله"
 
     sealed interface Verdict {
         data object Ready : Verdict
@@ -21,9 +23,24 @@ object AdminLoginPolicy {
         data class Refused(val reason: String) : Verdict
     }
 
-    /** Local refusals only: everything that can be settled without touching the network. */
-    fun check(token: String, serverConfigured: Boolean): Verdict = when {
+    /**
+     * Local refusals only: everything that can be settled without touching the network.
+     *
+     * @param looksLikeLicenceToken true when what she pasted is a licence token (`HF1.`). The two
+     * credentials are not interchangeable, and saying so on the phone is better than a server
+     * round trip that comes back "wrong token" and leaves her wondering which token she holds.
+     * @param tokenShaped false when the input cannot be an admin token at all after normalisation,
+     * which the server would reject with the same reason after a wasted request.
+     */
+    fun check(
+        token: String,
+        serverConfigured: Boolean,
+        looksLikeLicenceToken: Boolean = false,
+        tokenShaped: Boolean = true
+    ): Verdict = when {
         token.isBlank() -> Verdict.Refused(REASON_EMPTY_TOKEN)
+        looksLikeLicenceToken -> Verdict.Refused(REASON_LICENCE_TOKEN)
+        !tokenShaped -> Verdict.Refused(REASON_SHAPE)
         !serverConfigured -> Verdict.Refused(REASON_NO_SERVER)
         else -> Verdict.Ready
     }

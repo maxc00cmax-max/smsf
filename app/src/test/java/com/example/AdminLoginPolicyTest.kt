@@ -37,6 +37,22 @@ class AdminLoginPolicyTest {
     }
 
     @Test
+    fun `a licence token pasted into the admin field is named, not sent to the server`() {
+        val verdict = AdminLoginPolicy.check(
+            token = "HF1.abc.def",
+            serverConfigured = true,
+            looksLikeLicenceToken = true
+        )
+        assertEquals(AdminLoginPolicy.REASON_LICENCE_TOKEN, (verdict as AdminLoginPolicy.Verdict.Refused).reason)
+    }
+
+    @Test
+    fun `something too short to be an admin token is refused before the network`() {
+        val verdict = AdminLoginPolicy.check(token = "ab", serverConfigured = true, tokenShaped = false)
+        assertEquals(AdminLoginPolicy.REASON_SHAPE, (verdict as AdminLoginPolicy.Verdict.Refused).reason)
+    }
+
+    @Test
     fun `a token with an address goes to the server`() {
         assertTrue(AdminLoginPolicy.check(token = "abcd-1234", serverConfigured = true) is AdminLoginPolicy.Verdict.Ready)
     }
