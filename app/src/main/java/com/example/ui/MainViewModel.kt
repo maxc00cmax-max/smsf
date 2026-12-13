@@ -11,6 +11,7 @@ import com.example.data.AdminLoginPolicy
 import com.example.data.AdminServerAddressPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
+import com.example.data.DestinationLockPolicy
 import com.example.data.DispatchDestination
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -1306,6 +1307,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * running that cannot deliver anything.
      */
     fun handleDestinationCommand(command: DestinationCommand) {
+        if (
+            !DestinationLockPolicy.canChange(
+                settingsLocked = SettingsLockStore(app.vault).locked(),
+                adminSessionActive = _uiState.value.adminSessionActive
+            )
+        ) {
+            // A control that does nothing must say why, and name the door that works.
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل."
+                )
+            }
+            return
+        }
         when (command) {
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
                 withContext(Dispatchers.IO) {

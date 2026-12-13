@@ -340,6 +340,17 @@ private fun CompactDestinationsCard(
                 color = TextSecondary
             )
 
+            // Where the messages go is the setting that matters most, so it locks with the rest and
+            // says so, and names the door that still works.
+            if (state.settingsFrozen && !state.adminSessionActive) {
+                Text(
+                    text = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = AmberAccent,
+                    modifier = Modifier.testTag("destinations_locked_hint")
+                )
+            }
+
             destinations.forEach { destination ->
                 DestinationRow(
                     destination = destination,
