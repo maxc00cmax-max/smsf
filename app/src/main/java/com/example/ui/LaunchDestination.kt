@@ -19,6 +19,12 @@ object LaunchDestination {
         val adminSessionExpired: Boolean,
         /** The offline token edition, which has no licence token and no activation screen. */
         val offlineEdition: Boolean,
+        /**
+         * The build that ships: the one with the licence gate. It carries the same PIN gate as the
+         * offline edition, because that is what she asked for in her own words, and a token screen
+         * with a logout icon does not do the same job.
+         */
+        val gatedBuild: Boolean = false,
         /** The PIN has been given correctly in this process. */
         val offlinePinVerified: Boolean,
         /** A PIN exists, so the gate asks for it; otherwise it asks her to choose one. */
@@ -27,11 +33,19 @@ object LaunchDestination {
         val licenceActive: Boolean
     )
 
+    /** Whether this install is behind a PIN: the offline edition always, the gated build once licensed. */
+    fun pinGateApplies(state: State): Boolean =
+        state.offlineEdition || (state.gatedBuild && state.licenceActive)
+
     fun nextScreen(state: State): AppScreen = when {
         // The PIN gate is asked first, before any screen is allowed to hold itself open. Nothing
         // reaches the token or admin screens on an offline install without it today, and this order
         // is what keeps that true if one of those doors is ever opened a different way.
-        state.offlineEdition && !state.offlinePinVerified ->
+        //
+        // In the gated build the gate sits behind the licence, not in front of it: a phone with no
+        // licence has nothing to protect yet, and asking for a PIN before the token would be a door
+        // with no room behind it. Once the licence is live, every launch asks for the PIN.
+        pinGateApplies(state) && !state.offlinePinVerified ->
             if (state.hasPin) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
         // A screen she opened herself must not be bounced by a background refresh.
         state.currentScreen == AppScreen.OFFLINE_TOKEN_ENTRY -> AppScreen.OFFLINE_TOKEN_ENTRY

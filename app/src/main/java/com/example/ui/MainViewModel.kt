@@ -263,6 +263,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                 )
             }
+        } else if (BuildConfig.LICENSE_GATE_ENABLED && editionStore.hasPin()) {
+            // The gated build's PIN gate. A PIN that exists means this phone has been set up, so the
+            // first thing it shows is the PIN: not the activation screen, and not one frame of the
+            // dashboard while the first refresh runs.
+            _uiState.update { it.copy(currentScreen = AppScreen.PIN_ENTRY) }
         }
         viewModelScope.launch {
             // A lapsed token is said plainly, once a day, and forwarding is already stopped by the
@@ -381,6 +386,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             System.currentTimeMillis()
                         ),
                         offlineEdition = editionStore.isOfflineEdition(),
+                        gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
                         offlinePinVerified = cur.offlinePinVerified,
                         hasPin = editionStore.hasPin(),
                         licenceActive = snapshot.license is LicenseSessionState.ActiveUser
@@ -864,15 +870,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     cooldownJob?.cancel()
+                    // The licence is live, so the PIN gate takes over: she chooses the six digits
+                    // now, and every launch after this asks for them.
+                    val pinAlreadySet = withContext(Dispatchers.IO) { editionStore.hasPin() }
+                    val pinFirst = BuildConfig.LICENSE_GATE_ENABLED && !pinAlreadySet
                     _uiState.update {
                         it.copy(
-                            currentScreen = AppScreen.USER_DASHBOARD,
+                            currentScreen = if (pinFirst) AppScreen.PIN_SETUP else AppScreen.USER_DASHBOARD,
                             licenseState = outcome.state,
                             activationInput = "",
                             activationError = null,
                             isActivating = false,
                             cooldownSeconds = 0L,
-                            statusBannerMessage = "تم التفعيل بنجاح"
+                            statusBannerMessage = if (pinFirst) {
+                                "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                            } else {
+                                "تم التفعيل بنجاح"
+                            }
                         )
                     }
                     refreshSystemState()
