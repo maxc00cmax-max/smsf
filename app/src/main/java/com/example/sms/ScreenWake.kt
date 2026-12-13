@@ -82,9 +82,11 @@ object ScreenWake {
         // The wake rides on a notification, so it needs the notification permission on the versions
         // that have one. Without it the platform refuses the call, and the screen simply stays off.
         if (!canNotify(context)) return
-        runCatching {
+        try {
             ensureChannel(context)
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, buildNotification(context))
+        } catch (_: SecurityException) {
+            // No notification permission on this phone: the display simply stays off.
         }
     }
 
