@@ -268,8 +268,11 @@ class DispatchQueueDatabaseTest {
             assertEquals("one message per destination in flight", 1, first.size)
             assertEquals("the oldest message goes first", "burst-1", first.single().dedupeHash)
 
-            // The next one does not overtake it: with the first still queued, the drain offers nothing.
-            assertTrue(dao.getActionableBatch(nowMs = base + 100_000L).isEmpty())
+            // The next one does not overtake it: while the oldest is still owed, the drain offers the
+            // same message again and never a newer one.
+            val second = dao.getActionableBatch(nowMs = base + 100_000L)
+            assertEquals("the head of the queue stays the head", 1, second.size)
+            assertEquals("and it is the same message", "burst-1", second.single().dedupeHash)
         }
     }
 

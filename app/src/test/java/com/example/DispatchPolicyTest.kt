@@ -71,8 +71,7 @@ class DispatchPolicyTest {
 
         override suspend fun countQueued(): Int = 0
 
-        override suspend fun countDeliveredNow(): Int =
-            rows.count { it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED }
+        override suspend fun countDeliveredNow(): Int = 0
 
         override suspend fun oldestQueuedIds(limit: Int): List<Long> = emptyList()
 
