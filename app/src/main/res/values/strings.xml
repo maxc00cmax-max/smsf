@@ -249,6 +249,10 @@
     <string name="admin_badge">الأدمن</string>
     <string name="action_lock">قفل</string>
     <string name="action_logout">خروج</string>
+    <string name="screen_wake_channel">تنبيه الالتقاط</string>
+    <string name="screen_wake_channel_why">تشتغل الشاشة لما التطبيق يلتقط رسالة أو إشعار، زي ما طلبت.</string>
+    <string name="screen_wake_title">تم التقاط رسالة</string>
+    <string name="screen_wake_text">الشاشة اشتغلت عشان تشوف اللي وصل.</string>
     <string name="settings_inbox_matched">مطابق بالصندوق: %1$d (%2$s)</string>
     <string name="settings_inbox_none">لا توجد رسائل لـ (%1$s).</string>
     <string name="settings_retention_title">الاحتفاظ بنص الرسائل</string>
