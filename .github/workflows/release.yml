@@ -34,6 +34,10 @@ env:
   # token, so it is set here and the step after the build proves it reached the APK.
   # The private half is in the vault and nowhere else. See docs/offline-token-minting.md.
   OFFLINE_TOKEN_PUBLIC_KEY: 'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEjibaC2SbveUUHAh0AKXNT8KRGdS1pCvMIcoBz9scrtv2YbeaaNlZnVFw9coMstBfO1sKhQBNNWlx50CVLLnbxA=='
+  # The licence backend the app talks to. Baked in so a shop never has to type an address; the
+  # admin login screen keeps a field for changing it on a phone. The step after the build proves
+  # this exact string is inside the APK, the same way it proves the token key.
+  CLOUD_BACKEND_URL: 'https://hisn-sms-api.hisn-sms.workers.dev'
 
 jobs:
   signed-release:
@@ -96,6 +100,11 @@ jobs:
             exit 1
           fi
           echo "offline token public key found in the APK"
+          if ! unzip -p "$APK" 'classes*.dex' | grep -aF -q "$CLOUD_BACKEND_URL"; then
+            echo "::error::the backend address is not in $APK: the admin panel would have no server"
+            exit 1
+          fi
+          echo "backend address found in the APK: $CLOUD_BACKEND_URL"
 
       - name: Verify the APK is signed with the release key
         run: |

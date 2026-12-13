@@ -214,6 +214,9 @@ jobs:
             app/build/offline-token-entry.png
             app/build/offline-token-entry-filled.png
             app/build/offline-token-renewal.png
+            app/build/admin-login-empty.png
+            app/build/admin-login-filled.png
+            app/build/admin-login-no-server.png
           if-no-files-found: ignore
 
   android-lint:

@@ -15,6 +15,7 @@ import com.example.ui.AppScreen
 import com.example.ui.MainViewModel
 import com.example.ui.activation.ActivationScreen
 import com.example.ui.admin.AdminDashboardScreen
+import com.example.ui.admin.AdminLoginScreen
 import com.example.ui.gate.OfflinePinScreen
 import com.example.ui.gate.OfflineTokenScreen
 import com.example.ui.gate.PermissionsGateScreen
@@ -55,6 +56,15 @@ class MainActivity : ComponentActivity() {
                         onInputChange = viewModel::updateActivationInput,
                         onSubmit = viewModel::submitActivation,
                         onSaveBackendUrl = viewModel::saveCloudBackendUrl
+                    )
+
+                    AppScreen.ADMIN_LOGIN -> AdminLoginScreen(
+                        state = uiState,
+                        onTokenChange = viewModel::updateAdminLoginInput,
+                        onServerUrlChange = viewModel::updateAdminServerUrlDraft,
+                        onSaveServerUrl = viewModel::saveAdminServerUrl,
+                        onSubmit = viewModel::submitAdminLogin,
+                        onCancel = viewModel::cancelAdminLogin
                     )
 
                     AppScreen.OFFLINE_TOKEN_ENTRY -> OfflineTokenScreen(
@@ -101,6 +111,7 @@ class MainActivity : ComponentActivity() {
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
                         onLockApp = { viewModel.revokeDeviceLicenseAndLock() },
                         onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
+                        onStartAdminLogin = viewModel::startAdminLogin,
                         onBannerShown = viewModel::clearBanner
                     )
 
