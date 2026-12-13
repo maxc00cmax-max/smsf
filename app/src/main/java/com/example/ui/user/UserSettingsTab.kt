@@ -136,7 +136,8 @@ fun LazyListScope.userSettingsSections(
     onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
-    onDismissDiagnostic: () -> Unit
+    onDismissDiagnostic: () -> Unit,
+    onEndSession: () -> Unit
 ) {
     if (state.settingsFrozen) {
         item(key = "settings_frozen") {
@@ -224,6 +225,52 @@ fun LazyListScope.userSettingsSections(
             onConnectTelegramDirect = onConnectTelegramDirect,
             onTestTelegram = onTestTelegram
         )
+    }
+
+    // The lock icon locks. Ending the session is a different thing, it costs a new token from the
+    // admin, and it belongs here where the words can say so before she taps.
+    if (BuildConfig.LICENSE_GATE_ENABLED) {
+        item(key = "end_session_section") {
+            CompactEndSessionCard(onEndSession = onEndSession)
+        }
+    }
+}
+
+/** Ending the session: the licence leaves the phone, and a new token is needed to come back. */
+@Composable
+private fun CompactEndSessionCard(onEndSession: () -> Unit) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("end_session_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "تسجيل الخروج",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary
+            )
+            Text(
+                text = "الخروج بيشيل الترخيص من الجهاز، والتحويل بيقف. الرجوع محتاج توكين جديد من الأدمن. " +
+                    "لو عايز تقفل التطبيق شوية استخدم علامة القفل فوق.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            OutlinedButton(
+                onClick = onEndSession,
+                border = BorderStroke(1.dp, CrimsonAlert),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("end_session_button")
+            ) {
+                Text("تسجيل الخروج", color = CrimsonAlert, style = MaterialTheme.typography.labelLarge)
+            }
+        }
     }
 }
 
