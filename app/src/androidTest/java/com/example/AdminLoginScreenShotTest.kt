@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -75,6 +76,26 @@ class AdminLoginScreenShotTest {
         compose.onNodeWithTag("admin_token_submit").assertIsEnabled()
         compose.onNodeWithTag("admin_server_url_save").assertIsEnabled()
         compose.onNodeWithTag("admin_login_cancel").assertIsEnabled()
+    }
+
+    /**
+     * A fresh install of the pilot build: the baked address already counts as saved, so the green
+     * line says so and the red "no saved server" line is not on the screen at all. The picture is
+     * what she judges by, so it has to be the state the app actually computes on first launch, not
+     * a hand-built state with nothing configured.
+     */
+    @Test
+    fun aFreshInstallOfThePilotBuildAlreadyHasTheServer() {
+        render(
+            state = MainUiState(
+                cloudBackendUrl = "https://hisn-sms-api.hisn-sms.workers.dev",
+                isServerConfigured = true
+            ),
+            screenshot = "admin-login-fresh-install.png"
+        )
+        compose.onNodeWithText("رابط السيرفر محفوظ").assertExists()
+        compose.onNodeWithText("مفيش رابط سيرفر محفوظ على الجهاز ده").assertDoesNotExist()
+        compose.onNodeWithTag("admin_token_submit").assertIsNotEnabled()
     }
 
     @Test
