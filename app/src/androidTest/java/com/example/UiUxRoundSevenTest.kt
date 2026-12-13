@@ -49,13 +49,11 @@ class UiUxRoundSevenTest {
     private fun photograph(name: String) {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
-        // Two places on purpose. The internal files dir is where the other screenshot tests put
-        // theirs, and it needs run-as to get off the device. The external one can be pulled with a
-        // plain adb pull, which is what works on the CI image.
-        listOf(File(context.filesDir, name), File(context.getExternalFilesDir(null), name)).forEach { file ->
-            runCatching {
-                FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            }
+        // The same place the other screenshot tests use, and pulled the same way: the smoke script
+        // runs this class on its own and copies the file off the device with run-as, because Gradle
+        // uninstalls the app after connectedAndroidTest and takes the files directory with it.
+        FileOutputStream(File(context.filesDir, name)).use {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
         }
     }
 

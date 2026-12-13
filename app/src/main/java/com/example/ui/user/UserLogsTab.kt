@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
@@ -17,6 +19,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -48,6 +52,7 @@ import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
+import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
@@ -244,6 +249,54 @@ private fun CompactDispatchCard(
             }
             if (!item.errorReason.isNullOrBlank()) {
                 Text(text = item.errorReason, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
+            }
+        }
+    }
+}
+
+/**
+ * Messages the queue ceiling took out, and the button that puts them back.
+ *
+ * A count with no way to act on it is its own dead end, and a shop that thinks it is receiving
+ * everything when it is not is worse than one that knows it is behind. So the number is shown with
+ * the reason and one action that requeues every one of them, in order.
+ */
+@Composable
+fun UserNotDeliveredCard(count: Int, onRequeue: () -> Unit) {
+    if (count <= 0) return
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CrimsonContainer),
+        border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("not_delivered_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Icon(Icons.Filled.Warning, null, tint = CrimsonAlert, modifier = Modifier.size(16.dp))
+                Text(
+                    text = "رسائل مش وصلت ($count)",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+            }
+            Text(
+                text = "الطابور وصل حده الأقصى فاتشالت. نصها محفوظ عندنا، وترجيعها هيبعتها بالترتيب.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            Button(
+                onClick = onRequeue,
+                colors = ButtonDefaults.buttonColors(containerColor = CrimsonAlert, contentColor = ObsidianBg),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("requeue_not_delivered_button")
+            ) {
+                Text("رجّعها للطابور", style = MaterialTheme.typography.labelLarge)
             }
         }
     }
