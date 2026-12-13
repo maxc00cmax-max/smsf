@@ -175,38 +175,43 @@ fun AdminLoginScreen(
                     Text("دخول")
                 }
 
-                Spacer(Modifier.padding(top = 22.dp))
-                Text(
-                    text = if (serverReady) "رابط السيرفر محفوظ" else "مفيش رابط سيرفر محفوظ على الجهاز ده",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (serverReady) EmeraldBright else CrimsonAlert,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(Modifier.padding(top = 6.dp))
-                OutlinedTextField(
-                    value = state.adminServerUrlDraft,
-                    onValueChange = onServerUrlChange,
-                    label = { Text("رابط السيرفر") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        keyboardType = KeyboardType.Uri
-                    ),
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("admin_server_url_input")
-                )
-                Spacer(Modifier.padding(top = 6.dp))
-                OutlinedButton(
-                    onClick = onSaveServerUrl,
-                    enabled = state.adminServerUrlDraft.isNotBlank() && !state.isActivating,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("admin_server_url_save")
-                ) {
-                    Text("احفظ الرابط", color = EmeraldBright)
+                // On the pilot build the backend address is baked in and there is nothing here for
+                // her to do, so the field, its save button and the line about it stay off the screen.
+                // A build without a baked address keeps all three.
+                if (state.adminServerFieldVisible) {
+                    Spacer(Modifier.padding(top = 22.dp))
+                    Text(
+                        text = if (serverReady) "رابط السيرفر محفوظ" else "مفيش رابط سيرفر محفوظ على الجهاز ده",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (serverReady) EmeraldBright else CrimsonAlert,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.padding(top = 6.dp))
+                    OutlinedTextField(
+                        value = state.adminServerUrlDraft,
+                        onValueChange = onServerUrlChange,
+                        label = { Text("رابط السيرفر") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            keyboardType = KeyboardType.Uri
+                        ),
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("admin_server_url_input")
+                    )
+                    Spacer(Modifier.padding(top = 6.dp))
+                    OutlinedButton(
+                        onClick = onSaveServerUrl,
+                        enabled = state.adminServerUrlDraft.isNotBlank() && !state.isActivating,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("admin_server_url_save")
+                    ) {
+                        Text("احفظ الرابط", color = EmeraldBright)
+                    }
                 }
 
                 Spacer(Modifier.padding(top = 10.dp))

@@ -106,10 +106,12 @@ tap_text "$ADMIN_CARD"
 sleep 2
 shot 02-admin-login-screen
 
-# The baked address must count as saved on a fresh install, or she reads the red line as broken.
+# This build carries a baked address, so the login screen must not put the address field, its save
+# button or the line about it in front of her: there is nothing there for her to do.
 dump_ui
-has_text "$SERVER_SAVED" || fail "a fresh install of the signed build does not count the baked address as saved"
+has_text "احفظ الرابط" && fail "the server address save button is on the login screen of a build with a baked address"
 has_text "مفيش رابط سيرفر محفوظ على الجهاز ده" && fail "the red no-server line is showing on a fresh install"
+has_text "توكين الأدمن" || fail "the token field is missing from the login screen"
 
 # The token field, a deliberately wrong token, and the server's own refusal.
 tap_text "توكين الأدمن"
