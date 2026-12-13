@@ -78,6 +78,20 @@ for name in ("offline-pin-setup", "offline-pin-entry"):
     assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
     assert len(data) > 2000, f"{name} is too small to be a screenshot"'
 
+# Round seven's UI checks: the unlock button reachable at large text on a short screen, and the
+# failure banner. Run and pulled the same way as the rest, because Gradle uninstalls the app after
+# connectedAndroidTest and takes the files directory with it.
+adb shell am instrument -w -r -e class com.example.UiUxRoundSevenTest "$runner" | tee /tmp/ui-ux-round-seven.log
+grep -Eq '^OK ' /tmp/ui-ux-round-seven.log
+for shot in offline-pin-short-screen urgent-failure-banner; do
+  adb exec-out run-as "$app" cat "files/$shot.png" > "app/build/$shot.png"
+done
+python3 -c 'from pathlib import Path
+for name in ("offline-pin-short-screen", "urgent-failure-banner"):
+    data = Path(f"app/build/{name}.png").read_bytes()
+    assert data.startswith(bytes.fromhex("89504e470d0a1a0a")), f"{name} is not a PNG: {data[:80]!r}"
+    assert len(data) > 2000, f"{name} is too small to be a screenshot"'
+
 # The offline token screen: the ungated build's only way into the offline edition, and the door back
 # when the token lapses. Photographed for the same reason as the PIN screens: a lock nobody has
 # looked at is a lock nobody has checked.
