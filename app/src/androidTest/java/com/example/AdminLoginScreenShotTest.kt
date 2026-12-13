@@ -85,22 +85,37 @@ class AdminLoginScreenShotTest {
      * a hand-built state with nothing configured.
      */
     @Test
-    fun aFreshInstallOfThePilotBuildAlreadyHasTheServer() {
+    fun aFreshInstallOfThePilotBuildShowsOnlyTheTokenAndTheButton() {
         render(
             state = MainUiState(
                 cloudBackendUrl = "https://hisn-sms-api.hisn-sms.workers.dev",
-                isServerConfigured = true
+                isServerConfigured = true,
+                adminServerFieldVisible = false
             ),
             screenshot = "admin-login-fresh-install.png"
         )
-        compose.onNodeWithText("رابط السيرفر محفوظ").assertExists()
-        compose.onNodeWithText("مفيش رابط سيرفر محفوظ على الجهاز ده").assertDoesNotExist()
+        // The address is baked into this build, so there is nothing here for her to do with it.
+        compose.onNodeWithTag("admin_token_input").assertExists()
         compose.onNodeWithTag("admin_token_submit").assertIsNotEnabled()
+        compose.onNodeWithTag("admin_server_url_input").assertDoesNotExist()
+        compose.onNodeWithTag("admin_server_url_save").assertDoesNotExist()
+        compose.onNodeWithText("مفيش رابط سيرفر محفوظ على الجهاز ده").assertDoesNotExist()
+    }
+
+    @Test
+    fun aBuildWithNoBakedAddressKeepsTheField() {
+        render(
+            state = MainUiState(isServerConfigured = false, adminServerFieldVisible = true),
+            screenshot = "admin-login-no-server.png"
+        )
+        compose.onNodeWithTag("admin_server_url_input").assertExists()
+        compose.onNodeWithTag("admin_server_url_save").assertExists()
+        compose.onNodeWithText("مفيش رابط سيرفر محفوظ على الجهاز ده").assertExists()
     }
 
     @Test
     fun aBuildWithNoAddressSaysSo() {
-        render(state = MainUiState(), screenshot = "admin-login-no-server.png")
+        render(state = MainUiState(), screenshot = "admin-login-no-server-empty.png")
         compose.onNodeWithTag("admin_server_url_save").assertIsNotEnabled()
         compose.onNodeWithTag("admin_token_submit").assertIsNotEnabled()
     }

@@ -8,6 +8,7 @@ import com.example.HisnApplication
 import com.example.data.ActivationOutcome
 import com.example.data.AdminEntryPolicy
 import com.example.data.AdminLoginPolicy
+import com.example.data.AdminServerAddressPolicy
 import com.example.data.ChannelSelection
 import com.example.data.DestinationKind
 import com.example.data.DispatchDestination
@@ -180,6 +181,12 @@ data class MainUiState(
     val adminLoginError: String? = null,
     /** The server address she is editing on that screen, seeded from the saved one. */
     val adminServerUrlDraft: String = "",
+
+    /**
+     * Whether the login screen shows the server address field and its save button. False on a build
+     * that carries a baked address: there is nothing there for her to do.
+     */
+    val adminServerFieldVisible: Boolean = true,
     val telegramConnected: Boolean = false,
     val telegramDestinationLabel: String = "",
     val telegramBotUsername: String = "",
@@ -226,6 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             telegramConnected = app.telegramCredentials.isConnected(),
             telegramDestinationLabel = app.telegramCredentials.destinationLabel(),
             telegramBotUsername = app.telegramCredentials.botUsername(),
+            adminServerFieldVisible = AdminServerAddressPolicy.showServerField(BuildConfig.CLOUD_BACKEND_URL),
             telegramStartLink = app.telegramCredentials.botUsername()
                 .takeIf { it.isNotBlank() }
                 ?.let { "https://t.me/${it.removePrefix("@")}" }
