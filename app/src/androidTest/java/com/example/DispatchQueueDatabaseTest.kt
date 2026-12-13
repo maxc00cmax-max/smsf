@@ -193,6 +193,30 @@ class DispatchQueueDatabaseTest {
     }
 
     @Test
+    fun retentionNeverClearsABodyThatHasNotBeenDelivered() = runBlocking {
+        // The rule: delivery state first, age second. A message the shop never received keeps its
+        // text however old it is, because that text is the money notification itself. Only a
+        // delivered row ages out.
+        val now = 100L * RetentionPolicy.DAY_MS
+        val old = now - 30L * RetentionPolicy.DAY_MS
+        val deliveredId = dao.insert(row("ret-delivered", status = DispatchStatus.DELIVERED, createdAtMs = old))
+        val pendingId = dao.insert(row("ret-pending", status = DispatchStatus.PENDING, createdAtMs = old))
+        val failedId = dao.insert(row("ret-failed", status = DispatchStatus.FAILED, createdAtMs = old))
+
+        val cutoff = RetentionPolicy.cutoffMs(now, 7)
+        assertEquals("only the delivered row is redacted", 1, dao.pruneBodiesBefore(cutoff, RetentionPolicy.REDACTED_BODY, now))
+
+        assertEquals(RetentionPolicy.REDACTED_BODY, dao.getById(deliveredId)?.messageBody)
+        assertEquals("still owed, still readable", "تم استلام 250 جنيه", dao.getById(pendingId)?.messageBody)
+        assertEquals("a failed send is still owed", "تم استلام 250 جنيه", dao.getById(failedId)?.messageBody)
+
+        assertEquals("only the delivered row is removed", 1, dao.deleteTerminalBefore(cutoff))
+        assertNull("the delivered row is gone", dao.getById(deliveredId))
+        assertEquals("the pending row stays", DispatchStatus.PENDING, dao.getById(pendingId)?.status)
+        assertEquals("the failed row stays, with its text", "تم استلام 250 جنيه", dao.getById(failedId)?.messageBody)
+    }
+
+    @Test
     fun multipartReceiptsAreUniquePerPartAndAttempt() = runBlocking {
         val id = dao.insert(row("multipart", status = DispatchStatus.SENDING))
         val receipts = db.smsPartReceiptDao()

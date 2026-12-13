@@ -128,26 +128,38 @@ interface SmsDispatchDao {
     )
     suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long): Int
 
-    /** Drops the message body of old rows and keeps everything the delivery log needs. */
+    /**
+     * Drops the message body of old rows that actually reached the destination, and keeps everything
+     * the delivery log needs.
+     *
+     * Retention is by delivery state first and age second, on purpose. A body that has not been
+     * delivered is the message itself: clearing it under a retention window would throw away a
+     * payment notification the shop never received, and the totals computed from these rows would be
+     * wrong with nothing on screen to say so. So a row that is still owed keeps its text however long
+     * it is owed, and only a delivered row ages out.
+     */
     @Query(
         """
         UPDATE sms_dispatches 
         SET messageBody = :placeholder, updatedAtMs = :nowMs 
         WHERE createdAtMs < :cutoffMs AND messageBody != :placeholder
-          AND status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
+          AND status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED')
         """
     )
     suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int
 
     /**
-     * Drops finished rows once they are past the retention window. Without this the table grows for
+     * Drops delivered rows once they are past the retention window. Without this the table grows for
      * ever on a shop phone that forwards all day, and the dedupe history it carries grows with it.
-     * Rows that are still pending, sending or waiting on a retry are never touched.
+     *
+     * Undelivered rows are never deleted, whatever their age: pending, sending, waiting on a retry,
+     * and failed are all still owed to the shop. A failed row is the one that most needs keeping,
+     * because it is the message whose money never arrived.
      */
     @Query(
         """
         DELETE FROM sms_dispatches
-        WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')
+        WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED')
           AND createdAtMs < :cutoffMs
         """
     )
