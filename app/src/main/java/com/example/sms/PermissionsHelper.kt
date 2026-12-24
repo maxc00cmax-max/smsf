@@ -134,6 +134,34 @@ object PermissionsHelper {
     fun buildBatteryOptimizationIntent(context: Context): Intent =
         BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context)
 
+    fun buildDateSettingsIntent(): Intent =
+        Intent(Settings.ACTION_DATE_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    /**
+     * Launches a settings screen safely, falling back to battery list (when applicable) and then
+     * App Info so a button never becomes a dead tap on OEM ROMs that omit a direct settings page.
+     */
+    fun openSettingsWithFallback(
+        context: Context,
+        primary: Intent,
+        batteryFallback: Boolean = false
+    ): Boolean {
+        if (runCatching { context.startActivity(primary); true }.getOrDefault(false)) return true
+        if (batteryFallback) {
+            if (runCatching {
+                    context.startActivity(BackgroundImmunityHelper.buildBatteryOptimizationListIntent())
+                    true
+                }.getOrDefault(false)
+            ) return true
+        }
+        return runCatching {
+            context.startActivity(buildAppDetailsSettingsIntent(context))
+            true
+        }.getOrDefault(false)
+    }
+
     /** The runtime permission a gate row asks for, or null when the row opens a settings screen. */
     fun runtimePermissionFor(item: GateItem): String? = when (item) {
         GateItem.RECEIVE_SMS -> Manifest.permission.RECEIVE_SMS

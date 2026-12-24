@@ -1198,10 +1198,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 SmsWatchdogJobService.cancel(app)
             }
             val diagnostic = if (enable && audit.hasCriticalThreat) {
+                val reasons = buildList {
+                    if (audit.isSignatureMismatch) add("توقيع ملف التثبيت (APK) لا يطابق المفتاح الرسمي لهذه النسخة")
+                    if (audit.isClockTampered) add("تم رصد تعديل في ساعة/تاريخ الهاتف — فعّل الضبط التلقائي للوقت")
+                    if (audit.isDebuggerDetected) add("تم رصد أداة تتبّع (Debugger) متصلة بالتطبيق")
+                    if (audit.isHookFrameworkDetected) add("تم رصد أداة حقن (Frida / Xposed / Hook) على النظام")
+                    if (audit.isCloneOrVirtualDetected) add("التطبيق يعمل داخل نسخة مكررة أو بيئة وهمية — ثبّته مباشرة على الهاتف")
+                }
+                val actions = buildList {
+                    if (audit.isClockTampered) add(com.example.sms.DiagnosticAction.OPEN_DATE_SETTINGS)
+                    add(com.example.sms.DiagnosticAction.OPEN_APP_INFO)
+                }
                 com.example.sms.SettingsChangeDiagnostic(
-                    actionTitle = "حظر أمني",
+                    actionTitle = "تعذر التشغيل (فحص الأمان)",
                     level = com.example.sms.DiagnosticLevel.FAILED,
-                    summaryArabic = "تعذر التشغيل: تم رصد بيئة غير آمنة أو تلاعب بالنظام."
+                    summaryArabic = "أوقف التطبيق التشغيل بسبب:",
+                    details = reasons,
+                    actions = actions
                 )
             } else {
                 SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)

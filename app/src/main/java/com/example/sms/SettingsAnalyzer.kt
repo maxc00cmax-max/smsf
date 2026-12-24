@@ -10,11 +10,25 @@ enum class DiagnosticLevel {
     FAILED
 }
 
+enum class DiagnosticAction(val labelArabic: String) {
+    GRANT_SMS_PERMISSIONS("منح صلاحية SMS"),
+    GRANT_SEND_SMS("منح إرسال SMS"),
+    GRANT_PHONE_STATE("منح إذن الشرائح"),
+    OPEN_NOTIFICATION_ACCESS("تفعيل قراءة الإشعارات"),
+    OPEN_APP_INFO("فتح معلومات التطبيق"),
+    OPEN_BATTERY_EXEMPT("إلغاء قيود البطارية"),
+    OPEN_BACKGROUND_DATA("السماح ببيانات الخلفية"),
+    OPEN_AUTO_REVOKE("منع إيقاف الصلاحيات"),
+    OPEN_OEM_AUTOSTART("التشغيل التلقائي"),
+    OPEN_DATE_SETTINGS("ضبط الوقت والتاريخ")
+}
+
 data class SettingsChangeDiagnostic(
     val actionTitle: String,
     val level: DiagnosticLevel,
     val summaryArabic: String,
     val details: List<String> = emptyList(),
+    val actions: List<DiagnosticAction> = emptyList(),
     val timestampMs: Long = System.currentTimeMillis()
 )
 
@@ -51,7 +65,8 @@ object SettingsAnalyzer {
                 actionTitle = "فحص SMS",
                 level = DiagnosticLevel.FAILED,
                 summaryArabic = "فشل الاختبار: صلاحية قراءة واستقبال SMS غير مفعلة.",
-                details = listOf("امنح صلاحية SMS أولاً ثم أعد الحفظ.")
+                details = listOf("امنح صلاحية SMS أولاً ثم أعد الحفظ. إذا ظهرت «إعدادات مقيدة» فاسمح بها من معلومات التطبيق."),
+                actions = listOf(DiagnosticAction.GRANT_SMS_PERMISSIONS, DiagnosticAction.OPEN_APP_INFO)
             )
         }
 
@@ -135,7 +150,11 @@ object SettingsAnalyzer {
                 actionTitle = "فحص الإشعارات",
                 level = DiagnosticLevel.FAILED,
                 summaryArabic = "فشل الاختبار: إذن قراءة الإشعارات غير مفعل.",
-                details = listOf("فعّل الوصول للإشعارات من إعدادات النظام أولاً.")
+                details = listOf(
+                    "فعّل «حصن الرسائل» من شاشة الوصول للإشعارات.",
+                    "في أندرويد 13+ إذا كان الزر مقفولاً (إعداد مقيد): افتح معلومات التطبيق ← ⋮ ← السماح بالإعدادات المقيدة."
+                ),
+                actions = listOf(DiagnosticAction.OPEN_NOTIFICATION_ACCESS, DiagnosticAction.OPEN_APP_INFO)
             )
         }
 
@@ -215,7 +234,9 @@ object SettingsAnalyzer {
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الرقم والشريحة",
                 level = DiagnosticLevel.FAILED,
-                summaryArabic = "فشل الاختبار: صلاحية إرسال SMS غير ممنوحة."
+                summaryArabic = "فشل الاختبار: صلاحية إرسال SMS غير ممنوحة.",
+                details = listOf("امنح إذن إرسال SMS، وإذا رفض النظام افتح معلومات التطبيق."),
+                actions = listOf(DiagnosticAction.GRANT_SEND_SMS, DiagnosticAction.OPEN_APP_INFO)
             )
         }
 
@@ -223,10 +244,16 @@ object SettingsAnalyzer {
         if (!permissions.readPhoneState || sim == null) {
             val reason = if (!permissions.readPhoneState) "امنح إذن عرض الشرائح أولاً."
             else SimSendTargetLabel.describe(requestedSubId, activeSims)
+            val actions = if (!permissions.readPhoneState) {
+                listOf(DiagnosticAction.GRANT_PHONE_STATE, DiagnosticAction.OPEN_APP_INFO)
+            } else {
+                emptyList()
+            }
             return false to SettingsChangeDiagnostic(
                 actionTitle = "فحص الرقم والشريحة",
                 level = DiagnosticLevel.FAILED,
-                summaryArabic = reason
+                summaryArabic = reason,
+                actions = actions
             )
         }
 
@@ -264,18 +291,32 @@ object SettingsAnalyzer {
         }
 
         val failures = mutableListOf<String>()
-        if (persisted.needsSmsSendPermission && !permissions.sendSms) failures += "صلاحية إرسال SMS"
-        if (persisted.needsSmsSendPermission && !permissions.readPhoneState) failures += "صلاحية معلومات الشريحة"
+        val failureActions = linkedSetOf<DiagnosticAction>()
+        if (persisted.needsSmsSendPermission && !permissions.sendSms) {
+            failures += "صلاحية إرسال SMS"
+            failureActions += DiagnosticAction.GRANT_SEND_SMS
+        }
+        if (persisted.needsSmsSendPermission && !permissions.readPhoneState) {
+            failures += "صلاحية معلومات الشريحة"
+            failureActions += DiagnosticAction.GRANT_PHONE_STATE
+        }
         if (!persisted.isDestinationReady) failures += "إعداد وتفعيل وجهة واحدة على الأقل"
         if (!persisted.smsForwardingEnabled && !persisted.notificationForwardingEnabled) {
             failures += "تفعيل مصدر واحد (SMS أو الإشعارات)"
         }
         if (persisted.smsForwardingEnabled) {
-            if (!permissions.readSms || !permissions.receiveSms) failures += "صلاحية قراءة/استقبال SMS"
+            if (!permissions.readSms || !permissions.receiveSms) {
+                failures += "صلاحية قراءة/استقبال SMS"
+                failureActions += DiagnosticAction.GRANT_SMS_PERMISSIONS
+            }
             if (!persisted.smsRuleVerified) failures += "نجاح اختبار قسم SMS"
         }
         if (persisted.notificationForwardingEnabled) {
-            if (!permissions.notificationAccessGranted) failures += "إذن قراءة الإشعارات"
+            if (!permissions.notificationAccessGranted) {
+                failures += "إذن قراءة الإشعارات"
+                failureActions += DiagnosticAction.OPEN_NOTIFICATION_ACCESS
+                failureActions += DiagnosticAction.OPEN_APP_INFO
+            }
             if (!persisted.notificationRuleVerified) failures += "نجاح اختبار صيغة الإشعارات"
         }
 
@@ -284,16 +325,33 @@ object SettingsAnalyzer {
                 actionTitle = "تعذر التشغيل",
                 level = DiagnosticLevel.FAILED,
                 summaryArabic = "اضبط واختبر العناصر التالية أولاً:",
-                details = failures
+                details = failures,
+                actions = failureActions.toList()
             )
         }
 
         val warnings = mutableListOf<String>()
-        if (!permissions.batteryOptimizationIgnored) warnings += "إزالة قيود البطارية"
-        if (!permissions.backgroundUnrestricted) warnings += "تشغيل غير مقيد بالخلفية"
-        if (!permissions.backgroundDataAllowed) warnings += "بيانات الخلفية بدون قيود"
-        if (!permissions.postNotifications) warnings += "صلاحية الإشعارات"
-        if (!permissions.autoRevokeWhitelisted) warnings += "منع سحب الصلاحيات"
+        val warningActions = linkedSetOf<DiagnosticAction>()
+        if (!permissions.batteryOptimizationIgnored) {
+            warnings += "إزالة قيود البطارية"
+            warningActions += DiagnosticAction.OPEN_BATTERY_EXEMPT
+        }
+        if (!permissions.backgroundUnrestricted) {
+            warnings += "تشغيل غير مقيد بالخلفية"
+            warningActions += DiagnosticAction.OPEN_APP_INFO
+        }
+        if (!permissions.backgroundDataAllowed) {
+            warnings += "بيانات الخلفية بدون قيود"
+            warningActions += DiagnosticAction.OPEN_BACKGROUND_DATA
+        }
+        if (!permissions.postNotifications) {
+            warnings += "صلاحية الإشعارات"
+            warningActions += DiagnosticAction.OPEN_APP_INFO
+        }
+        if (!permissions.autoRevokeWhitelisted) {
+            warnings += "منع سحب الصلاحيات"
+            warningActions += DiagnosticAction.OPEN_AUTO_REVOKE
+        }
 
         return if (warnings.isEmpty()) {
             SettingsChangeDiagnostic(
@@ -302,11 +360,13 @@ object SettingsAnalyzer {
                 summaryArabic = "الاختبار مكتمل 100% — التوجيه يعمل الآن."
             )
         } else {
+            warningActions += DiagnosticAction.OPEN_OEM_AUTOSTART
             SettingsChangeDiagnostic(
                 actionTitle = "الخدمة نشطة",
                 level = DiagnosticLevel.WARNING,
                 summaryArabic = "يعمل الآن، يُفضّل استكمال:",
-                details = warnings
+                details = warnings,
+                actions = warningActions.toList()
             )
         }
     }

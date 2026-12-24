@@ -50,18 +50,14 @@ object OfflineLaunchGate {
     }
 
     /**
-     * Whether the token entry belongs on the dashboard.
-     *
-     * The ungated build needs it because it opens on the dashboard and never shows the activation
-     * screen, which is where the token field otherwise lives. It disappears once this install is the
-     * offline edition, so an activated phone has no second door into activation. It comes back when
-     * the token has lapsed, because renewal is then the only way forwarding returns.
+     * Only show token entry when an actual token-activated offline install has lapsed and needs
+     * renewal. The standalone ungated build is treated as lifetime unlocked with no token card.
      */
     fun offlineTokenEntryVisible(
         licenseGateEnabled: Boolean,
         offlineEdition: Boolean,
         renewalDue: Boolean
-    ): Boolean = renewalDue || (!licenseGateEnabled && !offlineEdition)
+    ): Boolean = offlineEdition && renewalDue
 
     /**
      * A lapsed token: past its date and past the week of grace. Renewal is the only thing that puts

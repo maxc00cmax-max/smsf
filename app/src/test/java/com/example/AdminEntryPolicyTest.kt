@@ -18,8 +18,8 @@ class AdminEntryPolicyTest {
     private val now = 1_800_000_000_000L
 
     @Test
-    fun `the ungated build offers the admin door`() {
-        assertTrue(AdminEntryPolicy.entryVisible(licenseGateEnabled = false))
+    fun `the ungated lifetime build hides the admin door`() {
+        assertFalse(AdminEntryPolicy.entryVisible(licenseGateEnabled = false))
     }
 
     @Test

@@ -29,10 +29,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -41,6 +43,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
+import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.PermissionsHelper
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -112,6 +116,7 @@ fun LazyListScope.userHeroSection(
                         color = TextSecondary
                     )
 
+                    val context = LocalContext.current
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -149,6 +154,43 @@ fun LazyListScope.userHeroSection(
                                 .heightIn(min = 48.dp)
                         ) {
                             Text(stringResource(R.string.status_check_balance), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                    if (!state.permissions.allSystemImmunityGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                val perms = state.permissions
+                                when {
+                                    !perms.batteryOptimizationIgnored ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context),
+                                            batteryFallback = true
+                                        )
+                                    !perms.backgroundDataAllowed ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        )
+                                    else ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        )
+                                }
+                            },
+                            border = BorderStroke(1.dp, AmberAccent),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("urgent_alert_fix_permission_button")
+                        ) {
+                            Text(
+                                text = stringResource(R.string.status_fix_permission),
+                                color = AmberAccent,
+                                style = MaterialTheme.typography.labelMedium
+                            )
                         }
                     }
                 }
@@ -273,6 +315,7 @@ fun LazyListScope.userHeroSection(
                 }
 
                 if (isRunning && !perms.batteryOptimizationIgnored) {
+                    val context = LocalContext.current
                     Surface(
                         color = AmberContainer,
                         border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.5f)),
@@ -280,12 +323,33 @@ fun LazyListScope.userHeroSection(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Filled.Warning, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
-                            Text(stringResource(R.string.status_battery_hint), style = MaterialTheme.typography.bodySmall, color = AmberAccent)
+                            Text(
+                                stringResource(R.string.status_battery_hint),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = AmberAccent,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                onClick = {
+                                    PermissionsHelper.openSettingsWithFallback(
+                                        context,
+                                        BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context),
+                                        batteryFallback = true
+                                    )
+                                },
+                                modifier = Modifier.testTag("hero_battery_fix_button")
+                            ) {
+                                Text(
+                                    stringResource(R.string.status_open_battery),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = AmberAccent
+                                )
+                            }
                         }
                     }
                 }

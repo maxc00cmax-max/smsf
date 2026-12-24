@@ -20,8 +20,8 @@ class OfflineTokenEntryTest {
     private val day = 24L * 60L * 60L * 1000L
 
     @Test
-    fun `the ungated build offers the token entry`() {
-        assertTrue(
+    fun `the ungated lifetime build hides the token entry`() {
+        assertFalse(
             OfflineLaunchGate.offlineTokenEntryVisible(
                 licenseGateEnabled = false,
                 offlineEdition = false,

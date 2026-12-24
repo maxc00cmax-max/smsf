@@ -38,6 +38,11 @@
     <string name="gate_granted">ممنوحة</string>
     <string name="gate_grant_action">منح</string>
     <string name="gate_oem_hint">اختياري لضمان العمل 24/7 على %1$s</string>
+    <string name="gate_restricted_title">لو ظهر «إعداد مقيد» أو رفض الهاتف التفعيل</string>
+    <string name="gate_restricted_body">افتح معلومات التطبيق ← زر القائمة (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»، ثم ارجع وامنح الصلاحية.</string>
+    <string name="gate_open_app_info">فتح معلومات التطبيق</string>
+    <string name="gate_continue_anyway">المتابعة للوحة الآن وإكمال الإعداد بالداخل</string>
+    <string name="action_fix">إصلاح</string>
     <string name="action_close">إغلاق</string>
     <string name="action_retry">إعادة الإرسال</string>
     <string name="action_retry_short">إعادة</string>
@@ -49,6 +54,8 @@
     <string name="status_stopped">متوقف</string>
     <string name="status_check_balance">فحص الرصيد</string>
     <string name="status_battery_hint">أزل قيود البطارية للعمل المستمر.</string>
+    <string name="status_open_battery">ضبط البطارية</string>
+    <string name="status_fix_permission">إصلاح الصلاحية</string>
     <string name="metric_sent">مُرسل</string>
     <string name="metric_pending">انتظار</string>
     <string name="metric_readiness">الجاهزية</string>

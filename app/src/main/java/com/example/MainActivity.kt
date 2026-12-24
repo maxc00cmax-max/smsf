@@ -10,6 +10,9 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sms.PermissionGatePolicy
 import com.example.ui.AppScreen
@@ -42,16 +45,19 @@ class MainActivity : ComponentActivity() {
                 val successCount by viewModel.successCount.collectAsStateWithLifecycle()
                 val pendingCount by viewModel.pendingCount.collectAsStateWithLifecycle()
 
+                var skipPermissionGate by rememberSaveable { mutableStateOf(false) }
                 val gateRows = PermissionGatePolicy.startupRows(
                     uiState.permissions, Build.VERSION.SDK_INT, uiState.forwardingConfig
                 )
-                val gateOpen = uiState.currentScreen == AppScreen.USER_DASHBOARD &&
+                val gateOpen = !skipPermissionGate &&
+                    uiState.currentScreen == AppScreen.USER_DASHBOARD &&
                     !PermissionGatePolicy.isComplete(gateRows)
 
                 if (gateOpen) {
                     PermissionsGateScreen(
                         rows = gateRows,
-                        onRecheck = viewModel::refreshSystemState
+                        onRecheck = viewModel::refreshSystemState,
+                        onContinueAnyway = { skipPermissionGate = true }
                     )
                 } else when (uiState.currentScreen) {
                     AppScreen.ACTIVATION -> ActivationScreen(

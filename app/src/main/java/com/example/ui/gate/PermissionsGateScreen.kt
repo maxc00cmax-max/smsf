@@ -66,7 +66,8 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun PermissionsGateScreen(
     rows: List<GateRow>,
-    onRecheck: () -> Unit
+    onRecheck: () -> Unit,
+    onContinueAnyway: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val oemGuide = remember(context) { BackgroundImmunityHelper.getOemGuide(context) }
@@ -82,22 +83,11 @@ fun PermissionsGateScreen(
         }
         val intent = PermissionsHelper.settingsIntentFor(context, row.item)
         if (intent != null) {
-            val opened = runCatching { context.startActivity(intent); true }.getOrDefault(false)
-            if (!opened) {
-                val batteryFallback = if (row.item == GateItem.BATTERY_EXEMPT) {
-                    runCatching {
-                        context.startActivity(BackgroundImmunityHelper.buildBatteryOptimizationListIntent())
-                        true
-                    }.getOrDefault(false)
-                } else {
-                    false
-                }
-                if (!batteryFallback) {
-                    runCatching {
-                        context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context))
-                    }
-                }
-            }
+            PermissionsHelper.openSettingsWithFallback(
+                context = context,
+                primary = intent,
+                batteryFallback = row.item == GateItem.BATTERY_EXEMPT
+            )
         }
     }
 
@@ -131,6 +121,49 @@ fun PermissionsGateScreen(
             GateRowCard(row = row, onClick = { open(row) })
         }
 
+        Card(
+            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.55f)),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("gate_restricted_help_card")
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.gate_restricted_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = AmberAccent,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = stringResource(R.string.gate_restricted_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                OutlinedButton(
+                    onClick = {
+                        PermissionsHelper.openSettingsWithFallback(
+                            context,
+                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                        )
+                    },
+                    border = BorderStroke(1.dp, AmberAccent),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("gate_open_app_info_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_open_app_info),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = AmberAccent
+                    )
+                }
+            }
+        }
+
         OutlinedButton(
             onClick = { BackgroundImmunityHelper.openOemBackgroundSettings(context) },
             border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
@@ -162,19 +195,20 @@ fun PermissionsGateScreen(
             Text(stringResource(R.string.gate_recheck), style = MaterialTheme.typography.labelLarge)
         }
 
-        TextButton(
-            onClick = {
-                runCatching {
-                    context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context))
-                }
-            },
-            modifier = Modifier.testTag("gate_app_settings_button")
-        ) {
-            Text(
-                stringResource(R.string.gate_no_dialog_hint),
-                style = MaterialTheme.typography.labelMedium,
-                color = TextMuted
-            )
+        if (onContinueAnyway != null) {
+            TextButton(
+                onClick = onContinueAnyway,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("gate_continue_anyway_button")
+            ) {
+                Text(
+                    text = stringResource(R.string.gate_continue_anyway),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = TextSecondary
+                )
+            }
         }
     }
 }

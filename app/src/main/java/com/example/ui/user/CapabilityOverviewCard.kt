@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,7 +39,8 @@ import com.example.ui.theme.TextSecondary
 @Composable
 fun CapabilityOverviewCard(
     states: List<CapabilityState>,
-    onToggle: (Capability, Boolean) -> Unit
+    onToggle: (Capability, Boolean) -> Unit,
+    onFix: ((Capability) -> Unit)? = null
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
@@ -60,14 +62,22 @@ fun CapabilityOverviewCard(
                 color = TextSecondary
             )
             states.forEach { state ->
-                CapabilityRow(state = state, onToggle = { onToggle(state.capability, it) })
+                CapabilityRow(
+                    state = state,
+                    onToggle = { onToggle(state.capability, it) },
+                    onFix = onFix?.let { handler -> { handler(state.capability) } }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CapabilityRow(state: CapabilityState, onToggle: (Boolean) -> Unit) {
+private fun CapabilityRow(
+    state: CapabilityState,
+    onToggle: (Boolean) -> Unit,
+    onFix: (() -> Unit)? = null
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -75,7 +85,7 @@ private fun CapabilityRow(state: CapabilityState, onToggle: (Boolean) -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.padding(end = 8.dp)) {
+        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 text = arabicLabel(state.capability),
                 style = MaterialTheme.typography.bodyMedium,
@@ -86,6 +96,18 @@ private fun CapabilityRow(state: CapabilityState, onToggle: (Boolean) -> Unit) {
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor(state)
             )
+        }
+        if (state.needsAttention && onFix != null) {
+            TextButton(
+                onClick = onFix,
+                modifier = Modifier.testTag("capability_fix_${state.capability.name}")
+            ) {
+                Text(
+                    text = stringResource(R.string.action_fix),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = AmberAccent
+                )
+            }
         }
         Switch(
             checked = state.enabled,

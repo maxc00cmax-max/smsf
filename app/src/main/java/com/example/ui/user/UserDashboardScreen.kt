@@ -1,6 +1,9 @@
 package com.example.ui.user
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +43,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -52,6 +56,7 @@ import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineLaunchGate
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import com.example.sms.PermissionsHelper
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.TelegramSupportCard
@@ -102,7 +107,11 @@ fun UserDashboardScreen(
     onStartAdminLogin: () -> Unit,
     onBannerShown: () -> Unit
 ) {
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { onRefreshPermissions() }
     var logFilterIdx by remember { mutableIntStateOf(0) }
     var showAllLogs by remember { mutableStateOf(false) }
 
@@ -258,6 +267,55 @@ fun UserDashboardScreen(
                                     Capability.SMS_DELIVERY -> onSetChannelSelection(
                                         channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
                                     )
+                                }
+                            },
+                            onFix = { capability ->
+                                val perms = state.permissions
+                                when (capability) {
+                                    Capability.NOTIFICATIONS -> if (!perms.notificationAccessGranted) {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                                        )
+                                    } else {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        )
+                                    }
+                                    Capability.SMS_INBOX -> {
+                                        val missing = buildList {
+                                            if (!perms.receiveSms) add(Manifest.permission.RECEIVE_SMS)
+                                            if (!perms.readSms) add(Manifest.permission.READ_SMS)
+                                        }
+                                        if (missing.isNotEmpty()) {
+                                            permissionLauncher.launch(missing.toTypedArray())
+                                        } else {
+                                            PermissionsHelper.openSettingsWithFallback(
+                                                context,
+                                                PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                            )
+                                        }
+                                    }
+                                    Capability.SMS_DELIVERY -> if (!perms.sendSms) {
+                                        permissionLauncher.launch(arrayOf(Manifest.permission.SEND_SMS))
+                                    } else {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        )
+                                    }
+                                    Capability.TELEGRAM -> if (!perms.backgroundDataAllowed) {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            com.example.sms.BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        )
+                                    } else {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        )
+                                    }
                                 }
                             }
                         )

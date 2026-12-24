@@ -10,11 +10,11 @@ package com.example.data
 object AdminEntryPolicy {
 
     /**
-     * The ungated build needs the card: it opens on the dashboard and never shows the activation
-     * screen, which is where the admin token field otherwise lives. The gated build already opens on
-     * that screen, so a second door there would be two ways into the same session.
+     * Never show an admin door on the customer dashboard: the gated build already accepts admin
+     * tokens on the activation screen, and the standalone offline/ungated build is a clean
+     * lifetime app for the customer with no admin panel entry.
      */
-    fun entryVisible(licenseGateEnabled: Boolean): Boolean = !licenseGateEnabled
+    fun entryVisible(licenseGateEnabled: Boolean): Boolean = false
 
     /**
      * A session is usable until its expiry. Zero or negative means there is no session at all, which

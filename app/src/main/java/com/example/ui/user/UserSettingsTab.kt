@@ -94,6 +94,7 @@ import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.TelegramConnectRoute
 import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.DiagnosticAction
 import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
@@ -169,7 +170,11 @@ fun LazyListScope.userSettingsSections(
     val diag = state.settingsDiagnostic
     if (diag != null) {
         item(key = "settings_diag") {
-            SettingsDiagnosticBanner(diagnostic = diag, onDismiss = onDismissDiagnostic)
+            SettingsDiagnosticBanner(
+                diagnostic = diag,
+                onDismiss = onDismissDiagnostic,
+                onRefreshPermissions = onRefreshPermissions
+            )
         }
     }
 
@@ -1006,7 +1011,12 @@ private fun CompactNotificationRuleCard(
             if (notifEnabled) {
                 if (!state.permissions.notificationAccessGranted) {
                     OutlinedButton(
-                        onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
+                        onClick = {
+                            PermissionsHelper.openSettingsWithFallback(
+                                context,
+                                PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                            )
+                        },
                         border = BorderStroke(1.dp, AmberAccent),
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                         modifier = Modifier
@@ -1567,11 +1577,19 @@ private fun VerifiedPill(verified: Boolean, dirty: Boolean = false) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SettingsDiagnosticBanner(
     diagnostic: SettingsChangeDiagnostic,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onRefreshPermissions: () -> Unit
 ) {
+    val context = LocalContext.current
+    val runtimeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onRefreshPermissions()
+    }
     val (bg, border, accent, icon) = when (diagnostic.level) {
         DiagnosticLevel.SUCCESS -> DiagnosticStyle(EmeraldContainer, EmeraldPrimary, EmeraldBright, Icons.Filled.CheckCircle)
         DiagnosticLevel.WARNING -> DiagnosticStyle(AmberContainer, AmberAccent, AmberAccent, Icons.Filled.Warning)
@@ -1586,13 +1604,17 @@ private fun SettingsDiagnosticBanner(
             .fillMaxWidth()
             .testTag("settings_diagnostic_card")
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
                     Icon(icon, null, tint = accent, modifier = Modifier.size(16.dp))
                     Text(diagnostic.actionTitle, style = MaterialTheme.typography.titleMedium, color = accent, fontWeight = FontWeight.Bold)
                 }
@@ -1603,6 +1625,78 @@ private fun SettingsDiagnosticBanner(
             Text(diagnostic.summaryArabic, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
             diagnostic.details.forEach { detail ->
                 Text("• $detail", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            }
+            if (diagnostic.actions.isNotEmpty()) {
+                FlowRow(
+                    modifier = Modifier.padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    diagnostic.actions.forEach { action ->
+                        OutlinedButton(
+                            onClick = {
+                                when (action) {
+                                    DiagnosticAction.GRANT_SMS_PERMISSIONS ->
+                                        runtimeLauncher.launch(
+                                            arrayOf(
+                                                android.Manifest.permission.RECEIVE_SMS,
+                                                android.Manifest.permission.READ_SMS
+                                            )
+                                        )
+                                    DiagnosticAction.GRANT_SEND_SMS ->
+                                        runtimeLauncher.launch(arrayOf(android.Manifest.permission.SEND_SMS))
+                                    DiagnosticAction.GRANT_PHONE_STATE ->
+                                        runtimeLauncher.launch(arrayOf(android.Manifest.permission.READ_PHONE_STATE))
+                                    DiagnosticAction.OPEN_NOTIFICATION_ACCESS ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                                        )
+                                    DiagnosticAction.OPEN_APP_INFO ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        )
+                                    DiagnosticAction.OPEN_BATTERY_EXEMPT ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context),
+                                            batteryFallback = true
+                                        )
+                                    DiagnosticAction.OPEN_BACKGROUND_DATA ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        )
+                                    DiagnosticAction.OPEN_AUTO_REVOKE ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildAutoRevokeWhitelistIntent(context)
+                                        )
+                                    DiagnosticAction.OPEN_OEM_AUTOSTART ->
+                                        BackgroundImmunityHelper.openOemBackgroundSettings(context)
+                                    DiagnosticAction.OPEN_DATE_SETTINGS ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildDateSettingsIntent()
+                                        )
+                                }
+                            },
+                            border = BorderStroke(1.dp, accent),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("diag_action_${action.name}")
+                        ) {
+                            Text(
+                                text = action.labelArabic,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accent
+                            )
+                        }
+                    }
+                }
             }
         }
     }
