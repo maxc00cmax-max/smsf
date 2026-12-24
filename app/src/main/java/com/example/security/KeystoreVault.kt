@@ -13,6 +13,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import java.util.concurrent.ConcurrentHashMap
 
 interface VaultStore {
     fun putString(key: String, value: String)
@@ -38,6 +39,8 @@ class KeystoreVault(context: Context) : VaultStore {
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     private val lock = Any()
+    private val valueCache: ConcurrentHashMap<String, String>
+        get() = valueCacheFor(prefs)
 
     override fun isHardwareKeystoreAvailable(): Boolean {
         return runCatching {
@@ -52,6 +55,7 @@ class KeystoreVault(context: Context) : VaultStore {
             runCatching {
                 val encrypted = encryptBytes(value.toByteArray(Charsets.UTF_8), key)
                 prefs.edit().putString(obfuscateKey(key), encrypted).apply()
+                valueCache[key] = value
             }
         }
     }
@@ -60,11 +64,21 @@ class KeystoreVault(context: Context) : VaultStore {
     override fun flushWrites(): Boolean = synchronized(lock) { prefs.edit().commit() }
 
     override fun getString(key: String): String? {
+        val cached = valueCache[key]
+        if (cached != null) return if (cached === ABSENT_SENTINEL) null else cached
         synchronized(lock) {
-            val stored = prefs.getString(obfuscateKey(key), null) ?: return null
-            return runCatching {
+            val rechecked = valueCache[key]
+            if (rechecked != null) return if (rechecked === ABSENT_SENTINEL) null else rechecked
+            val stored = prefs.getString(obfuscateKey(key), null)
+            if (stored == null) {
+                valueCache[key] = ABSENT_SENTINEL
+                return null
+            }
+            val decrypted = runCatching {
                 String(decryptBytes(stored, key), Charsets.UTF_8)
             }.getOrNull()
+            valueCache[key] = decrypted ?: ABSENT_SENTINEL
+            return decrypted
         }
     }
 
@@ -88,20 +102,28 @@ class KeystoreVault(context: Context) : VaultStore {
     override fun remove(key: String) {
         synchronized(lock) {
             prefs.edit().remove(obfuscateKey(key)).apply()
+            valueCache[key] = ABSENT_SENTINEL
         }
     }
 
     private fun obfuscateKey(key: String): String {
+        obfuscatedKeyCache[key]?.let { return it }
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(("vault_k_$key").toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(hash.copyOf(16), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        val encoded = Base64.encodeToString(hash.copyOf(16), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        obfuscatedKeyCache[key] = encoded
+        return encoded
     }
 
     private fun resolveSecretKey(): SecretKey {
+        cachedKey?.let { return it }
         runCatching {
             val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
             ks.load(null)
-            getOrCreateSecretKey(ks)?.let { return it }
+            getOrCreateSecretKey(ks)?.let {
+                cachedKey = it
+                return it
+            }
         }
         // High-entropy random per-install fallback strictly if Keystore HAL is unavailable
         val existingB64 = prefs.getString(KEY_EMERGENCY_FALLBACK, null)
@@ -113,7 +135,7 @@ class KeystoreVault(context: Context) : VaultStore {
                 prefs.edit().putString(KEY_EMERGENCY_FALLBACK, Base64.encodeToString(it, Base64.NO_WRAP)).apply()
             }
         }
-        return SecretKeySpec(rawBytes, "AES")
+        return SecretKeySpec(rawBytes, "AES").also { cachedKey = it }
     }
 
     private fun getOrCreateSecretKey(keyStore: KeyStore): SecretKey? {
@@ -163,5 +185,15 @@ class KeystoreVault(context: Context) : VaultStore {
         private const val KEY_ALIAS = "hisn_master_aes_v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val KEY_EMERGENCY_FALLBACK = "_vault_ek_v2"
+        private const val ABSENT_SENTINEL = "\u0000__HISN_ABSENT__\u0000"
+
+        @Volatile private var cachedKey: SecretKey? = null
+        private val obfuscatedKeyCache = ConcurrentHashMap<String, String>()
+        private val valueCaches = java.util.WeakHashMap<SharedPreferences, ConcurrentHashMap<String, String>>()
+
+        private fun valueCacheFor(prefs: SharedPreferences): ConcurrentHashMap<String, String> =
+            synchronized(valueCaches) {
+                valueCaches.getOrPut(prefs) { ConcurrentHashMap() }
+            }
     }
 }

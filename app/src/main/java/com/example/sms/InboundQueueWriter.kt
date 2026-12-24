@@ -78,11 +78,16 @@ object InboundQueueWriter {
             recordMoney(ledgerDao, fullBody, message.providerIdentity, nowMs)
             val sourceSubId = message.sourceSubscriptionId.takeIf { it >= 0 } ?: subId
 
-            val simReason = ReceiveSimPolicy.skipReason(config.receiveSubscriptionId, sourceSubId)
-            if (simReason != null) {
-                missedDao.insert(MissedInboundEntity(sender = sender.ifBlank { "غير معروف" }, reason = simReason,
-                    subscriptionId = sourceSubId, createdAtMs = nowMs))
-                continue
+            val targets = targetsFor(config)
+            val anyCustomSms = targets.any { it.hasCustomSmsRouting() }
+
+            if (!anyCustomSms) {
+                val simReason = ReceiveSimPolicy.skipReason(config.receiveSubscriptionId, sourceSubId)
+                if (simReason != null) {
+                    missedDao.insert(MissedInboundEntity(sender = sender.ifBlank { "غير معروف" }, reason = simReason,
+                        subscriptionId = sourceSubId, createdAtMs = nowMs))
+                    continue
+                }
             }
 
             if (SectionMatcher.isSamePhoneNumber(sender, config.targetPhoneNumber)) {
@@ -90,33 +95,72 @@ object InboundQueueWriter {
                 continue
             }
 
-            val matched = SectionMatcher.matches(
-                sectionQuery = config.sectionName,
-                mode = config.matchMode,
-                senderAddress = sender,
-                messageBody = fullBody
-            )
-            if (!matched) {
-                recordSkipped(missedDao, sender, MissedReason.FILTERED, sourceSubId, nowMs)
-                continue
+            val matchingTargets = if (!anyCustomSms) {
+                val matched = SectionMatcher.matches(
+                    sectionQuery = config.sectionName,
+                    mode = config.matchMode,
+                    senderAddress = sender,
+                    messageBody = fullBody
+                )
+                if (!matched) {
+                    recordSkipped(missedDao, sender, MissedReason.FILTERED, sourceSubId, nowMs)
+                    continue
+                }
+                targets
+            } else {
+                val allowed = targets.filter {
+                    BotRoutingPolicy.allowsSms(it, config, sender, fullBody, sourceSubId)
+                }
+                if (allowed.isEmpty()) {
+                    val simEnabledTargets = targets.filter { it.acceptSms }
+                    val allBlockedBySim = simEnabledTargets.isNotEmpty() && simEnabledTargets.all { dest ->
+                        val effectiveSubId = if (dest.smsReceiveSubId != DispatchDestination.INHERIT_RECEIVE_SIM) {
+                            dest.smsReceiveSubId
+                        } else {
+                            config.receiveSubscriptionId
+                        }
+                        ReceiveSimPolicy.skipReason(effectiveSubId, sourceSubId) != null
+                    }
+                    if (allBlockedBySim) {
+                        val reason = if (sourceSubId < 0) {
+                            MissedReason.RECEIVE_SIM_UNKNOWN
+                        } else {
+                            MissedReason.RECEIVE_SIM_FILTERED
+                        }
+                        missedDao.insert(
+                            MissedInboundEntity(
+                                sender = sender.ifBlank { "غير معروف" },
+                                reason = reason,
+                                subscriptionId = sourceSubId,
+                                createdAtMs = nowMs
+                            )
+                        )
+                    } else {
+                        recordSkipped(missedDao, sender, MissedReason.FILTERED, sourceSubId, nowMs)
+                    }
+                    continue
+                }
+                allowed
             }
 
             val dedupeHash = message.providerIdentity
-            val sectionLabel = if (config.matchMode == SectionMatchMode.ALL_SMS) {
-                "الكل"
-            } else {
-                config.sectionName
-            }
 
-            // One row per destination: that is what gives each bot and the SMS number its own
-            // state, its own retry and its own visible line in the log.
-            for (destination in targetsFor(config)) {
+            // One row per matching destination: each bot and the SMS number gets its own state,
+            // retry loop, and routing label in the log.
+            for (destination in matchingTargets) {
                 val recentDupes = dispatchDao.countRecentWithHash(
                     hash = dedupeHash,
                     destinationId = destination.id,
                     sinceMs = Long.MIN_VALUE
                 )
                 if (recentDupes > 0) continue
+
+                val effectiveMode = destination.smsMatchMode ?: config.matchMode
+                val sectionLabel = when {
+                    destination.smsSectionFilter.isNotBlank() -> destination.smsSectionFilter.trim()
+                    effectiveMode == SectionMatchMode.ALL_SMS -> "الكل"
+                    else -> config.sectionName
+                }
 
                 dispatchDao.insert(
                     SmsDispatchEntity(

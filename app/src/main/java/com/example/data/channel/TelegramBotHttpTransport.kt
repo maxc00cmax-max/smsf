@@ -77,6 +77,7 @@ class TelegramBotHttpTransport(
                         JSONArray().put(button(MoneyBotRouter.LABEL_RESET_RECEIVED))
                             .put(button(MoneyBotRouter.LABEL_RESET_SENT))
                     )
+                    .put(JSONArray().put(button(MoneyBotRouter.LABEL_STATUS)))
             )
             .put("resize_keyboard", true)
     }

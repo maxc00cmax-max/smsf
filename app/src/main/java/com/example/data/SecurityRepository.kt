@@ -20,6 +20,7 @@ import com.example.security.TamperIntegrityMonitor
 import com.example.security.TokenInspection
 import com.example.security.TokenVerificationResult
 import com.example.security.VaultStore
+import com.example.sms.BotRoutingPolicy
 import java.net.URI
 
 sealed interface ActivationOutcome {
@@ -334,7 +335,7 @@ class SecurityRepository(
         NotificationCapturePolicy.save(
             context = context,
             enabled = config.notificationForwardingEnabled,
-            packages = config.notificationPackages,
+            packages = BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()),
             captureAll = config.notificationCaptureAll,
             captureOngoing = config.notificationCaptureOngoing
         )
@@ -347,7 +348,7 @@ class SecurityRepository(
         NotificationCapturePolicy.save(
             context,
             config.notificationForwardingEnabled,
-            config.notificationPackages,
+            BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()),
             config.notificationCaptureAll,
             config.notificationCaptureOngoing
         )

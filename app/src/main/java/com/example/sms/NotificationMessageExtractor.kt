@@ -43,7 +43,7 @@ object NotificationMessageExtractor {
         return cleaned.joinToString("\n").take(MAX_EXTRACTED_CHARS)
     }
 
-    private fun extractMessagingStyleLines(extras: Bundle): List<MessageLine> {
+    internal fun extractMessagingStyleLines(extras: Bundle): List<MessageLine> {
         val rawArray = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)

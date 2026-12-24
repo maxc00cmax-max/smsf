@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
@@ -57,6 +59,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -102,6 +105,7 @@ import com.example.sms.PermissionsHelper
 import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SettingsChangeDiagnostic
 import com.example.sms.SimSendTargetLabel
+import com.example.sms.SimSlotInfo
 import com.example.sms.SimTestState
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -211,7 +215,8 @@ fun LazyListScope.userSettingsSections(
     item(key = "destinations_section") {
         CompactDestinationsCard(
             state = state,
-            onDestinationCommand = onDestinationCommand
+            onDestinationCommand = onDestinationCommand,
+            onLoadInstalledApps = onLoadInstalledApps
         )
     }
 
@@ -243,7 +248,7 @@ fun LazyListScope.userSettingsSections(
 
 /** Ending the session: the licence leaves the phone, and a new token is needed to come back. */
 @Composable
-private fun CompactEndSessionCard(onEndSession: () -> Unit) {
+internal fun CompactEndSessionCard(onEndSession: () -> Unit) {
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
         border = BorderStroke(1.dp, ObsidianBorder),
@@ -288,9 +293,11 @@ private fun CompactEndSessionCard(onEndSession: () -> Unit) {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactDestinationsCard(
+internal fun CompactDestinationsCard(
     state: MainUiState,
-    onDestinationCommand: (DestinationCommand) -> Unit
+    onDestinationCommand: (DestinationCommand) -> Unit,
+    onLoadInstalledApps: () -> Unit = {},
+    onSendHealthReportToBots: (() -> Unit)? = null
 ) {
     val destinations = state.forwardingConfig.destinations
     var showAddBot by remember { mutableStateOf(false) }
@@ -407,7 +414,11 @@ private fun CompactDestinationsCard(
                 DestinationRow(
                     destination = destination,
                     moneyChatApproved = destination.id in state.moneyChatApprovedIds,
-                    onCommand = onDestinationCommand
+                    onCommand = onDestinationCommand,
+                    activeSims = state.activeSims,
+                    installedApps = state.installedApps,
+                    isLoadingApps = state.isLoadingApps,
+                    onLoadInstalledApps = onLoadInstalledApps
                 )
             }
 
@@ -425,23 +436,45 @@ private fun CompactDestinationsCard(
                 Spacer(Modifier.width(5.dp))
                 Text(stringResource(R.string.settings_add_bot_action), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
             }
+
+            if (onSendHealthReportToBots != null && destinations.any { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }) {
+                OutlinedButton(
+                    onClick = onSendHealthReportToBots,
+                    border = BorderStroke(1.dp, ObsidianBorder),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("send_health_report_button")
+                ) {
+                    Icon(Icons.Filled.VerifiedUser, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "إرسال حالة التطبيق لكل البوتات الآن",
+                        color = TextPrimary,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+            }
         }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactPermissionsCard(
+internal fun CompactPermissionsCard(
     state: MainUiState,
-    onRefreshPermissions: () -> Unit
+    onRefreshPermissions: () -> Unit,
+    forceExpanded: Boolean = false
 ) {
     val context = LocalContext.current
     val perms = state.permissions
     val config = state.forwardingConfig
     val missingRuntime = PermissionsHelper.missingRuntimePermissions(config, perms)
     val oem = state.oemGuide
-    var expanded by rememberSaveable(perms.allSystemImmunityGranted) {
-        mutableStateOf(!perms.allSystemImmunityGranted)
+    var expanded by rememberSaveable(perms.allSystemImmunityGranted, forceExpanded) {
+        mutableStateOf(forceExpanded || !perms.allSystemImmunityGranted)
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -749,7 +782,7 @@ internal fun IncomingSimSelector(state: MainUiState, onSelect: (Int) -> Unit, on
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactSmsRuleCard(
+internal fun CompactSmsRuleCard(
     state: MainUiState,
     onAnalyzeSection: (String, SectionMatchMode) -> Unit,
     onSaveAndTestSmsRule: (Boolean, String, SectionMatchMode, String, String) -> Unit,
@@ -959,7 +992,7 @@ private fun CompactSmsRuleCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactNotificationRuleCard(
+internal fun CompactNotificationRuleCard(
     state: MainUiState,
     onLoadInstalledApps: () -> Unit,
     onSaveAndTestNotificationRule: (NotificationRuleDraft) -> Unit
@@ -1299,7 +1332,7 @@ private fun CompactNotificationRuleCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactTargetAndBalanceCard(
+internal fun CompactTargetAndBalanceCard(
     state: MainUiState,
     onSaveTargetPhoneAndSim: (String, Int, Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit
@@ -1593,7 +1626,7 @@ private fun VerifiedPill(verified: Boolean, dirty: Boolean = false) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsDiagnosticBanner(
+internal fun SettingsDiagnosticBanner(
     diagnostic: SettingsChangeDiagnostic,
     onDismiss: () -> Unit,
     onRefreshPermissions: () -> Unit
@@ -1788,7 +1821,7 @@ private fun openTelegramLink(context: android.content.Context, url: String) {
  * and runs the connect step.
  */
 @Composable
-private fun CompactTelegramChannelCard(
+internal fun CompactTelegramChannelCard(
     state: MainUiState,
     onSetChannelSelection: (ChannelSelection) -> Unit,
     onConnectTelegram: (String?) -> Unit,
@@ -2008,7 +2041,7 @@ private fun CompactTelegramChannelCard(
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CompactRetentionCard(
+internal fun CompactRetentionCard(
     state: MainUiState,
     onSetRetentionDays: (Int) -> Unit
 ) {
@@ -2061,8 +2094,29 @@ private enum class RetentionChoice(val days: Int, @StringRes val labelRes: Int) 
 fun DestinationRow(
     destination: DispatchDestination,
     moneyChatApproved: Boolean,
-    onCommand: (DestinationCommand) -> Unit
+    onCommand: (DestinationCommand) -> Unit,
+    activeSims: List<SimSlotInfo> = emptyList(),
+    installedApps: List<InstalledAppInfo> = emptyList(),
+    isLoadingApps: Boolean = false,
+    onLoadInstalledApps: () -> Unit = {}
 ) {
+    var showRoutingDialog by remember { mutableStateOf(false) }
+
+    if (showRoutingDialog && destination.kind == DestinationKind.TELEGRAM) {
+        BotRoutingDialog(
+            destination = destination,
+            activeSims = activeSims,
+            installedApps = installedApps,
+            isLoadingApps = isLoadingApps,
+            onLoadInstalledApps = onLoadInstalledApps,
+            onDismiss = { showRoutingDialog = false },
+            onSave = { updated ->
+                showRoutingDialog = false
+                onCommand(DestinationCommand.UpdateRouting(updated))
+            }
+        )
+    }
+
     // The label, the badge and the controls get their own lines: with all of them on one row the
     // badge wrapped to three lines and the chat id was cut into pieces.
     Column(
@@ -2092,6 +2146,12 @@ fun DestinationRow(
                     color = if (destination.isComplete) TextSecondary else AmberAccent
                 )
                 if (destination.kind == DestinationKind.TELEGRAM) {
+                    Text(
+                        text = destination.routingSummaryArabic(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (destination.hasCustomRouting()) EmeraldBright else TextMuted,
+                        modifier = Modifier.testTag("destination_routing_badge_${destination.id}")
+                    )
                     Text(
                         text = if (moneyChatApproved) {
                             stringResource(R.string.settings_money_chat_approved, destination.chatId)
@@ -2123,29 +2183,265 @@ fun DestinationRow(
             }
         }
         if (destination.kind == DestinationKind.TELEGRAM) {
-            // One button, and it says what the next tap does: approve when this chat is not the money
-            // chat, revoke when it is.
-            TextButton(
-                onClick = {
-                    val command = if (moneyChatApproved) {
-                        DestinationCommand.RevokeMoneyChat(destination.id)
-                    } else {
-                        DestinationCommand.ApproveMoneyChat(destination.id)
-                    }
-                    onCommand(command)
-                },
-                modifier = Modifier.testTag("destination_money_action_${destination.id}")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (moneyChatApproved) {
-                        stringResource(R.string.settings_money_chat_revoke)
-                    } else {
-                        stringResource(R.string.settings_money_chat_approve)
+                TextButton(
+                    onClick = { showRoutingDialog = true },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("destination_routing_button_${destination.id}")
+                ) {
+                    Icon(Icons.Filled.Settings, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "إعدادات التوجيه",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldBright
+                    )
+                }
+                TextButton(
+                    onClick = {
+                        val command = if (moneyChatApproved) {
+                            DestinationCommand.RevokeMoneyChat(destination.id)
+                        } else {
+                            DestinationCommand.ApproveMoneyChat(destination.id)
+                        }
+                        onCommand(command)
                     },
-                    style = MaterialTheme.typography.labelMedium,
-                    color = if (moneyChatApproved) TextSecondary else EmeraldPrimary
-                )
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("destination_money_action_${destination.id}")
+                ) {
+                    Text(
+                        text = if (moneyChatApproved) {
+                            stringResource(R.string.settings_money_chat_revoke)
+                        } else {
+                            stringResource(R.string.settings_money_chat_approve)
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (moneyChatApproved) TextSecondary else EmeraldPrimary
+                    )
+                }
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BotRoutingDialog(
+    destination: DispatchDestination,
+    activeSims: List<SimSlotInfo>,
+    installedApps: List<InstalledAppInfo>,
+    isLoadingApps: Boolean,
+    onLoadInstalledApps: () -> Unit,
+    onDismiss: () -> Unit,
+    onSave: (DispatchDestination) -> Unit
+) {
+    var acceptSms by remember(destination.id) { mutableStateOf(destination.acceptSms) }
+    var smsSectionFilter by remember(destination.id) { mutableStateOf(destination.smsSectionFilter) }
+    var smsMatchMode by remember(destination.id) { mutableStateOf(destination.smsMatchMode) }
+    var smsReceiveSubId by remember(destination.id) { mutableStateOf(destination.smsReceiveSubId) }
+    var acceptNotifications by remember(destination.id) { mutableStateOf(destination.acceptNotifications) }
+    var notificationPackages by remember(destination.id) { mutableStateOf(destination.notificationPackageFilter) }
+    var notificationPattern by remember(destination.id) { mutableStateOf(destination.notificationPatternFilter) }
+    var showAppPicker by remember { mutableStateOf(false) }
+
+    if (showAppPicker) {
+        InstalledAppsPickerDialog(
+            apps = installedApps,
+            isLoading = isLoadingApps,
+            initialSelected = notificationPackages,
+            onDismiss = { showAppPicker = false },
+            onConfirm = { picked ->
+                notificationPackages = picked
+                showAppPicker = false
+            }
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        title = {
+            Text(
+                text = "توجيه البوت: ${destination.displayLabel()}",
+                style = MaterialTheme.typography.titleMedium,
+                color = TextPrimary
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "خصص ما يصل لهذا البوت فقط. ترك الفلاتر فارغة يجعله يرث الإعداد العام.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("استقبال رسائل SMS", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    HisnSwitch(
+                        checked = acceptSms,
+                        onCheckedChange = { acceptSms = it },
+                        modifier = Modifier.testTag("bot_routing_sms_switch")
+                    )
+                }
+
+                if (acceptSms) {
+                    OutlinedTextField(
+                        value = smsSectionFilter,
+                        onValueChange = { smsSectionFilter = it },
+                        label = { Text("مرسل / صندوق SMS مخصص (اختياري)") },
+                        placeholder = { Text("مثال: VF-Cash أو CIB") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bot_routing_sms_filter_input")
+                    )
+
+                    Text("وضع المطابقة لرسائل SMS:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(
+                            null to "عام",
+                            SectionMatchMode.SENDER_ONLY to "المرسل فقط",
+                            SectionMatchMode.SENDER_OR_BODY to "المرسل أو النص",
+                            SectionMatchMode.ALL_SMS to "كل SMS"
+                        ).forEach { (mode, label) ->
+                            FilterChip(
+                                selected = smsMatchMode == mode,
+                                onClick = { smsMatchMode = mode },
+                                label = { Text(label, style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+
+                    Text("شريحة استقبال SMS:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        FilterChip(
+                            selected = smsReceiveSubId == DispatchDestination.INHERIT_RECEIVE_SIM,
+                            onClick = { smsReceiveSubId = DispatchDestination.INHERIT_RECEIVE_SIM },
+                            label = { Text("عام", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        FilterChip(
+                            selected = smsReceiveSubId == -1,
+                            onClick = { smsReceiveSubId = -1 },
+                            label = { Text("كل الشرائح", style = MaterialTheme.typography.labelSmall) },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        )
+                        activeSims.forEach { sim ->
+                            FilterChip(
+                                selected = smsReceiveSubId == sim.subscriptionId,
+                                onClick = { smsReceiveSubId = sim.subscriptionId },
+                                label = { Text("شريحة ${sim.slotIndex}", style = MaterialTheme.typography.labelSmall) },
+                                modifier = Modifier.heightIn(min = 48.dp)
+                            )
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = ObsidianBorder)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("استقبال إشعارات التطبيقات", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                    HisnSwitch(
+                        checked = acceptNotifications,
+                        onCheckedChange = { acceptNotifications = it },
+                        modifier = Modifier.testTag("bot_routing_notif_switch")
+                    )
+                }
+
+                if (acceptNotifications) {
+                    OutlinedButton(
+                        onClick = {
+                            if (installedApps.isEmpty()) onLoadInstalledApps()
+                            showAppPicker = true
+                        },
+                        border = BorderStroke(1.dp, ObsidianBorder),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("bot_routing_pick_apps_button")
+                    ) {
+                        Text(
+                            text = if (notificationPackages.isEmpty()) {
+                                "تحديد تطبيقات لهذا البوت فقط (حالياً: عام)"
+                            } else {
+                                "مقيد بـ ${notificationPackages.size} تطبيق (اضغط للتعديل)"
+                            },
+                            color = EmeraldBright,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                    if (notificationPackages.isNotEmpty()) {
+                        TextButton(
+                            onClick = { notificationPackages = emptySet() },
+                            modifier = Modifier.heightIn(min = 48.dp)
+                        ) {
+                            Text("إلغاء التخصيص والعودة للتطبيقات العامة", color = TextSecondary, style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = notificationPattern,
+                        onValueChange = { notificationPattern = it },
+                        label = { Text("كلمة مفتاحية للإشعارات (اختياري)") },
+                        placeholder = { Text("مثال: تحويل أو إيداع") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bot_routing_notif_keyword_input")
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    onSave(
+                        destination.copy(
+                            acceptSms = acceptSms,
+                            smsSectionFilter = smsSectionFilter.trim(),
+                            smsMatchMode = smsMatchMode,
+                            smsReceiveSubId = smsReceiveSubId,
+                            acceptNotifications = acceptNotifications,
+                            notificationPackageFilter = notificationPackages,
+                            notificationPatternFilter = notificationPattern.trim()
+                        )
+                    )
+                },
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("bot_routing_save_button")
+            ) {
+                Text("حفظ التوجيه", color = EmeraldBright)
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(stringResource(R.string.action_cancel), color = TextSecondary)
+            }
+        }
+    )
 }

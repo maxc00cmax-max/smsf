@@ -102,7 +102,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 subscriptionId = subIdFromIntent,
                 nowMs = now
             )
-            InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now)
+            InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now, subIdFromIntent)
         }
     }
 
@@ -110,16 +110,30 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         context: Context,
         app: HisnApplication,
         config: ForwardingConfig,
-        now: Long
+        now: Long,
+        hintSubId: Int
     ) {
-        // Some default SMS apps commit to the provider after SMS_RECEIVED is delivered.
-        // Re-read the same source briefly rather than sending from PDUs under a second identity.
-        var written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
-        repeat(PROVIDER_RECHECKS) {
-            if (written == 0) {
-                delay(PROVIDER_RECHECK_DELAY_MS)
-                written = SmsInboxCatchUp.run(context, app.securityRepository, config, app.database, now)
-            }
+        // Some default SMS apps (especially when open in foreground) commit to the provider after
+        // SMS_RECEIVED is delivered. Re-read progressively without writing a second identity.
+        var written = SmsInboxCatchUp.run(
+            context = context,
+            securityRepo = app.securityRepository,
+            config = config,
+            database = app.database,
+            nowMs = now,
+            hintSubId = hintSubId
+        )
+        for (waitMs in PROVIDER_RECHECK_DELAYS_MS) {
+            if (written > 0) break
+            delay(waitMs)
+            written = SmsInboxCatchUp.run(
+                context = context,
+                securityRepo = app.securityRepository,
+                config = config,
+                database = app.database,
+                nowMs = System.currentTimeMillis(),
+                hintSubId = hintSubId
+            )
         }
         SmsWatchdogJobService.schedule(context)
         // The screen comes on for a captured message, after it is written and never before.
@@ -170,8 +184,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     }
 
     private companion object {
-        const val PROVIDER_RECHECKS = 3
-        const val PROVIDER_RECHECK_DELAY_MS = 750L
+        val PROVIDER_RECHECK_DELAYS_MS = longArrayOf(400L, 600L, 800L, 1_000L, 1_200L)
         const val MISSED_DEDUPE_WINDOW_MS = 60_000L
     }
 }

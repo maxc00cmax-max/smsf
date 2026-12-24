@@ -16,6 +16,7 @@ object MoneyBotRouter {
     const val LABEL_SENT = "إجمالي المحوّل"
     const val LABEL_RESET_RECEIVED = "تصفير المستلم"
     const val LABEL_RESET_SENT = "تصفير المحوّل"
+    const val LABEL_STATUS = "حالة التطبيق"
     const val LABEL_CONFIRM = "تأكيد"
     const val LABEL_CANCEL = "إلغاء"
 
@@ -29,6 +30,8 @@ object MoneyBotRouter {
 
         data class Reset(val direction: VfCashParser.Direction) : Action
 
+        data object ShowStatus : Action
+
         data object Cancelled : Action
 
         data object Ignored : Action
@@ -39,6 +42,13 @@ object MoneyBotRouter {
     fun route(text: String, pending: PendingReset?, nowMs: Long): Action {
         val normalized = normalize(text)
         return when {
+            normalized == normalize(LABEL_STATUS) ||
+                normalized == "/status" ||
+                normalized == "الحالة" ||
+                normalized == "حاله" ||
+                normalized == "حالة" ||
+                normalized == "تقرير" ||
+                normalized == "فحص" -> Action.ShowStatus
             normalized == normalize(LABEL_RECEIVED) || normalized == "/received" ->
                 Action.ShowTotal(VfCashParser.Direction.RECEIVED)
             normalized == normalize(LABEL_SENT) || normalized == "/sent" ->

@@ -1,0 +1,278 @@
+package com.example.sms
+
+import android.content.Context
+import com.example.HisnApplication
+import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
+import com.example.data.ForwardingConfig
+import com.example.data.LicenseSessionState
+import com.example.data.channel.TelegramBotHttpTransport
+import com.example.security.OfflineEditionStore
+import com.example.security.SecurityAuditReport
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * Tracks real runtime health for both the offline edition and multi-bot Telegram setups.
+ *
+ * Pure snapshot/formatting/dedupe logic lives here so unit tests verify every error condition and
+ * alert throttle without touching Android or the network.
+ */
+object AppHealthReporter {
+
+    const val ERROR_REMINDER_INTERVAL_MS = 6L * 60L * 60L * 1000L
+    private const val PREFS_NAME = "hisn_health_alerts"
+    private const val KEY_LAST_SIGNATURE = "last_signature"
+    private const val KEY_LAST_SENT_AT = "last_sent_at"
+
+    data class HealthInput(
+        val config: ForwardingConfig,
+        val permissions: PermissionsSnapshot,
+        val listenerConnected: Boolean,
+        val queuedCount: Int,
+        val droppedCount: Int,
+        val securityAudit: SecurityAuditReport?,
+        val licenseActive: Boolean,
+        val offlineEdition: Boolean,
+        val offlineExpiresAtMs: Long,
+        val nowMs: Long
+    )
+
+    data class HealthSnapshot(
+        val isHealthy: Boolean,
+        val issues: List<String>,
+        val signature: String,
+        val reportArabic: String
+    )
+
+    fun buildSnapshot(input: HealthInput, botLabel: String? = null): HealthSnapshot {
+        val issues = mutableListOf<String>()
+        val cfg = input.config
+        val perms = input.permissions
+
+        if (!input.licenseActive) {
+            issues += if (input.offlineEdition) {
+                "صلاحية النسخة الأوفلاين منتهية — جدّد التوكين من داخل التطبيق"
+            } else {
+                "الترخيص غير مفعّل أو منتهٍ"
+            }
+        } else if (input.offlineEdition && input.offlineExpiresAtMs > 0L) {
+            val remainingMs = input.offlineExpiresAtMs - input.nowMs
+            val remainingDays = remainingMs / (24L * 60L * 60L * 1000L)
+            if (remainingMs <= 0L) {
+                issues += "انتهت صلاحية التوكين الأوفلاين"
+            } else if (remainingDays in 0L..3L) {
+                issues += "تنبيه: صلاحية التوكين الأوفلاين تنتهي خلال $remainingDays يوم"
+            }
+        }
+
+        input.securityAudit?.let { audit ->
+            if (audit.isClockTampered) issues += "تم رصد خلل في ساعة الهاتف — فعّل الضبط التلقائي للوقت"
+            if (audit.isSignatureMismatch) issues += "توقيع التطبيق غير مطابق"
+            if (audit.isCloneOrVirtualDetected) issues += "التطبيق يعمل داخل بيئة وهمية/نسخة مكررة"
+            if (audit.isHookFrameworkDetected) issues += "تم رصد أداة حقن على النظام"
+        }
+
+        if (!cfg.isForwardingEnabled) {
+            issues += "خدمة التحويل متوقفة يدوياً من داخل التطبيق"
+        }
+        if (cfg.smsForwardingEnabled) {
+            if (!perms.receiveSms) issues += "صلاحية استقبال SMS مفقودة"
+            if (!perms.readSms) issues += "صلاحية قراءة SMS مفقودة"
+        }
+        if (cfg.notificationForwardingEnabled) {
+            if (!perms.notificationAccessGranted) {
+                issues += "صلاحية الوصول للإشعارات مفقودة"
+            } else if (!input.listenerConnected) {
+                issues += "خدمة قراءة الإشعارات غير متصلة حالياً — أعد تشغيل الصلاحية أو الهاتف"
+            }
+        }
+        if (cfg.needsSmsSendPermission && !perms.sendSms) {
+            issues += "صلاحية إرسال SMS مفقودة"
+        }
+        if (!perms.batteryOptimizationIgnored) {
+            issues += "التطبيق غير مستثنى من توفير البطارية"
+        }
+        if (!perms.backgroundUnrestricted) {
+            issues += "التطبيق مقيّد في الخلفية"
+        }
+        if (!perms.backgroundDataAllowed) {
+            issues += "بيانات الخلفية مقيّدة (توفير البيانات)"
+        }
+        if (input.droppedCount > 0) {
+            issues += "توجد ${input.droppedCount} رسالة لم تُسلّم وتحتاج إعادة إرسال"
+        }
+        if (!cfg.isDestinationReady) {
+            issues += "لا توجد وجهة إرسال مفعّلة ومكتملة"
+        }
+
+        val isHealthy = issues.isEmpty()
+        val signature = if (isHealthy) {
+            "OK"
+        } else {
+            "ERR:" + issues.sorted().joinToString("|")
+        }
+
+        val header = buildString {
+            if (isHealthy) {
+                append("✅ حالة التطبيق: يعمل بشكل ممتاز ولا توجد أخطاء")
+            } else {
+                append("⚠️ حالة التطبيق: توجد ملاحظات/أخطاء (${issues.size})")
+            }
+            if (!botLabel.isNullOrBlank()) {
+                append("\n🤖 البوت: $botLabel")
+            }
+        }
+
+        val details = buildString {
+            append(header)
+            append("\n• التحويل: ")
+            append(if (cfg.isForwardingEnabled) "مفعّل" else "متوقف")
+            append("\n• الرسائل بالانتظار: ${input.queuedCount}")
+            if (input.droppedCount > 0) {
+                append(" • غير مسلّمة: ${input.droppedCount}")
+            }
+            if (input.offlineEdition) {
+                append("\n• الوضع: أوفلاين")
+                if (input.offlineExpiresAtMs > 0L) {
+                    val days = ((input.offlineExpiresAtMs - input.nowMs) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
+                    append(" (المتبقي ~$days يوم)")
+                }
+            }
+            if (issues.isNotEmpty()) {
+                append("\n\nالتفاصيل:")
+                issues.forEach { issue -> append("\n- $issue") }
+            }
+        }
+
+        return HealthSnapshot(
+            isHealthy = isHealthy,
+            issues = issues,
+            signature = signature,
+            reportArabic = details
+        )
+    }
+
+    fun shouldSendAlert(
+        previousSignature: String,
+        currentSignature: String,
+        lastSentAtMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (currentSignature.isBlank()) return false
+        if (previousSignature.isBlank()) {
+            // Do not spam an "OK" message on fresh boot; alert immediately if already broken.
+            return currentSignature != "OK"
+        }
+        if (previousSignature != currentSignature) return true
+        if (currentSignature != "OK" && (nowMs - lastSentAtMs) >= ERROR_REMINDER_INTERVAL_MS) return true
+        return false
+    }
+
+    fun buildDisconnectMessage(botLabel: String): String =
+        "⚠️ تم فصل/إيقاف هذا البوت ($botLabel) في تطبيق حصن الرسائل.\n" +
+            "لن تصلك رسائل جديدة حتى تتم إعادة تفعيله من داخل التطبيق."
+
+    fun buildReconnectMessage(botLabel: String): String =
+        "✅ تمت إعادة تفعيل هذا البوت ($botLabel) في تطبيق حصن الرسائل.\n" +
+            "البوت متصل وجاهز لاستقبال الرسائل."
+
+    fun buildServiceStateMessage(enabled: Boolean): String = if (enabled) {
+        "▶️ تم تشغيل خدمة التحويل في حصن الرسائل — التطبيق يعمل الآن."
+    } else {
+        "⏸ تم إيقاف خدمة التحويل مؤقتاً من داخل التطبيق.\nلن تُحوّل رسائل جديدة حتى إعادة التشغيل."
+    }
+
+    suspend fun buildLiveSnapshot(context: Context): HealthSnapshot = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as HisnApplication
+        val repo = app.securityRepository
+        val dao = app.database.smsDispatchDao()
+        val edition = OfflineEditionStore(app.vault)
+        val config = repo.getForwardingConfig()
+        val license = runCatching { repo.evaluateActiveLicense() }.getOrNull()
+        val audit = runCatching { repo.runSecurityAudit() }.getOrNull()
+        val perms = PermissionsHelper.getSnapshot(app)
+        val queued = runCatching { dao.countQueued() }.getOrDefault(0)
+        val dropped = runCatching { dao.countDropped() }.getOrDefault(0)
+        buildSnapshot(
+            HealthInput(
+                config = config,
+                permissions = perms,
+                listenerConnected = NotificationRelayService.isListenerConnected.value,
+                queuedCount = queued,
+                droppedCount = dropped,
+                securityAudit = audit,
+                licenseActive = license is LicenseSessionState.ActiveUser,
+                offlineEdition = edition.isOfflineEdition(),
+                offlineExpiresAtMs = edition.expiresAtMs(),
+                nowMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    suspend fun buildLiveReport(context: Context): String = buildLiveSnapshot(context).reportArabic
+
+    suspend fun notifyDestination(
+        destination: DispatchDestination,
+        text: String,
+        transport: TelegramBotTransport = TelegramBotHttpTransport()
+    ): Boolean {
+        if (destination.kind != DestinationKind.TELEGRAM || !destination.isComplete) return false
+        return runCatching {
+            transport.sendMessage(destination.botToken, destination.chatId, text, withKeyboard = false)
+        }.getOrDefault(false)
+    }
+
+    suspend fun notifyAllEnabledBots(
+        context: Context,
+        text: String,
+        transport: TelegramBotTransport = TelegramBotHttpTransport()
+    ): Int = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as HisnApplication
+        val bots = app.securityRepository.destinationStore.load()
+            .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        var sent = 0
+        for (bot in bots) {
+            if (notifyDestination(bot, text, transport)) sent++
+        }
+        sent
+    }
+
+    suspend fun notifyIfHealthChanged(
+        context: Context,
+        transport: TelegramBotTransport = TelegramBotHttpTransport()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as HisnApplication
+        val bots = app.securityRepository.destinationStore.load()
+            .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        if (bots.isEmpty()) return@withContext false
+
+        val snapshot = buildLiveSnapshot(app)
+        val prefs = app.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val previousSig = prefs.getString(KEY_LAST_SIGNATURE, "").orEmpty()
+        val lastSentAt = prefs.getLong(KEY_LAST_SENT_AT, 0L)
+        val now = System.currentTimeMillis()
+
+        if (!shouldSendAlert(previousSig, snapshot.signature, lastSentAt, now)) {
+            return@withContext false
+        }
+
+        val prefix = if (snapshot.isHealthy && previousSig.startsWith("ERR:")) {
+            "✅ تم حل المشكلة وعاد التطبيق للعمل طبيعياً:\n\n"
+        } else {
+            ""
+        }
+        val text = prefix + snapshot.reportArabic
+        var sentAny = false
+        for (bot in bots) {
+            if (notifyDestination(bot, text, transport)) sentAny = true
+        }
+        if (sentAny) {
+            prefs.edit()
+                .putString(KEY_LAST_SIGNATURE, snapshot.signature)
+                .putLong(KEY_LAST_SENT_AT, now)
+                .apply()
+        }
+        sentAny
+    }
+}

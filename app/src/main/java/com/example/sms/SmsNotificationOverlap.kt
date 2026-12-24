@@ -4,7 +4,7 @@ import java.util.Locale
 
 /** Time limits the search, but only an exact normalized sender/body pair can match. */
 internal object SmsNotificationOverlap {
-    const val WINDOW_MS = 30_000L
+    const val WINDOW_MS = 120_000L
     private val spaces = Regex("\\s+")
     private val bidi = Regex("[\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
     private val separators = setOf(':', '：', '\n')

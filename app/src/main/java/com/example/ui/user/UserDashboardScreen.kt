@@ -40,6 +40,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +93,7 @@ fun UserDashboardScreen(
     onConnectTelegram: (String?) -> Unit,
     onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
+    onSendHealthReportToBots: () -> Unit = {},
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
@@ -114,8 +116,9 @@ fun UserDashboardScreen(
     ) { onRefreshPermissions() }
     var logFilterIdx by remember { mutableIntStateOf(0) }
     var showAllLogs by remember { mutableStateOf(false) }
+    var activeSettingsPage by rememberSaveable { mutableStateOf(SettingsSubPage.HUB) }
 
-    if (state.adminSessionActive) {
+    if (state.adminSessionActive && activeSettingsPage == SettingsSubPage.HUB) {
         BackHandler { onReturnToAdmin() }
     }
 
@@ -125,6 +128,33 @@ fun UserDashboardScreen(
             snackbarHostState.showSnackbar(msg)
             onBannerShown()
         }
+    }
+
+    if (activeSettingsPage != SettingsSubPage.HUB) {
+        UserSettingsSubPageScreen(
+            page = activeSettingsPage,
+            state = state,
+            snackbarHostState = snackbarHostState,
+            onBack = { activeSettingsPage = SettingsSubPage.HUB },
+            onRefreshPermissions = onRefreshPermissions,
+            onLoadInstalledApps = onLoadInstalledApps,
+            onAnalyzeSection = onAnalyzeSection,
+            onSaveAndTestSmsRule = onSaveAndTestSmsRule,
+            onSetReceiveSubscriptionId = onSetReceiveSubscriptionId,
+            onSaveAndTestNotificationRule = onSaveAndTestNotificationRule,
+            onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
+            onSetChannelSelection = onSetChannelSelection,
+            onSetRetentionDays = onSetRetentionDays,
+            onDestinationCommand = onDestinationCommand,
+            onConnectTelegram = onConnectTelegram,
+            onConnectTelegramDirect = onConnectTelegramDirect,
+            onTestTelegram = onTestTelegram,
+            onSendHealthReportToBots = onSendHealthReportToBots,
+            onRunLiveSimTest = onRunLiveSimTest,
+            onDismissDiagnostic = onDismissSettingsDiagnostic,
+            onEndSession = onEndSession
+        )
+        return
     }
 
     Scaffold(
@@ -322,25 +352,23 @@ fun UserDashboardScreen(
                         )
                     }
 
-                    userSettingsSections(
-                        state = state,
-                        onRefreshPermissions = onRefreshPermissions,
-                        onLoadInstalledApps = onLoadInstalledApps,
-                        onAnalyzeSection = onAnalyzeSection,
-                        onSaveAndTestSmsRule = onSaveAndTestSmsRule,
-                        onSetReceiveSubscriptionId = onSetReceiveSubscriptionId,
-                        onSaveAndTestNotificationRule = onSaveAndTestNotificationRule,
-                        onSaveTargetPhoneAndSim = onSaveTargetPhoneAndSim,
-                        onSetChannelSelection = onSetChannelSelection,
-                        onSetRetentionDays = onSetRetentionDays,
-                        onDestinationCommand = onDestinationCommand,
-                        onConnectTelegram = onConnectTelegram,
-                        onConnectTelegramDirect = onConnectTelegramDirect,
-                        onTestTelegram = onTestTelegram,
-                        onRunLiveSimTest = onRunLiveSimTest,
-                        onDismissDiagnostic = onDismissSettingsDiagnostic,
-                        onEndSession = onEndSession
-                    )
+                    val diag = state.settingsDiagnostic
+                    if (diag != null) {
+                        item(key = "dashboard_diag") {
+                            SettingsDiagnosticBanner(
+                                diagnostic = diag,
+                                onDismiss = onDismissSettingsDiagnostic,
+                                onRefreshPermissions = onRefreshPermissions
+                            )
+                        }
+                    }
+
+                    item(key = "settings_hub") {
+                        SettingsHubCard(
+                            state = state,
+                            onOpenPage = { activeSettingsPage = it }
+                        )
+                    }
 
                     item(key = "not_delivered") {
                         UserNotDeliveredCard(

@@ -20,7 +20,8 @@ class MoneyBotPoller(
     private val state: TelegramBotStateStore,
     private val totalsReply: suspend (direction: VfCashParser.Direction) -> String,
     private val resetBaseline: suspend (direction: VfCashParser.Direction) -> Unit,
-    private val nowMs: () -> Long = { System.currentTimeMillis() }
+    private val nowMs: () -> Long = { System.currentTimeMillis() },
+    private val statusReply: suspend () -> String = { "التطبيق يعمل." }
 ) {
 
     /**
@@ -50,8 +51,19 @@ class MoneyBotPoller(
         state.saveOffset(destination.token, batch.nextOffset)
         var handled = 0
         for (update in batch.updates) {
+            val quickAction = MoneyBotRouter.route(update.text, null, nowMs())
+            if (quickAction == MoneyBotRouter.Action.ShowStatus) {
+                transport.sendMessage(
+                    destination.token,
+                    update.chatId,
+                    statusReply(),
+                    isOwnerChat(destination.token, update.chatId)
+                )
+                handled++
+                continue
+            }
             if (!isOwnerChat(destination.token, update.chatId)) {
-                if (MoneyBotRouter.route(update.text, null, nowMs()) != MoneyBotRouter.Action.Ignored) {
+                if (quickAction != MoneyBotRouter.Action.Ignored) {
                     transport.sendMessage(destination.token, update.chatId, REFUSAL, false)
                     handled++
                 }
@@ -96,6 +108,8 @@ class MoneyBotPoller(
                     )
                     handled++
                 }
+
+                MoneyBotRouter.Action.ShowStatus -> Unit
 
                 MoneyBotRouter.Action.Cancelled -> {
                     state.clearPendingReset(destination.token, update.chatId, update.senderId)

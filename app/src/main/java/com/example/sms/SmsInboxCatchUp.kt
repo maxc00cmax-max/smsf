@@ -13,26 +13,62 @@ import kotlinx.coroutines.sync.withLock
 object SmsInboxCatchUp {
 
     private const val MAX_ROWS = 200
-    private const val COLUMN_SUBSCRIPTION_ID = "sub_id"
+    private val SIM_COLUMN_CANDIDATES = arrayOf("sub_id", "sim_id", "subscription_id")
+    private const val FRESH_HINT_WINDOW_MS = 15_000L
     private val scanMutex = Mutex()
+    @Volatile private var resolvedSimColumn: String? = null
+    @Volatile private var simColumnProbed = false
 
     private data class InboxRow(val date: Long, val id: Long, val message: InboundQueueWriter.InboundMessage)
+
+    /**
+     * Anchors the inbox watermark to the actual latest row currently stored in content://sms/inbox
+     * rather than wall-clock time + Long.MAX_VALUE, preventing skips when an SMS lands right as
+     * forwarding starts or carries a carrier timestamp slightly behind local time.
+     */
+    fun anchorToLatestInboxRow(
+        context: Context,
+        securityRepo: SecurityRepository,
+        nowMs: Long = System.currentTimeMillis()
+    ) {
+        if (!PermissionsHelper.hasSmsReadPermission(context)) {
+            securityRepo.saveInboxPosition(nowMs - 5_000L, 0L)
+            return
+        }
+        val latest = runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf("_id", Telephony.Sms.DATE),
+                null,
+                null,
+                "${Telephony.Sms.DATE} DESC, _id DESC"
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getLong(1) to cursor.getLong(0) else null
+            }
+        }.getOrNull()
+        if (latest != null) {
+            securityRepo.saveInboxPosition(latest.first, latest.second)
+        } else {
+            securityRepo.saveInboxPosition(nowMs - 5_000L, 0L)
+        }
+    }
 
     suspend fun run(
         context: Context,
         securityRepo: SecurityRepository,
         config: ForwardingConfig,
         database: AppDatabase,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        hintSubId: Int = -1
     ): Int = scanMutex.withLock {
         if (!PermissionsHelper.hasSmsReadPermission(context)) return@withLock 0
         var date = securityRepo.inboxWatermarkMs()
         var id = securityRepo.inboxWatermarkId()
         if (date <= 0L) {
-            securityRepo.saveInboxPosition(nowMs, Long.MAX_VALUE)
+            anchorToLatestInboxRow(context, securityRepo, nowMs)
             return@withLock 0
         }
-        val rows = readSince(context, date, id) ?: return@withLock 0
+        val rows = readSince(context, date, id, nowMs, hintSubId) ?: return@withLock 0
         if (rows.isEmpty()) return@withLock 0
         val written = database.withTransaction {
             InboundQueueWriter.write(
@@ -58,54 +94,117 @@ object SmsInboxCatchUp {
         body: String
     ): List<String> {
         if (!PermissionsHelper.hasSmsReadPermission(context)) return emptyList()
-        return context.contentResolver.query(
-            Telephony.Sms.Inbox.CONTENT_URI,
-            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, COLUMN_SUBSCRIPTION_ID),
-            "${Telephony.Sms.DATE} BETWEEN ? AND ?",
-            arrayOf((notificationAtMs - SmsNotificationOverlap.WINDOW_MS).toString(),
-                (notificationAtMs + SmsNotificationOverlap.WINDOW_MS).toString()),
-            "${Telephony.Sms.DATE} DESC, _id DESC"
-        )?.use { cursor ->
-            buildList {
-                var seen = 0
-                while (seen++ < MAX_ROWS && cursor.moveToNext()) {
-                    if (SmsNotificationOverlap.matches(cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), title, body)) {
-                        val subscriptionId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
-                        add(providerIdentity(cursor.getLong(3), cursor.getLong(0), subscriptionId))
+        val simCol = detectSimColumn(context)
+        val projection = if (simCol != null) {
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, simCol)
+        } else {
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
+        }
+        return runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                projection,
+                "${Telephony.Sms.DATE} BETWEEN ? AND ?",
+                arrayOf(
+                    (notificationAtMs - SmsNotificationOverlap.WINDOW_MS).toString(),
+                    (notificationAtMs + SmsNotificationOverlap.WINDOW_MS).toString()
+                ),
+                "${Telephony.Sms.DATE} DESC, _id DESC"
+            )?.use { cursor ->
+                buildList {
+                    var seen = 0
+                    while (seen++ < MAX_ROWS && cursor.moveToNext()) {
+                        if (SmsNotificationOverlap.matches(cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), title, body)) {
+                            val rowId = cursor.getLong(0)
+                            val rowDate = cursor.getLong(3)
+                            add(providerIdentity(rowDate, rowId))
+                            if (simCol != null) {
+                                val subscriptionId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
+                                // Keep compatibility with rows stored before identity dropped mutable subId
+                                add(legacyProviderIdentity(rowDate, rowId, subscriptionId))
+                            }
+                        }
                     }
                 }
-            }
-        }.orEmpty()
+            }.orEmpty()
+        }.getOrDefault(emptyList())
     }
 
-    private fun providerIdentity(date: Long, id: Long, subscriptionId: Int): String = "inbox:$date:$id:$subscriptionId"
+    private fun providerIdentity(date: Long, id: Long): String = "inbox:$date:$id"
 
-    private fun readSince(context: Context, date: Long, id: Long): List<InboxRow>? =
-        context.contentResolver.query(
-            Telephony.Sms.Inbox.CONTENT_URI,
-            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, COLUMN_SUBSCRIPTION_ID),
-            "(${Telephony.Sms.DATE} > ? OR (${Telephony.Sms.DATE} = ? AND _id > ?))",
-            arrayOf(date.toString(), date.toString(), id.toString()),
-            "${Telephony.Sms.DATE} ASC, _id ASC"
-        )?.use { cursor ->
-            val rows = mutableListOf<InboxRow>()
-            while (rows.size < MAX_ROWS && cursor.moveToNext()) {
-                val rowId = cursor.getLong(0)
-                val rowDate = cursor.getLong(3)
-                val subId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
-                rows += InboxRow(
-                    date = rowDate,
-                    id = rowId,
-                    message = InboundQueueWriter.InboundMessage(
-                        sender = cursor.getString(1).orEmpty(),
-                        body = cursor.getString(2).orEmpty(),
-                        sourceSubscriptionId = subId,
-                        providerIdentity = providerIdentity(rowDate, rowId, subId)
-                    )
-                )
+    private fun legacyProviderIdentity(date: Long, id: Long, subscriptionId: Int): String =
+        "inbox:$date:$id:$subscriptionId"
+
+    private fun detectSimColumn(context: Context): String? {
+        if (simColumnProbed) return resolvedSimColumn
+        synchronized(this) {
+            if (simColumnProbed) return resolvedSimColumn
+            for (candidate in SIM_COLUMN_CANDIDATES) {
+                val ok = runCatching {
+                    context.contentResolver.query(
+                        Telephony.Sms.Inbox.CONTENT_URI,
+                        arrayOf("_id", candidate),
+                        "1=0",
+                        null,
+                        null
+                    )?.use { true } ?: false
+                }.getOrDefault(false)
+                if (ok) {
+                    resolvedSimColumn = candidate
+                    break
+                }
             }
-            rows
+            simColumnProbed = true
+            return resolvedSimColumn
         }
+    }
+
+    private fun readSince(
+        context: Context,
+        date: Long,
+        id: Long,
+        nowMs: Long,
+        hintSubId: Int
+    ): List<InboxRow>? {
+        val simCol = detectSimColumn(context)
+        val projection = if (simCol != null) {
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE, simCol)
+        } else {
+            arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
+        }
+        return runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                projection,
+                "(${Telephony.Sms.DATE} > ? OR (${Telephony.Sms.DATE} = ? AND _id > ?))",
+                arrayOf(date.toString(), date.toString(), id.toString()),
+                "${Telephony.Sms.DATE} ASC, _id ASC"
+            )?.use { cursor ->
+                val rows = mutableListOf<InboxRow>()
+                while (rows.size < MAX_ROWS && cursor.moveToNext()) {
+                    val rowId = cursor.getLong(0)
+                    val rowDate = cursor.getLong(3)
+                    val providerSubId = if (simCol != null && !cursor.isNull(4)) cursor.getInt(4) else -1
+                    val effectiveSubId = when {
+                        providerSubId >= 0 -> providerSubId
+                        hintSubId >= 0 && rowDate >= nowMs - FRESH_HINT_WINDOW_MS -> hintSubId
+                        else -> -1
+                    }
+                    rows += InboxRow(
+                        date = rowDate,
+                        id = rowId,
+                        message = InboundQueueWriter.InboundMessage(
+                            sender = cursor.getString(1).orEmpty(),
+                            body = cursor.getString(2).orEmpty(),
+                            sourceSubscriptionId = effectiveSubId,
+                            providerIdentity = providerIdentity(rowDate, rowId)
+                        )
+                    )
+                }
+                rows
+            }
+        }.getOrNull()
+    }
 }
 
 /**

@@ -316,7 +316,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         viewModelScope.launch {
-            NotificationCaptureLog.warm(app)
+            withContext(Dispatchers.IO) { NotificationCaptureLog.warm(app) }
             NotificationCaptureLog.entries.collectLatest { decisions ->
                 _uiState.update { it.copy(captureLog = decisions) }
             }
@@ -1171,31 +1171,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private data class ToggleResult(
+        val persisted: ForwardingConfig,
+        val perms: com.example.sms.PermissionsSnapshot,
+        val audit: com.example.security.SecurityAuditReport,
+        val previouslyEnabled: Boolean
+    )
+
     fun toggleForwardingService(enable: Boolean) {
         viewModelScope.launch {
-            val (persisted, perms, audit) = withContext(Dispatchers.IO) {
+            val result = withContext(Dispatchers.IO) {
                 val curCfg = securityRepo.getForwardingConfig()
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val curAudit = securityRepo.runSecurityAudit()
                 val allowed = PermissionGatePolicy.allowsForwarding(curCfg, curPerms)
 
                 if (enable && (curAudit.hasCriticalThreat || !curCfg.isReadyToForward || !allowed)) {
-                    Triple(curCfg, curPerms, curAudit)
+                    ToggleResult(curCfg, curPerms, curAudit, curCfg.isForwardingEnabled)
                 } else {
                     if (enable && (!curCfg.isForwardingEnabled || securityRepo.inboxWatermarkMs() <= 0L)) {
-                        securityRepo.saveInboxPosition(System.currentTimeMillis(), Long.MAX_VALUE)
+                        com.example.sms.SmsInboxCatchUp.anchorToLatestInboxRow(app, securityRepo, System.currentTimeMillis())
                     }
                     val updated = curCfg.copy(isForwardingEnabled = enable)
                     securityRepo.saveForwardingConfig(updated)
-                    Triple(securityRepo.getForwardingConfig(), curPerms, curAudit)
+                    ToggleResult(securityRepo.getForwardingConfig(), curPerms, curAudit, curCfg.isForwardingEnabled)
                 }
             }
+            val persisted = result.persisted
+            val perms = result.perms
+            val audit = result.audit
+            val previouslyEnabled = result.previouslyEnabled
             if (persisted.isForwardingEnabled && enable && !audit.hasCriticalThreat) {
                 SmsForwardService.startOrKick(app)
                 SmsWatchdogJobService.schedule(app)
             } else if (!enable || !persisted.isForwardingEnabled) {
                 SmsForwardService.stop(app)
                 SmsWatchdogJobService.cancel(app)
+            }
+            if (previouslyEnabled != persisted.isForwardingEnabled) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    com.example.sms.AppHealthReporter.notifyAllEnabledBots(
+                        app,
+                        com.example.sms.AppHealthReporter.buildServiceStateMessage(persisted.isForwardingEnabled)
+                    )
+                }
             }
             val diagnostic = if (enable && audit.hasCriticalThreat) {
                 val reasons = buildList {
@@ -1374,23 +1393,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         when (command) {
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
+                val existing = withContext(Dispatchers.IO) {
+                    securityRepo.destinationStore.load().firstOrNull { it.id == command.id }
+                }
+                if (!command.enabled && existing != null && existing.enabled && existing.kind == DestinationKind.TELEGRAM) {
+                    withContext(Dispatchers.IO) {
+                        com.example.sms.AppHealthReporter.notifyDestination(
+                            existing,
+                            com.example.sms.AppHealthReporter.buildDisconnectMessage(existing.displayLabel())
+                        )
+                    }
+                }
                 withContext(Dispatchers.IO) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.setEnabled(command.id, command.enabled)
                         if (!command.enabled) failUnsentForDestination(command.id)
                     }
                 }
-                refreshAfterDestinationChange()
+                if (command.enabled && existing != null && !existing.enabled && existing.kind == DestinationKind.TELEGRAM) {
+                    launch(Dispatchers.IO) {
+                        com.example.sms.AppHealthReporter.notifyDestination(
+                            existing.copy(enabled = true),
+                            com.example.sms.AppHealthReporter.buildReconnectMessage(existing.displayLabel())
+                        )
+                    }
+                }
+                refreshAfterDestinationChange(
+                    if (command.enabled) "تم تفعيل الوجهة وإرسال إشعار إعادة الاتصال"
+                    else "تم فصل الوجهة وإرسال رسالة الفصل الأخيرة"
+                )
             }
 
             is DestinationCommand.Remove -> viewModelScope.launch {
+                val existing = withContext(Dispatchers.IO) {
+                    securityRepo.destinationStore.load().firstOrNull { it.id == command.id }
+                }
+                if (existing != null && existing.kind == DestinationKind.TELEGRAM) {
+                    withContext(Dispatchers.IO) {
+                        com.example.sms.AppHealthReporter.notifyDestination(
+                            existing,
+                            com.example.sms.AppHealthReporter.buildDisconnectMessage(existing.displayLabel())
+                        )
+                    }
+                }
                 withContext(Dispatchers.IO) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.remove(command.id)
                         failUnsentForDestination(command.id)
                     }
                 }
-                refreshAfterDestinationChange("تم حذف الوجهة")
+                refreshAfterDestinationChange("تم حذف الوجهة وإرسال إشعار الفصل")
+            }
+
+            is DestinationCommand.UpdateRouting -> viewModelScope.launch {
+                withContext(Dispatchers.IO) {
+                    SmsDispatcher.withDestinationMutation {
+                        securityRepo.destinationStore.upsert(command.destination)
+                    }
+                }
+                refreshAfterDestinationChange("تم حفظ إعدادات توجيه البوت بنجاح")
             }
 
             is DestinationCommand.ApproveMoneyChat -> viewModelScope.launch {
@@ -1488,8 +1549,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun sendHealthReportToBotsNow() {
+        viewModelScope.launch {
+            _uiState.update { it.copy(statusBannerMessage = "جاري فحص حالة التطبيق وإرسالها للبوتات...") }
+            val sent = withContext(Dispatchers.IO) {
+                val report = com.example.sms.AppHealthReporter.buildLiveReport(app)
+                com.example.sms.AppHealthReporter.notifyAllEnabledBots(app, report)
+            }
+            _uiState.update {
+                it.copy(
+                    statusBannerMessage = if (sent > 0) {
+                        "تم إرسال تقرير حالة التطبيق إلى $sent بوت بنجاح."
+                    } else {
+                        "لم يُرسل التقرير — تأكد من تفعيل بوت تليجرام واحد على الأقل وتوفر الإنترنت."
+                    }
+                )
+            }
+        }
+    }
+
     private suspend fun refreshAfterDestinationChange(message: String? = null) {
         val refreshed = withContext(Dispatchers.IO) {
+            securityRepo.refreshNotificationCapturePolicy()
             val current = securityRepo.getForwardingConfig()
             if (!current.isDestinationReady && current.isForwardingEnabled) {
                 val safe = current.copy(isForwardingEnabled = false)
@@ -1508,7 +1589,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 telegramConnected = refreshed.destinations.any { d ->
                     d.kind == DestinationKind.TELEGRAM && d.isComplete
                 },
-                telegramStatusMessage = message ?: it.telegramStatusMessage
+                telegramStatusMessage = message ?: it.telegramStatusMessage,
+                statusBannerMessage = message ?: it.statusBannerMessage
             )
         }
     }

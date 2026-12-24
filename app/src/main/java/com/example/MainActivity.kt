@@ -110,6 +110,7 @@ class MainActivity : ComponentActivity() {
                         onConnectTelegram = viewModel::connectTelegram,
                         onConnectTelegramDirect = viewModel::connectTelegramDirect,
                         onTestTelegram = viewModel::testTelegramChannelNow,
+                        onSendHealthReportToBots = viewModel::sendHealthReportToBotsNow,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,
                         onDismissUrgentAlert = viewModel::dismissUrgentAlert,

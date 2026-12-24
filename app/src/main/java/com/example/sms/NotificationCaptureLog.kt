@@ -26,25 +26,45 @@ object NotificationCaptureLog {
 
     @Volatile
     private var warmed = false
+    private val warmLock = Any()
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     /** Loads what was persisted, once. Safe to call from any thread, on any screen. */
     fun warm(context: Context) {
         if (warmed) return
-        warmed = true
-        val raw = prefs(context).getString(KEY_ENTRIES, null).orEmpty()
-        _entries.value = decode(raw)
+        synchronized(warmLock) {
+            if (warmed) return
+            val raw = prefs(context).getString(KEY_ENTRIES, null).orEmpty()
+            _entries.value = decode(raw)
+            warmed = true
+        }
     }
 
     fun record(context: Context, decision: CaptureDecision) {
         warm(context)
-        val updated = prepend(_entries.value, decision)
-        _entries.value = updated
-        prefs(context).edit().putString(KEY_ENTRIES, encode(updated)).apply()
+        val updated = synchronized(warmLock) {
+            val next = prepend(_entries.value, decision)
+            _entries.value = next
+            next
+        }
+        val appCtx = context.applicationContext
+        persistExecutor.execute {
+            runCatching {
+                prefs(appCtx).edit().putString(KEY_ENTRIES, encode(updated)).apply()
+            }
+        }
     }
 
     fun clear(context: Context) {
-        _entries.value = emptyList()
-        prefs(context).edit().remove(KEY_ENTRIES).apply()
+        synchronized(warmLock) {
+            _entries.value = emptyList()
+        }
+        val appCtx = context.applicationContext
+        persistExecutor.execute {
+            runCatching {
+                prefs(appCtx).edit().remove(KEY_ENTRIES).apply()
+            }
+        }
     }
 
     private fun prefs(context: Context) =

@@ -78,6 +78,8 @@ class DispatchDestinationStore(private val vault: VaultStore) {
     internal fun encode(destinations: List<DispatchDestination>): String {
         val array = JSONArray()
         for (destination in destinations) {
+            val pkgsArray = JSONArray()
+            destination.notificationPackageFilter.forEach { pkgsArray.put(it) }
             array.put(
                 JSONObject()
                     .put("id", destination.id)
@@ -88,6 +90,13 @@ class DispatchDestinationStore(private val vault: VaultStore) {
                     .put("botToken", destination.botToken)
                     .put("chatId", destination.chatId)
                     .put("chatTitle", destination.chatTitle)
+                    .put("acceptSms", destination.acceptSms)
+                    .put("smsSectionFilter", destination.smsSectionFilter)
+                    .put("smsMatchMode", destination.smsMatchMode?.name.orEmpty())
+                    .put("smsReceiveSubId", destination.smsReceiveSubId)
+                    .put("acceptNotifications", destination.acceptNotifications)
+                    .put("notifPkgFilter", pkgsArray)
+                    .put("notifPatternFilter", destination.notificationPatternFilter)
             )
         }
         return array.toString()
@@ -100,6 +109,17 @@ class DispatchDestinationStore(private val vault: VaultStore) {
             val item = array.optJSONObject(i) ?: continue
             val id = item.optString("id")
             if (id.isBlank()) continue
+            val rawMatchMode = item.optString("smsMatchMode")
+            val parsedMatchMode = SectionMatchMode.entries.firstOrNull { it.name == rawMatchMode }
+            val pkgsJson = item.optJSONArray("notifPkgFilter")
+            val pkgSet = buildSet {
+                if (pkgsJson != null) {
+                    for (j in 0 until pkgsJson.length()) {
+                        val pkg = pkgsJson.optString(j).trim()
+                        if (pkg.isNotEmpty()) add(pkg)
+                    }
+                }
+            }
             result += DispatchDestination(
                 id = id,
                 kind = DestinationKind.fromName(item.optString("kind")),
@@ -108,7 +128,14 @@ class DispatchDestinationStore(private val vault: VaultStore) {
                 phone = item.optString("phone"),
                 botToken = item.optString("botToken"),
                 chatId = item.optString("chatId"),
-                chatTitle = item.optString("chatTitle")
+                chatTitle = item.optString("chatTitle"),
+                acceptSms = item.optBoolean("acceptSms", true),
+                smsSectionFilter = item.optString("smsSectionFilter"),
+                smsMatchMode = parsedMatchMode,
+                smsReceiveSubId = item.optInt("smsReceiveSubId", DispatchDestination.INHERIT_RECEIVE_SIM),
+                acceptNotifications = item.optBoolean("acceptNotifications", true),
+                notificationPackageFilter = pkgSet,
+                notificationPatternFilter = item.optString("notifPatternFilter")
             )
         }
         return result

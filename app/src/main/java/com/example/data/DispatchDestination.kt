@@ -33,13 +33,71 @@ data class DispatchDestination(
     /** Telegram only. Held in the encrypted vault, never in the queue database. */
     val botToken: String = "",
     val chatId: String = "",
-    val chatTitle: String = ""
+    val chatTitle: String = "",
+    /** Independent per-bot routing rules (defaults inherit global app rules). */
+    val acceptSms: Boolean = true,
+    val smsSectionFilter: String = "",
+    val smsMatchMode: SectionMatchMode? = null,
+    /** -2 = inherit global receiveSubscriptionId; -1 = all SIMs; >= 0 = strict SIM only. */
+    val smsReceiveSubId: Int = INHERIT_RECEIVE_SIM,
+    val acceptNotifications: Boolean = true,
+    /** Empty = inherit global notification app selection; non-empty = ONLY these packages. */
+    val notificationPackageFilter: Set<String> = emptySet(),
+    /** Optional per-bot keyword filter for notifications. */
+    val notificationPatternFilter: String = ""
 ) {
     val isComplete: Boolean
         get() = when (kind) {
             DestinationKind.SMS -> phone.count { it.isDigit() } in 8..16
             DestinationKind.TELEGRAM -> botToken.isNotBlank() && chatId.isNotBlank()
         }
+
+    fun hasCustomRouting(): Boolean =
+        !acceptSms ||
+            smsSectionFilter.isNotBlank() ||
+            smsMatchMode != null ||
+            smsReceiveSubId != INHERIT_RECEIVE_SIM ||
+            !acceptNotifications ||
+            notificationPackageFilter.isNotEmpty() ||
+            notificationPatternFilter.isNotBlank()
+
+    fun hasCustomSmsRouting(): Boolean =
+        !acceptSms ||
+            smsSectionFilter.isNotBlank() ||
+            smsMatchMode != null ||
+            smsReceiveSubId != INHERIT_RECEIVE_SIM
+
+    fun hasCustomNotificationRouting(): Boolean =
+        !acceptNotifications ||
+            notificationPackageFilter.isNotEmpty() ||
+            notificationPatternFilter.isNotBlank()
+
+    /** Compact Arabic description of this destination's own routing rule. */
+    fun routingSummaryArabic(): String {
+        if (!hasCustomRouting()) return "يرث الإعدادات العامة"
+        val parts = mutableListOf<String>()
+        if (!acceptSms) {
+            parts += "SMS: متوقف"
+        } else if (smsSectionFilter.isNotBlank()) {
+            parts += "SMS: $smsSectionFilter"
+        } else if (smsReceiveSubId >= 0) {
+            parts += "SMS: شريحة مخصصة"
+        } else if (smsReceiveSubId == -1) {
+            parts += "SMS: كل الشرائح"
+        } else {
+            parts += "SMS: عام"
+        }
+        if (!acceptNotifications) {
+            parts += "إشعارات: متوقفة"
+        } else if (notificationPackageFilter.isNotEmpty()) {
+            parts += "إشعارات: ${notificationPackageFilter.size} تطبيق فقط"
+        } else if (notificationPatternFilter.isNotBlank()) {
+            parts += "إشعارات: فلتر مخصص"
+        } else {
+            parts += "إشعارات: عام"
+        }
+        return parts.joinToString(" • ")
+    }
 
     /** The line the log and the settings card show for this destination. */
     fun displayLabel(): String {
@@ -61,6 +119,9 @@ data class DispatchDestination(
     }
 
     companion object {
+        /** Sentinel meaning inherit the global receiveSubscriptionId setting. */
+        const val INHERIT_RECEIVE_SIM = -2
+
         /** The id the SMS number gets, so a message never fans out to two SMS rows. */
         const val SMS_ID = "sms"
 

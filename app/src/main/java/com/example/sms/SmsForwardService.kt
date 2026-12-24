@@ -7,12 +7,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.database.ContentObserver
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.provider.Telephony
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.HisnApplication
@@ -49,10 +54,14 @@ class SmsForwardService : Service() {
     private var moneyBotJob: Job? = null
     private var retryLoopJob: Job? = null
     private var networkWakeJob: Job? = null
+    private var smsObserverJob: Job? = null
+    private var smsObserver: ContentObserver? = null
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPruneAtMs = 0L
     private var lastInboxCatchUpAtMs = 0L
+    private var lastHealthCheckAtMs = 0L
+    @Volatile private var lastNotifiedText: String? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -65,6 +74,7 @@ class SmsForwardService : Service() {
             startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
         }
         FrameworkCallbackGuard.guard { registerNetworkCallback() }
+        FrameworkCallbackGuard.guard { registerSmsInboxObserver() }
         FrameworkCallbackGuard.guard { startRetryMonitorLoop() }
         FrameworkCallbackGuard.guard { startMoneyBotLoop() }
     }
@@ -84,6 +94,7 @@ class SmsForwardService : Service() {
                 val config = app.securityRepository.getForwardingConfig()
                 val license = app.securityRepository.evaluateActiveLicense()
                 if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
+                    registerSmsInboxObserver()
                     runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
                 }
                 refreshNotificationAsync()
@@ -133,6 +144,67 @@ class SmsForwardService : Service() {
         connectivityManager = null
     }
 
+    /**
+     * Watches the SMS provider directly so messages arriving while the default SMS app is open in
+     * foreground (where Android suppresses shade notifications and may mark rows read immediately)
+     * are still captured within a fraction of a second, deduplicated by the same inbox identity.
+     */
+    private fun registerSmsInboxObserver() {
+        if (smsObserver != null) return
+        if (!PermissionsHelper.hasSmsReadPermission(this)) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                onChange(selfChange, null)
+            }
+
+            override fun onChange(selfChange: Boolean, uri: Uri?) {
+                scheduleSmsInboxScan()
+            }
+        }
+        contentResolver.registerContentObserver(Telephony.Sms.CONTENT_URI, true, observer)
+        smsObserver = observer
+    }
+
+    private fun unregisterSmsInboxObserver() {
+        val observer = smsObserver ?: return
+        runCatching { contentResolver.unregisterContentObserver(observer) }
+        smsObserver = null
+    }
+
+    private fun scheduleSmsInboxScan() {
+        smsObserverJob?.cancel()
+        smsObserverJob = serviceScope.launch {
+            delay(SMS_OBSERVER_DEBOUNCE_MS)
+            FrameworkCallbackGuard.guard {
+                val app = applicationContext as? HisnApplication ?: return@guard
+                if (!PermissionsHelper.hasSmsReadPermission(this@SmsForwardService)) return@guard
+                val repo = app.securityRepository
+                val config = repo.getForwardingConfig()
+                if (!config.isForwardingEnabled || !config.isSmsSourceReady || !config.isDestinationReady) {
+                    return@guard
+                }
+                val license = repo.evaluateActiveLicense()
+                if (license !is LicenseSessionState.ActiveUser) return@guard
+                if (repo.runSecurityAudit().hasCriticalThreat) return@guard
+
+                val now = System.currentTimeMillis()
+                val written = SmsInboxCatchUp.run(
+                    context = this@SmsForwardService,
+                    securityRepo = repo,
+                    config = config,
+                    database = app.database,
+                    nowMs = now
+                )
+                lastInboxCatchUpAtMs = now
+                if (written > 0) {
+                    ScreenWake.wake(this@SmsForwardService)
+                    drainWithWakeLock()
+                    refreshNotificationAsync()
+                }
+            }
+        }
+    }
+
     private fun scheduleNetworkFlush() {
         networkWakeJob?.cancel()
         networkWakeJob = serviceScope.launch {
@@ -167,7 +239,8 @@ class SmsForwardService : Service() {
                 transport = transport,
                 state = state,
                 totalsReply = { direction -> ledger.totalsReply(direction) },
-                resetBaseline = { direction -> ledger.resetBaseline(direction) }
+                resetBaseline = { direction -> ledger.resetBaseline(direction) },
+                statusReply = { AppHealthReporter.buildLiveReport(this@SmsForwardService) }
             )
             val pollers = MoneyBotPollers(
                 scope = moneyBotScope,
@@ -235,6 +308,10 @@ class SmsForwardService : Service() {
                 SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
                 pruneRetainedBodiesIfDue(config, now)
                 runInboxCatchUpIfDue(app, config, now)
+                if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
+                    lastHealthCheckAtMs = now
+                    runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                }
 
                 // No backend, or one we cannot reach inside the grace window: keep running, keep
                 // the queue intact, and let the notification say why nothing is going out.
@@ -357,6 +434,8 @@ class SmsForwardService : Service() {
                     destination
                 )
         }
+        if (text == lastNotifiedText) return
+        lastNotifiedText = text
         val mgr = getSystemService(NotificationManager::class.java)
         mgr?.notify(NOTIFICATION_ID, buildNotification(getString(R.string.service_notification_title), text))
     }
@@ -394,7 +473,9 @@ class SmsForwardService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterSmsInboxObserver()
         unregisterNetworkCallback()
+        smsObserverJob?.cancel()
         networkWakeJob?.cancel()
         retryLoopJob?.cancel()
         moneyBotJob?.cancel()
@@ -409,8 +490,10 @@ class SmsForwardService : Service() {
         private const val LOOP_INTERVAL_MS = 45_000L
         private const val IDLE_LOOP_INTERVAL_MS = 5L * 60L * 1000L
         private const val NETWORK_SETTLE_DELAY_MS = 1_200L
+        private const val SMS_OBSERVER_DEBOUNCE_MS = 350L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
         private const val INBOX_CATCH_UP_INTERVAL_MS = 5L * 60L * 1000L
+        private const val HEALTH_CHECK_INTERVAL_MS = 60_000L
         private const val MONEY_BOT_SYNC_MS = 30_000L
 
         /** Backs off to 5 minutes when the queue is empty (< 24 wakeups/hour) and runs at 45s when active. */
