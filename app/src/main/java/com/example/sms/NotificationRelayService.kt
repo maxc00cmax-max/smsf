@@ -6,6 +6,7 @@ import android.os.Build
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.room.withTransaction
 import com.example.HisnApplication
 import com.example.data.DestinationKind
 import com.example.data.DispatchStatus
@@ -110,18 +111,9 @@ class NotificationRelayService : NotificationListenerService() {
         }
     }
 
-    /** Big text, then text, then the text lines, then the sub text: whichever the app filled in. */
-    private fun extractBody(extras: android.os.Bundle?): String {
-        if (extras == null) return ""
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty().trim()
-        val plainText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty().trim()
-        val subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty().trim()
-        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-            ?.mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
-            ?.joinToString("\n")
-            .orEmpty()
-        return bigText.ifBlank { plainText }.ifBlank { textLines }.ifBlank { subText }
-    }
+    /** Big text, MessagingStyle messages, plain text, text lines, then sub text. */
+    private fun extractBody(extras: android.os.Bundle?): String =
+        NotificationMessageExtractor.extractBody(extras)
 
     /**
      * Everything after the text is in hand, off the listener thread. Every exit records why, so a
@@ -196,30 +188,32 @@ class NotificationRelayService : NotificationListenerService() {
             val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
             var enqueuedAny = false
             var repeatNotification = false
-            for (destination in targets) {
-                if (destination.id in mirroredFor) continue
-                if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) {
-                    repeatNotification = true
-                    continue
-                }
-                dispatchDao.insert(
-                    SmsDispatchEntity(
-                        originalSender = "إشعار: $appLabel",
-                        matchedSection = appLabel,
-                        messageBody = combined.take(1200),
-                        targetPhone = destination.phone,
-                        subscriptionId = -1,
-                        sendSubscriptionId = config.preferredSubscriptionId,
-                        dedupeHash = dedupeHash,
-                        destinationId = destination.id,
-                        destinationLabel = destination.displayLabel(),
-                        channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
-                        status = DispatchStatus.PENDING,
-                        createdAtMs = now,
-                        updatedAtMs = now
+            app.database.withTransaction {
+                for (destination in targets) {
+                    if (destination.id in mirroredFor) continue
+                    if (dispatchDao.countRecentWithHash(dedupeHash, destination.id, now - 30_000L) > 0) {
+                        repeatNotification = true
+                        continue
+                    }
+                    dispatchDao.insert(
+                        SmsDispatchEntity(
+                            originalSender = "إشعار: $appLabel",
+                            matchedSection = appLabel,
+                            messageBody = combined.take(NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
+                            targetPhone = destination.phone,
+                            subscriptionId = -1,
+                            sendSubscriptionId = config.preferredSubscriptionId,
+                            dedupeHash = dedupeHash,
+                            destinationId = destination.id,
+                            destinationLabel = destination.displayLabel(),
+                            channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
+                            status = DispatchStatus.PENDING,
+                            createdAtMs = now,
+                            updatedAtMs = now
+                        )
                     )
-                )
-                enqueuedAny = true
+                    enqueuedAny = true
+                }
             }
             if (!enqueuedAny) {
                 val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {

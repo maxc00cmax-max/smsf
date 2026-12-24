@@ -513,6 +513,8 @@ private fun CompactPermissionsCard(
                         CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_battery), perms.batteryOptimizationIgnored)
                         CompactPermChip(stringResource(R.string.perm_chip_auto_revoke), perms.autoRevokeWhitelisted)
+                        CompactPermChip(stringResource(R.string.perm_chip_unrestricted_bg), perms.backgroundUnrestricted)
+                        CompactPermChip(stringResource(R.string.perm_chip_bg_data), perms.backgroundDataAllowed)
                     }
 
                     if (missingRuntime.isNotEmpty()) {
@@ -598,6 +600,57 @@ private fun CompactPermissionsCard(
                                         color = AmberAccent,
                                         style = MaterialTheme.typography.labelMedium,
                                         maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!perms.backgroundUnrestricted || !perms.backgroundDataAllowed) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!perms.backgroundUnrestricted) {
+                                OutlinedButton(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context))
+                                        }
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("unrestricted_bg_button")
+                                ) {
+                                    Text(
+                                        stringResource(R.string.perm_chip_unrestricted_bg),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!perms.backgroundDataAllowed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        val intent = BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        val ok = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+                                        if (!ok) runCatching { context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context)) }
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("bg_data_whitelist_button")
+                                ) {
+                                    Text(
+                                        stringResource(R.string.perm_chip_bg_data),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }

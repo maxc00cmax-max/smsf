@@ -139,4 +139,32 @@ class SmsQueueReliabilityTest {
         val actionable = dao.getActionableBatch(now + 24L * 60L * 60L * 1000L)
         assertTrue("a message the carrier took must never be resent", actionable.isEmpty())
     }
+
+    @Test
+    fun returningInternetWakesOnlyDeferredRowsAndNeverTouchesUnconfirmedOrSending() = runBlocking {
+        val db = database("queue-network-wake.db")
+        val dao = db.smsDispatchDao()
+        val now = 1_700_000_000_000L
+
+        val deferredId = dao.insert(row("offline-tg", DispatchStatus.DEFERRED, createdAtMs = now))
+        dao.deferUntil(deferredId, DispatchStatus.DEFERRED, now + 60_000L, "لا يوجد إنترنت", now)
+
+        val retryId = dao.insert(row("retry-sms", DispatchStatus.RETRY_SCHEDULED, createdAtMs = now))
+        dao.scheduleRetry(retryId, DispatchStatus.RETRY_SCHEDULED, 1, now + 120_000L, "فشل", now)
+
+        val unconfirmedId = dao.insert(row("unconfirmed", DispatchStatus.SENT_UNCONFIRMED, createdAtMs = now))
+        val sendingId = dao.insert(row("sending", DispatchStatus.SENDING, createdAtMs = now))
+
+        val woken = dao.wakeDeferredForNetwork(now + 2_000L)
+        assertEquals(1, woken)
+
+        assertEquals(0L, dao.getById(deferredId)?.nextRetryAtMs)
+        assertEquals(DispatchStatus.DEFERRED, dao.getById(deferredId)?.status)
+        assertEquals(now + 120_000L, dao.getById(retryId)?.nextRetryAtMs)
+        assertEquals(DispatchStatus.SENT_UNCONFIRMED, dao.getById(unconfirmedId)?.status)
+        assertEquals(DispatchStatus.SENDING, dao.getById(sendingId)?.status)
+
+        val actionable = dao.getActionableBatch(now + 2_000L)
+        assertEquals(listOf(deferredId), actionable.map { it.id })
+    }
 }

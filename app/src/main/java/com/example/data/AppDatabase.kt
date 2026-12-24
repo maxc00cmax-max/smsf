@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         MoneyMovementEntity::class,
         MoneyBaselineEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -146,9 +146,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * Adds composite indices for 50k-row queue scans, per-destination dedupe, and ordering,
+         * then runs ANALYZE so SQLite picks the right query plan immediately on upgrade.
+         */
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_dispatches_status_createdAtMs` " +
+                        "ON `sms_dispatches` (`status`, `createdAtMs`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_dispatches_dedupeHash_destinationId_status` " +
+                        "ON `sms_dispatches` (`dedupeHash`, `destinationId`, `status`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_sms_dispatches_destinationId_channel_status_createdAtMs` " +
+                        "ON `sms_dispatches` (`destinationId`, `channel`, `status`, `createdAtMs`)"
+                )
+                db.execSQL("ANALYZE")
+            }
+        }
+
         /** Every migration, in order. Exposed so the instrumented tests can prove an upgrade. */
         val migrations: Array<Migration>
-            get() = arrayOf(MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+            get() = arrayOf(
+                MIGRATION_3_4,
+                MIGRATION_4_5,
+                MIGRATION_5_6,
+                MIGRATION_6_7,
+                MIGRATION_7_8,
+                MIGRATION_8_9,
+                MIGRATION_9_10
+            )
 
         fun getInstance(context: Context): AppDatabase {
             return instance ?: synchronized(this) {
@@ -157,6 +187,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hisn_sms_vault.db"
                 )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addMigrations(*migrations)
                     // Only the pre-release schemas may be dropped. A destructive fallback for every
                     // version meant that adding a column later would silently wipe the shop's

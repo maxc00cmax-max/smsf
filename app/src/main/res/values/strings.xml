@@ -37,6 +37,7 @@
     <string name="gate_no_dialog_hint">لم تظهر نافذة الطلب؟ افتح إعدادات التطبيق</string>
     <string name="gate_granted">ممنوحة</string>
     <string name="gate_grant_action">منح</string>
+    <string name="gate_oem_hint">اختياري لضمان العمل 24/7 على %1$s</string>
     <string name="action_close">إغلاق</string>
     <string name="action_retry">إعادة الإرسال</string>
     <string name="action_retry_short">إعادة</string>
@@ -87,6 +88,8 @@
     <string name="perm_chip_notification_access">الستارة</string>
     <string name="perm_chip_battery">البطارية</string>
     <string name="perm_chip_auto_revoke">منع السحب</string>
+    <string name="perm_chip_unrestricted_bg">خلفية غير مقيدة</string>
+    <string name="perm_chip_bg_data">بيانات الخلفية</string>
     <string name="settings_grant_phone_permissions">منح صلاحيات الهاتف و SMS</string>
     <string name="settings_grant_notification_access">تفعيل إذن إشعارات الستارة</string>
     <string name="settings_battery_restrictions">قيود البطارية</string>

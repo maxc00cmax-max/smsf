@@ -329,8 +329,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncSupportAndLicenseWithServer() {
-        if (!cloudRepo.isServerConfigured()) return
         viewModelScope.launch {
+            val configured = withContext(Dispatchers.IO) { cloudRepo.isServerConfigured() }
+            if (!configured) return@launch
             val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
             if (active != null) {
                 cloudRepo.checkServerLicenseStatus(active.token, securityRepo.deviceId)

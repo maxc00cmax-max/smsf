@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,9 +28,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,6 +41,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.GateItem
 import com.example.sms.GateRow
 import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
@@ -64,6 +69,7 @@ fun PermissionsGateScreen(
     onRecheck: () -> Unit
 ) {
     val context = LocalContext.current
+    val oemGuide = remember(context) { BackgroundImmunityHelper.getOemGuide(context) }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { onRecheck() }
@@ -76,13 +82,29 @@ fun PermissionsGateScreen(
         }
         val intent = PermissionsHelper.settingsIntentFor(context, row.item)
         if (intent != null) {
-            runCatching { context.startActivity(intent) }
+            val opened = runCatching { context.startActivity(intent); true }.getOrDefault(false)
+            if (!opened) {
+                val batteryFallback = if (row.item == GateItem.BATTERY_EXEMPT) {
+                    runCatching {
+                        context.startActivity(BackgroundImmunityHelper.buildBatteryOptimizationListIntent())
+                        true
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                if (!batteryFallback) {
+                    runCatching {
+                        context.startActivity(PermissionsHelper.buildAppDetailsSettingsIntent(context))
+                    }
+                }
+            }
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .padding(horizontal = 14.dp, vertical = 18.dp)
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -107,6 +129,24 @@ fun PermissionsGateScreen(
 
         rows.forEach { row ->
             GateRowCard(row = row, onClick = { open(row) })
+        }
+
+        OutlinedButton(
+            onClick = { BackgroundImmunityHelper.openOemBackgroundSettings(context) },
+            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("gate_oem_autostart_button")
+        ) {
+            Text(
+                text = stringResource(R.string.settings_auto_start, oemGuide.manufacturerDisplay) +
+                    " • " + stringResource(R.string.gate_oem_hint, oemGuide.manufacturerDisplay),
+                style = MaterialTheme.typography.labelMedium,
+                color = EmeraldBright
+            )
         }
 
         Button(

@@ -19,7 +19,9 @@ data class PermissionsSnapshot(
     val postNotifications: Boolean,
     val notificationAccessGranted: Boolean,
     val batteryOptimizationIgnored: Boolean,
-    val autoRevokeWhitelisted: Boolean
+    val autoRevokeWhitelisted: Boolean,
+    val backgroundUnrestricted: Boolean = true,
+    val backgroundDataAllowed: Boolean = true
 ) {
     val allSmsCoreGranted: Boolean
         get() = readSms && receiveSms && sendSms
@@ -30,7 +32,9 @@ data class PermissionsSnapshot(
             postNotifications &&
             notificationAccessGranted &&
             batteryOptimizationIgnored &&
-            autoRevokeWhitelisted
+            autoRevokeWhitelisted &&
+            backgroundUnrestricted &&
+            backgroundDataAllowed
 
     val readinessPercent: Int
         get() {
@@ -42,7 +46,9 @@ data class PermissionsSnapshot(
                 postNotifications,
                 notificationAccessGranted,
                 batteryOptimizationIgnored,
-                autoRevokeWhitelisted
+                autoRevokeWhitelisted,
+                backgroundUnrestricted,
+                backgroundDataAllowed
             )
             return (checks.count { it } * 100) / checks.size
         }
@@ -69,6 +75,8 @@ object PermissionsHelper {
         val notifAccess = InstalledAppsHelper.isNotificationListenerEnabled(context)
         val batteryIgnored = BackgroundImmunityHelper.isIgnoringBatteryOptimizations(context)
         val autoRevokeOk = BackgroundImmunityHelper.isAutoRevokeWhitelisted(context)
+        val backgroundUnrestricted = BackgroundImmunityHelper.isBackgroundUnrestricted(context)
+        val backgroundDataAllowed = BackgroundImmunityHelper.isBackgroundDataAllowed(context)
 
         return PermissionsSnapshot(
             readSms = readSms,
@@ -78,7 +86,9 @@ object PermissionsHelper {
             postNotifications = notifications,
             notificationAccessGranted = notifAccess,
             batteryOptimizationIgnored = batteryIgnored,
-            autoRevokeWhitelisted = autoRevokeOk
+            autoRevokeWhitelisted = autoRevokeOk,
+            backgroundUnrestricted = backgroundUnrestricted,
+            backgroundDataAllowed = backgroundDataAllowed
         )
     }
 
@@ -136,13 +146,20 @@ object PermissionsHelper {
             } else {
                 null
             }
-        GateItem.NOTIFICATION_ACCESS, GateItem.BATTERY_EXEMPT -> null
+        GateItem.NOTIFICATION_ACCESS,
+        GateItem.BATTERY_EXEMPT,
+        GateItem.BACKGROUND_UNRESTRICTED,
+        GateItem.BACKGROUND_DATA,
+        GateItem.AUTO_REVOKE_EXEMPT -> null
     }
 
     /** Where a row takes her when it is not a runtime permission. */
     fun settingsIntentFor(context: Context, item: GateItem): Intent? = when (item) {
         GateItem.NOTIFICATION_ACCESS -> buildNotificationListenerDetailIntent(context)
         GateItem.BATTERY_EXEMPT -> buildBatteryOptimizationIntent(context)
+        GateItem.BACKGROUND_UNRESTRICTED -> buildAppDetailsSettingsIntent(context)
+        GateItem.BACKGROUND_DATA -> BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+        GateItem.AUTO_REVOKE_EXEMPT -> BackgroundImmunityHelper.buildAutoRevokeWhitelistIntent(context)
         else -> null
     }
 }

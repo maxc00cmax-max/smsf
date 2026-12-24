@@ -290,6 +290,8 @@ object SettingsAnalyzer {
 
         val warnings = mutableListOf<String>()
         if (!permissions.batteryOptimizationIgnored) warnings += "إزالة قيود البطارية"
+        if (!permissions.backgroundUnrestricted) warnings += "تشغيل غير مقيد بالخلفية"
+        if (!permissions.backgroundDataAllowed) warnings += "بيانات الخلفية بدون قيود"
         if (!permissions.postNotifications) warnings += "صلاحية الإشعارات"
         if (!permissions.autoRevokeWhitelisted) warnings += "منع سحب الصلاحيات"
 

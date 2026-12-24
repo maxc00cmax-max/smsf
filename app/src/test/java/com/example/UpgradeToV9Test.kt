@@ -78,7 +78,7 @@ class UpgradeToV9Test {
         // Now upgrade the way a real phone does.
         val upgraded = open()
         try {
-            assertEquals("the file must end up on version 9", 9, upgraded.openHelper.writableDatabase.version)
+            assertEquals("the file must end up on version 10", 10, upgraded.openHelper.writableDatabase.version)
 
             val kept = runBlocking { upgraded.smsDispatchDao().getById(dispatchId) }
             assertEquals("upgrade-row", kept?.dedupeHash)

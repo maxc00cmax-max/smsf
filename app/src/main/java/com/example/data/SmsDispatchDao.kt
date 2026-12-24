@@ -105,6 +105,16 @@ interface SmsDispatchDao {
         nowMs: Long
     )
 
+    /** Releases environment-deferred rows immediately once internet connectivity returns. */
+    @Query(
+        """
+        UPDATE sms_dispatches
+        SET nextRetryAtMs = 0, updatedAtMs = :nowMs
+        WHERE status = 'DEFERRED' AND nextRetryAtMs > :nowMs
+        """
+    )
+    suspend fun wakeDeferredForNetwork(nowMs: Long): Int
+
     @Query(
         """
         UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs

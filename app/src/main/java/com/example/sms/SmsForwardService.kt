@@ -7,6 +7,9 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -45,6 +48,9 @@ class SmsForwardService : Service() {
     private val moneyBotScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var moneyBotJob: Job? = null
     private var retryLoopJob: Job? = null
+    private var networkWakeJob: Job? = null
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
     private var lastPruneAtMs = 0L
     private var lastInboxCatchUpAtMs = 0L
 
@@ -58,6 +64,7 @@ class SmsForwardService : Service() {
             // Immediately enter foreground with lightweight notification (no Main-thread Keystore IO)
             startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
         }
+        FrameworkCallbackGuard.guard { registerNetworkCallback() }
         FrameworkCallbackGuard.guard { startRetryMonitorLoop() }
         FrameworkCallbackGuard.guard { startMoneyBotLoop() }
     }
@@ -73,7 +80,7 @@ class SmsForwardService : Service() {
             // the licence and the database. One throw here used to end the process, which meant the
             // forwarding stopped with the app that was supposed to do it.
             FrameworkCallbackGuard.guard {
-                val app = applicationContext as HisnApplication
+                val app = applicationContext as? HisnApplication ?: return@guard
                 val config = app.securityRepository.getForwardingConfig()
                 val license = app.securityRepository.evaluateActiveLicense()
                 if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
@@ -95,6 +102,51 @@ class SmsForwardService : Service() {
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        val manager = getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                scheduleNetworkFlush()
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                if (
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                ) {
+                    scheduleNetworkFlush()
+                }
+            }
+        }
+        manager.registerDefaultNetworkCallback(callback)
+        connectivityManager = manager
+        networkCallback = callback
+    }
+
+    private fun unregisterNetworkCallback() {
+        val callback = networkCallback ?: return
+        runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
+        networkCallback = null
+        connectivityManager = null
+    }
+
+    private fun scheduleNetworkFlush() {
+        networkWakeJob?.cancel()
+        networkWakeJob = serviceScope.launch {
+            // Short settle delay so DNS/TLS is ready right after a Wi-Fi or mobile handoff.
+            delay(NETWORK_SETTLE_DELAY_MS)
+            FrameworkCallbackGuard.guard {
+                val app = applicationContext as? HisnApplication ?: return@guard
+                val dao = app.database.smsDispatchDao()
+                val woken = dao.wakeDeferredForNetwork(System.currentTimeMillis())
+                if (woken > 0 || dao.countQueued() > 0) {
+                    drainWithWakeLock()
+                    refreshNotificationAsync()
+                }
+            }
         }
     }
 
@@ -140,8 +192,9 @@ class SmsForwardService : Service() {
     private fun startRetryMonitorLoop() {
         retryLoopJob?.cancel()
         retryLoopJob = serviceScope.launch {
+            var nextDelayMs = LOOP_INTERVAL_MS
             while (isActive) {
-                delay(LOOP_INTERVAL_MS)
+                delay(nextDelayMs)
                 val app = applicationContext as? HisnApplication ?: break
                 val repo = app.securityRepository
                 val license = repo.evaluateActiveLicense()
@@ -189,6 +242,8 @@ class SmsForwardService : Service() {
                     drainWithWakeLock()
                 }
                 refreshNotificationAsync()
+                val queued = runCatching { app.database.smsDispatchDao().countQueued() }.getOrDefault(1)
+                nextDelayMs = nextLoopDelayMs(queued)
             }
         }
     }
@@ -271,7 +326,7 @@ class SmsForwardService : Service() {
     }
 
     private fun refreshNotificationAsync() {
-        val app = applicationContext as HisnApplication
+        val app = applicationContext as? HisnApplication ?: return
         val repo = app.securityRepository
         val license = repo.evaluateActiveLicense()
         val config = repo.getForwardingConfig()
@@ -339,6 +394,8 @@ class SmsForwardService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterNetworkCallback()
+        networkWakeJob?.cancel()
         retryLoopJob?.cancel()
         moneyBotJob?.cancel()
         moneyBotScope.cancel()
@@ -350,9 +407,15 @@ class SmsForwardService : Service() {
         const val ACTION_STOP = "com.example.action.HISN_STOP_SERVICE"
         private const val NOTIFICATION_ID = 4401
         private const val LOOP_INTERVAL_MS = 45_000L
+        private const val IDLE_LOOP_INTERVAL_MS = 5L * 60L * 1000L
+        private const val NETWORK_SETTLE_DELAY_MS = 1_200L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
         private const val INBOX_CATCH_UP_INTERVAL_MS = 5L * 60L * 1000L
         private const val MONEY_BOT_SYNC_MS = 30_000L
+
+        /** Backs off to 5 minutes when the queue is empty (< 24 wakeups/hour) and runs at 45s when active. */
+        internal fun nextLoopDelayMs(queuedCount: Int): Long =
+            if (queuedCount > 0) LOOP_INTERVAL_MS else IDLE_LOOP_INTERVAL_MS
 
         fun startOrKick(context: Context): Boolean {
             val intent = Intent(context, SmsForwardService::class.java)

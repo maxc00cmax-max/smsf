@@ -2,6 +2,7 @@ package com.example.sms
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -188,7 +189,13 @@ class SmsDispatcher(private val context: Context) {
         val result = when (item.channel) {
             DispatchChannelNames.TELEGRAM -> TelegramDestinationDispatch.send(item, config) { credentials ->
                 val connectivity = context.getSystemService(ConnectivityManager::class.java)
-                if (connectivity != null && connectivity.activeNetwork == null) {
+                val activeNetwork = connectivity?.activeNetwork
+                val caps = activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
+                val offline = connectivity != null && (
+                    activeNetwork == null ||
+                        (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
+                    )
+                if (offline) {
                     ChannelSendResult.Deferred("no_network", 60_000L)
                 } else {
                     TelegramChannel(credentials).send(item)

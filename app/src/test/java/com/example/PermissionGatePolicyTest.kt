@@ -28,7 +28,9 @@ class PermissionGatePolicyTest {
         postNotifications = true,
         notificationAccessGranted = true,
         batteryOptimizationIgnored = true,
-        autoRevokeWhitelisted = true
+        autoRevokeWhitelisted = true,
+        backgroundUnrestricted = true,
+        backgroundDataAllowed = true
     )
 
     @Test
@@ -59,7 +61,10 @@ class PermissionGatePolicyTest {
                 GateItem.SEND_SMS,
                 GateItem.PHONE_STATE,
                 GateItem.POST_NOTIFICATIONS,
-                GateItem.BATTERY_EXEMPT
+                GateItem.BATTERY_EXEMPT,
+                GateItem.BACKGROUND_UNRESTRICTED,
+                GateItem.BACKGROUND_DATA,
+                GateItem.AUTO_REVOKE_EXEMPT
             ),
             items
         )
@@ -71,6 +76,38 @@ class PermissionGatePolicyTest {
         assertFalse(old.contains(GateItem.POST_NOTIFICATIONS))
         val modern = PermissionGatePolicy.rows(grantedAll(), sdkInt = 33).map { it.item }
         assertTrue(modern.contains(GateItem.POST_NOTIFICATIONS))
+    }
+
+    @Test
+    fun antiSleepRowsAreGatedByApiLevelAndKeepStartupBlockedUntilGranted() {
+        val api26 = PermissionGatePolicy.rows(grantedAll(), sdkInt = 26).map { it.item }
+        assertFalse(api26.contains(GateItem.BACKGROUND_UNRESTRICTED))
+        assertTrue(api26.contains(GateItem.BACKGROUND_DATA))
+        assertFalse(api26.contains(GateItem.AUTO_REVOKE_EXEMPT))
+
+        val api29 = PermissionGatePolicy.rows(grantedAll(), sdkInt = 29).map { it.item }
+        assertTrue(api29.contains(GateItem.BACKGROUND_UNRESTRICTED))
+        assertFalse(api29.contains(GateItem.AUTO_REVOKE_EXEMPT))
+
+        val api30 = PermissionGatePolicy.rows(grantedAll(), sdkInt = 30).map { it.item }
+        assertTrue(api30.contains(GateItem.AUTO_REVOKE_EXEMPT))
+
+        val config = ForwardingConfig()
+        assertFalse(
+            PermissionGatePolicy.isComplete(
+                PermissionGatePolicy.startupRows(grantedAll().copy(backgroundUnrestricted = false), sdkInt = 34, config)
+            )
+        )
+        assertFalse(
+            PermissionGatePolicy.isComplete(
+                PermissionGatePolicy.startupRows(grantedAll().copy(backgroundDataAllowed = false), sdkInt = 34, config)
+            )
+        )
+        assertFalse(
+            PermissionGatePolicy.isComplete(
+                PermissionGatePolicy.startupRows(grantedAll().copy(autoRevokeWhitelisted = false), sdkInt = 34, config)
+            )
+        )
     }
 
     @Test
@@ -119,5 +156,8 @@ class PermissionGatePolicyTest {
         )
         assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.NOTIFICATION_ACCESS))
         assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.BATTERY_EXEMPT))
+        assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.BACKGROUND_UNRESTRICTED))
+        assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.BACKGROUND_DATA))
+        assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.AUTO_REVOKE_EXEMPT))
     }
 }

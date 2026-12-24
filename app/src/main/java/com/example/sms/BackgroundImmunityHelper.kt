@@ -1,8 +1,10 @@
 package com.example.sms
 
+import android.app.ActivityManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -31,6 +33,23 @@ object BackgroundImmunityHelper {
         }.getOrDefault(true)
     }
 
+    /** True unless Android 9+ explicitly placed the app in "Restricted" background mode. */
+    fun isBackgroundUnrestricted(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return true
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return true
+        return runCatching {
+            !am.isBackgroundRestricted
+        }.getOrDefault(true)
+    }
+
+    /** True unless Data Saver is enabled and blocking this app's background network traffic. */
+    fun isBackgroundDataAllowed(context: Context): Boolean {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+        return runCatching {
+            cm.restrictBackgroundStatus != ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        }.getOrDefault(true)
+    }
+
     fun buildBatteryOptimizationRequestIntent(context: Context): Intent {
         return Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
             data = Uri.parse("package:${context.packageName}")
@@ -52,6 +71,13 @@ object BackgroundImmunityHelper {
             }
         } else {
             PermissionsHelper.buildAppDetailsSettingsIntent(context)
+        }
+    }
+
+    fun buildBackgroundDataWhitelistIntent(context: Context): Intent {
+        return Intent(Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
 

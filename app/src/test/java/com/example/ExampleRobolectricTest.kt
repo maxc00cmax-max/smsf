@@ -24,15 +24,24 @@ class ExampleRobolectricTest {
             postNotifications = true,
             notificationAccessGranted = true,
             batteryOptimizationIgnored = false,
-            autoRevokeWhitelisted = false
+            autoRevokeWhitelisted = false,
+            backgroundUnrestricted = false,
+            backgroundDataAllowed = false
         )
         assertTrue(partial.allSmsCoreGranted)
         assertFalse(partial.allSystemImmunityGranted)
-        assertEquals(75, partial.readinessPercent)
+        assertEquals(60, partial.readinessPercent)
 
-        val full = partial.copy(
+        val almostFull = partial.copy(
             batteryOptimizationIgnored = true,
             autoRevokeWhitelisted = true
+        )
+        assertFalse(almostFull.allSystemImmunityGranted)
+        assertEquals(80, almostFull.readinessPercent)
+
+        val full = almostFull.copy(
+            backgroundUnrestricted = true,
+            backgroundDataAllowed = true
         )
         assertTrue(full.allSystemImmunityGranted)
         assertEquals(100, full.readinessPercent)

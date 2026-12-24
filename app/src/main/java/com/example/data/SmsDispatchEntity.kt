@@ -34,7 +34,10 @@ object DispatchStatus {
     tableName = "sms_dispatches",
     indices = [
         Index(value = ["status", "nextRetryAtMs"]),
+        Index(value = ["status", "createdAtMs"]),
         Index(value = ["dedupeHash", "createdAtMs"]),
+        Index(value = ["dedupeHash", "destinationId", "status"]),
+        Index(value = ["destinationId", "channel", "status", "createdAtMs"]),
         Index(value = ["createdAtMs"])
     ]
 )

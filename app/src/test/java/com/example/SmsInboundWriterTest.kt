@@ -69,6 +69,7 @@ class SmsInboundWriterTest {
             errorReason: String?,
             nowMs: Long
         ) = Unit
+        override suspend fun wakeDeferredForNetwork(nowMs: Long): Int = 0
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
         override suspend fun clearAll() = Unit
 

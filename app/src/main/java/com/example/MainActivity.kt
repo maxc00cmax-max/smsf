@@ -3,6 +3,7 @@ package com.example
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -25,9 +26,11 @@ import com.example.ui.user.UserDashboardScreen
 class MainActivity : ComponentActivity() {
 
     private val viewModel: MainViewModel by viewModels()
+    private var lastResumeSyncElapsedMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        lastResumeSyncElapsedMs = SystemClock.elapsedRealtime()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
@@ -143,7 +146,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastResumeSyncElapsedMs < RESUME_DEDUPE_MS) return
+        lastResumeSyncElapsedMs = now
         viewModel.refreshSystemState()
         viewModel.syncSupportAndLicenseWithServer()
+    }
+
+    private companion object {
+        const val RESUME_DEDUPE_MS = 1_500L
     }
 }

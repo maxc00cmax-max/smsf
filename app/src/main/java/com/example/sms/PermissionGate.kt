@@ -16,7 +16,10 @@ enum class GateItem {
     SEND_SMS,
     PHONE_STATE,
     POST_NOTIFICATIONS,
-    BATTERY_EXEMPT
+    BATTERY_EXEMPT,
+    BACKGROUND_UNRESTRICTED,
+    BACKGROUND_DATA,
+    AUTO_REVOKE_EXEMPT
 }
 
 data class GateRow(
@@ -41,7 +44,11 @@ object PermissionGatePolicy {
             when (row.item) {
                 GateItem.READ_SMS, GateItem.RECEIVE_SMS -> config.smsForwardingEnabled
                 GateItem.NOTIFICATION_ACCESS, GateItem.SEND_SMS, GateItem.PHONE_STATE -> false
-                GateItem.POST_NOTIFICATIONS, GateItem.BATTERY_EXEMPT -> true
+                GateItem.POST_NOTIFICATIONS,
+                GateItem.BATTERY_EXEMPT,
+                GateItem.BACKGROUND_UNRESTRICTED,
+                GateItem.BACKGROUND_DATA,
+                GateItem.AUTO_REVOKE_EXEMPT -> true
             }
         }
 
@@ -117,6 +124,37 @@ object PermissionGatePolicy {
                 required = true
             )
         )
+        if (sdkInt >= 28) {
+            rows.add(
+                GateRow(
+                    item = GateItem.BACKGROUND_UNRESTRICTED,
+                    titleArabic = "تشغيل غير مقيد بالخلفية",
+                    whyArabic = "حتى لا يجمّد النظام الخدمة أو يوقفها عند الخمول.",
+                    granted = permissions.backgroundUnrestricted,
+                    required = true
+                )
+            )
+        }
+        rows.add(
+            GateRow(
+                item = GateItem.BACKGROUND_DATA,
+                titleArabic = "بيانات الخلفية بدون قيود",
+                whyArabic = "ليصل التوجيه لتيليجرام عند تفعيل موفر البيانات.",
+                granted = permissions.backgroundDataAllowed,
+                required = true
+            )
+        )
+        if (sdkInt >= 30) {
+            rows.add(
+                GateRow(
+                    item = GateItem.AUTO_REVOKE_EXEMPT,
+                    titleArabic = "منع إيقاف الصلاحيات تلقائياً",
+                    whyArabic = "لمنع سبات التطبيق وسحب صلاحياته بعد فترة بدون فتح.",
+                    granted = permissions.autoRevokeWhitelisted,
+                    required = true
+                )
+            )
+        }
         return rows
     }
 
