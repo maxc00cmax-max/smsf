@@ -20,7 +20,8 @@ object ApkSignaturePins {
      * shape [TamperIntegrityMonitor.readApkSignatureSha256] reports.
      */
     private val RELEASE_CERT_SHA256: Set<String> = setOf(
-        "AB:25:A7:36:E1:F8:73:59:71:44:AE:B3:1A:65:8A:CE:4D:91:DE:E8:F9:36:3B:77:6F:27:DA:BC:EA:38:43:C4"
+        "AB:25:A7:36:E1:F8:73:59:71:44:AE:B3:1A:65:8A:CE:4D:91:DE:E8:F9:36:3B:77:6F:27:DA:BC:EA:38:43:C4",
+        "69:E0:72:23:9F:8F:7D:D9:58:BE:CE:2A:3E:64:2D:4A:DB:EA:69:80:54:1A:65:0F:3A:4D:E4:1C:A3:AF:25:3B"
     )
 
     /**
