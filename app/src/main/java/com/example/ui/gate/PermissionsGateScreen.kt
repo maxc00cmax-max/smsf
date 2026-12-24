@@ -86,7 +86,8 @@ fun PermissionsGateScreen(
             PermissionsHelper.openSettingsWithFallback(
                 context = context,
                 primary = intent,
-                batteryFallback = row.item == GateItem.BATTERY_EXEMPT
+                batteryFallback = row.item == GateItem.BATTERY_EXEMPT,
+                notificationListFallback = row.item == GateItem.NOTIFICATION_ACCESS
             )
         }
     }
@@ -145,6 +146,34 @@ fun PermissionsGateScreen(
                     onClick = {
                         PermissionsHelper.openSettingsWithFallback(
                             context,
+                            PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                            notificationListFallback = true
+                        )
+                    },
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("gate_restricted_step1_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_restricted_step1),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = EmeraldBright
+                    )
+                }
+                if (oemGuide.restrictedSettingsHintArabic.isNotBlank()) {
+                    Text(
+                        text = oemGuide.restrictedSettingsHintArabic,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        PermissionsHelper.openSettingsWithFallback(
+                            context,
                             PermissionsHelper.buildAppDetailsSettingsIntent(context)
                         )
                     },
@@ -156,11 +185,16 @@ fun PermissionsGateScreen(
                         .testTag("gate_open_app_info_button")
                 ) {
                     Text(
-                        text = stringResource(R.string.gate_open_app_info),
+                        text = stringResource(R.string.gate_restricted_step2),
                         style = MaterialTheme.typography.labelLarge,
                         color = AmberAccent
                     )
                 }
+                Text(
+                    text = stringResource(R.string.gate_restricted_step3),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = EmeraldBright
+                )
             }
         }
 

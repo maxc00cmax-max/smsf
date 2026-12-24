@@ -539,7 +539,13 @@ private fun CompactPermissionsCard(
 
                     if (config.notificationForwardingEnabled && !perms.notificationAccessGranted) {
                         OutlinedButton(
-                            onClick = { runCatching { context.startActivity(PermissionsHelper.buildNotificationListenerSettingsIntent()) } },
+                            onClick = {
+                                PermissionsHelper.openSettingsWithFallback(
+                                    context,
+                                    PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                                    notificationListFallback = true
+                                )
+                            },
                             border = BorderStroke(1.dp, AmberAccent),
                             shape = RoundedCornerShape(8.dp),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -551,6 +557,13 @@ private fun CompactPermissionsCard(
                             Icon(Icons.Filled.NotificationsActive, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(5.dp))
                             Text(stringResource(R.string.settings_grant_notification_access), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (oem.restrictedSettingsHintArabic.isNotBlank()) {
+                            Text(
+                                text = oem.restrictedSettingsHintArabic,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
                         }
                     }
 
@@ -1014,7 +1027,8 @@ private fun CompactNotificationRuleCard(
                         onClick = {
                             PermissionsHelper.openSettingsWithFallback(
                                 context,
-                                PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                                PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                                notificationListFallback = true
                             )
                         },
                         border = BorderStroke(1.dp, AmberAccent),
@@ -1650,7 +1664,8 @@ private fun SettingsDiagnosticBanner(
                                     DiagnosticAction.OPEN_NOTIFICATION_ACCESS ->
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
-                                            PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                                            PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                                            notificationListFallback = true
                                         )
                                     DiagnosticAction.OPEN_APP_INFO ->
                                         PermissionsHelper.openSettingsWithFallback(

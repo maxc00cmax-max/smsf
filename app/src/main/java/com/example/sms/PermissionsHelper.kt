@@ -140,15 +140,24 @@ object PermissionsHelper {
         }
 
     /**
-     * Launches a settings screen safely, falling back to battery list (when applicable) and then
-     * App Info so a button never becomes a dead tap on OEM ROMs that omit a direct settings page.
+     * Launches a settings screen safely, falling back to the notification listener list or battery
+     * list (when applicable) and then App Info so a button never becomes a dead tap on OEM ROMs
+     * such as Infinix/XOS or Xiaomi that omit a direct detail settings page.
      */
     fun openSettingsWithFallback(
         context: Context,
         primary: Intent,
-        batteryFallback: Boolean = false
+        batteryFallback: Boolean = false,
+        notificationListFallback: Boolean = false
     ): Boolean {
         if (runCatching { context.startActivity(primary); true }.getOrDefault(false)) return true
+        if (notificationListFallback) {
+            if (runCatching {
+                    context.startActivity(buildNotificationListenerSettingsIntent())
+                    true
+                }.getOrDefault(false)
+            ) return true
+        }
         if (batteryFallback) {
             if (runCatching {
                     context.startActivity(BackgroundImmunityHelper.buildBatteryOptimizationListIntent())

@@ -14,7 +14,8 @@ import java.util.Locale
 data class OemBackgroundGuide(
     val manufacturerDisplay: String,
     val hasCustomOemScreen: Boolean,
-    val instructionArabic: String
+    val instructionArabic: String,
+    val restrictedSettingsHintArabic: String = ""
 )
 
 object BackgroundImmunityHelper {
@@ -81,40 +82,55 @@ object BackgroundImmunityHelper {
         }
     }
 
-    fun getOemGuide(context: Context): OemBackgroundGuide {
-        val brand = (Build.MANUFACTURER ?: "").lowercase(Locale.ROOT)
-        val hasOemIntent = resolveOemAutoStartIntent(context) != null
+    fun getOemGuide(context: Context): OemBackgroundGuide =
+        getOemGuideForManufacturer(Build.MANUFACTURER, resolveOemAutoStartIntent(context) != null)
+
+    /** Pure, JVM-testable lookup for background & restricted-settings steps by manufacturer. */
+    fun getOemGuideForManufacturer(manufacturer: String?, hasOemIntent: Boolean): OemBackgroundGuide {
+        val brand = (manufacturer ?: "").lowercase(Locale.ROOT)
         return when {
+            brand.contains("infinix") || brand.contains("tecno") || brand.contains("itel") || brand.contains("transsion") -> OemBackgroundGuide(
+                manufacturerDisplay = "إنفنكس / تكنو / آيتل",
+                hasCustomOemScreen = hasOemIntent,
+                instructionArabic = "افتح تطبيق (مدير الهاتف / Phone Master) ← إدارة التطبيقات ← فعّل (التشغيل التلقائي Auto-start)، ومن البطارية اختر (غير مقيد).",
+                restrictedSettingsHintArabic = "في إنفنكس (XOS/HiOS): بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق واضغط النقاط الثلاث (⋮) بالأعلى ← «السماح بالإعدادات المقيدة». وإن لم تظهر النقاط، مرّر لأسفل داخل معلومات التطبيق."
+            )
             brand.contains("xiaomi") || brand.contains("redmi") || brand.contains("poco") -> OemBackgroundGuide(
                 manufacturerDisplay = "شاومي / ريدمي / بوكو",
                 hasCustomOemScreen = hasOemIntent,
                 instructionArabic = "فعّل (التشغيل التلقائي AutoStart) واختر (بلا قيود No restrictions) " +
-                    "في توفير البطارية، وثبّت التطبيق بالقفل في قائمة التطبيقات الأخيرة."
+                    "في توفير البطارية، وثبّت التطبيق بالقفل في قائمة التطبيقات الأخيرة.",
+                restrictedSettingsHintArabic = "في شاومي (HyperOS/MIUI): بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق ومرّر للأسفل (أو اضغط ⋮ بالأعلى) ← «السماح بالإعدادات المقيدة»."
             )
             brand.contains("samsung") -> OemBackgroundGuide(
                 manufacturerDisplay = "سامسونج",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "من معلومات التطبيق > البطارية > اختر (غير مقيد Unrestricted) وتأكد من عدم وضع التطبيق في وضع السكون العميق."
+                instructionArabic = "من معلومات التطبيق > البطارية > اختر (غير مقيد Unrestricted) وتأكد من عدم وضع التطبيق في وضع السكون العميق.",
+                restrictedSettingsHintArabic = "في سامسونج (One UI): بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق ← زر القائمة (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»."
             )
             brand.contains("oppo") || brand.contains("realme") || brand.contains("oneplus") -> OemBackgroundGuide(
                 manufacturerDisplay = "أوبو / ريلمي / ون بلس",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "فعّل (السماح بالنشاط في الخلفية) و(التشغيل التلقائي) من إعدادات البطارية الخاصة بالتطبيق."
+                instructionArabic = "فعّل (السماح بالنشاط في الخلفية) و(التشغيل التلقائي) من إعدادات البطارية الخاصة بالتطبيق.",
+                restrictedSettingsHintArabic = "في أوبو/ريلمي/ون بلس (ColorOS): بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق ← زر (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»."
             )
             brand.contains("huawei") || brand.contains("honor") -> OemBackgroundGuide(
                 manufacturerDisplay = "هواوي / هونر",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "من إدارة التشغيل (App Launch) أوقف الإدارة التلقائية وفعّل التشغيل التلقائي والتشغيل في الخلفية يدوياً."
+                instructionArabic = "من إدارة التشغيل (App Launch) أوقف الإدارة التلقائية وفعّل التشغيل التلقائي والتشغيل في الخلفية يدوياً.",
+                restrictedSettingsHintArabic = "في هواوي/هونر: افتح معلومات التطبيق ← زر (⋮) بالأعلى ← «السماح بالإعدادات المقيدة» (إن ظهرت)، ثم فعّل التشغيل التلقائي يدوياً."
             )
             brand.contains("vivo") || brand.contains("iqoo") -> OemBackgroundGuide(
                 manufacturerDisplay = "فيفو",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "اسمح باستهلاك الطاقة العالي في الخلفية والتشغيل التلقائي من مدير النظام."
+                instructionArabic = "اسمح باستهلاك الطاقة العالي في الخلفية والتشغيل التلقائي من مدير النظام.",
+                restrictedSettingsHintArabic = "في فيفو (Funtouch): بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق ← زر (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»."
             )
             else -> OemBackgroundGuide(
-                manufacturerDisplay = Build.MANUFACTURER?.ifBlank { "أندرويد" } ?: "أندرويد",
+                manufacturerDisplay = manufacturer?.ifBlank { "أندرويد" } ?: "أندرويد",
                 hasCustomOemScreen = hasOemIntent,
-                instructionArabic = "اضبط البطارية على وضع (غير مقيد) وتأكد من عدم تعطيل الصلاحيات تلقائياً عند عدم فتح التطبيق."
+                instructionArabic = "اضبط البطارية على وضع (غير مقيد) وتأكد من عدم تعطيل الصلاحيات تلقائياً عند عدم فتح التطبيق.",
+                restrictedSettingsHintArabic = "بعد محاولة التفعيل بالخطوة ١، افتح معلومات التطبيق ← زر القائمة (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»."
             )
         }
     }
@@ -131,16 +147,26 @@ object BackgroundImmunityHelper {
     private fun resolveOemAutoStartIntent(context: Context): Intent? {
         val pm = context.packageManager
         val candidates = listOf(
+            // Infinix / Tecno / Itel (Transsion XOS / HiOS)
+            ComponentName("com.transsion.phonemaster", "com.cyin.himgr.autostart.AutoStartActivity"),
+            ComponentName("com.transsion.phonemanager", "com.itel.autobootmanager.activity.AutoBootMgrActivity"),
+            ComponentName("com.cyin.himgr", "com.cyin.himgr.autostart.AutoStartActivity"),
+            ComponentName("com.transsion.batterymgr", "com.transsion.batterymgr.ui.BatterySaverActivity"),
+            // Xiaomi / Redmi / Poco
             ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
             ComponentName("com.miui.securitycenter", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"),
+            // Oppo / Realme / OnePlus
             ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
             ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
             ComponentName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
             ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity"),
+            // Vivo / iQOO
             ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
             ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+            // Huawei / Honor
             ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
             ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"),
+            // Samsung
             ComponentName("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"),
             ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity")
         )

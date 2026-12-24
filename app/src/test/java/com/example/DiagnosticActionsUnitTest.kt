@@ -103,4 +103,19 @@ class DiagnosticActionsUnitTest {
         assertTrue(warnDiag.actions.contains(DiagnosticAction.OPEN_BACKGROUND_DATA))
         assertTrue(warnDiag.actions.contains(DiagnosticAction.OPEN_OEM_AUTOSTART))
     }
+
+    @Test
+    fun oemRestrictedSettingsGuideCoversInfinixAndAllMajorBrands() {
+        val brands = listOf(
+            "Infinix", "TECNO", "itel", "Xiaomi", "Redmi",
+            "Samsung", "OPPO", "realme", "OnePlus", "vivo", "HUAWEI", "HONOR", "Google"
+        )
+        for (brand in brands) {
+            val guide = com.example.sms.BackgroundImmunityHelper.getOemGuideForManufacturer(brand, false)
+            assertTrue("Missing background guide for $brand", guide.instructionArabic.isNotBlank())
+            assertTrue("Missing restricted-settings guide for $brand", guide.restrictedSettingsHintArabic.isNotBlank())
+        }
+        val infinix = com.example.sms.BackgroundImmunityHelper.getOemGuideForManufacturer("Infinix", true)
+        assertTrue(infinix.manufacturerDisplay.contains("إنفنكس"))
+    }
 }

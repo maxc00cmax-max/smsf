@@ -38,8 +38,11 @@
     <string name="gate_granted">ممنوحة</string>
     <string name="gate_grant_action">منح</string>
     <string name="gate_oem_hint">اختياري لضمان العمل 24/7 على %1$s</string>
-    <string name="gate_restricted_title">لو ظهر «إعداد مقيد» أو رفض الهاتف التفعيل</string>
-    <string name="gate_restricted_body">افتح معلومات التطبيق ← زر القائمة (⋮) بالأعلى ← «السماح بالإعدادات المقيدة»، ثم ارجع وامنح الصلاحية.</string>
+    <string name="gate_restricted_title">تفعيل «الإعدادات المقيدة» في 3 خطوات</string>
+    <string name="gate_restricted_body">ملاحظة: خيار السماح بالإعدادات المقيدة لا يظهر إلا بعد محاولة تفعيل الإذن مرة واحدة أولاً.</string>
+    <string name="gate_restricted_step1">١. افتح إذن الإشعارات واضغط على التطبيق</string>
+    <string name="gate_restricted_step2">٢. افتح معلومات التطبيق</string>
+    <string name="gate_restricted_step3">٣. ارجع للخطوة ١ وشغّل «حصن الرسائل» — سيُفتح مباشرة.</string>
     <string name="gate_open_app_info">فتح معلومات التطبيق</string>
     <string name="gate_continue_anyway">المتابعة للوحة الآن وإكمال الإعداد بالداخل</string>
     <string name="action_fix">إصلاح</string>

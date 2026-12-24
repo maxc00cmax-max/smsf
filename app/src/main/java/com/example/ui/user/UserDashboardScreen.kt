@@ -275,7 +275,8 @@ fun UserDashboardScreen(
                                     Capability.NOTIFICATIONS -> if (!perms.notificationAccessGranted) {
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
-                                            PermissionsHelper.buildNotificationListenerDetailIntent(context)
+                                            PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                                            notificationListFallback = true
                                         )
                                     } else {
                                         PermissionsHelper.openSettingsWithFallback(
