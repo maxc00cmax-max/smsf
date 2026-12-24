@@ -160,4 +160,50 @@ class PermissionGatePolicyTest {
         assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.BACKGROUND_DATA))
         assertEquals(null, com.example.sms.PermissionsHelper.runtimePermissionFor(GateItem.AUTO_REVOKE_EXEMPT))
     }
+
+    @Test
+    fun wizardSequenceBatchesRuntimeThenSettingsThenNotificationUnlock() {
+        val missingAll = grantedAll().copy(
+            receiveSms = false,
+            readSms = false,
+            postNotifications = false,
+            batteryOptimizationIgnored = false,
+            backgroundDataAllowed = false,
+            notificationAccessGranted = false
+        )
+        val step1 = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(missingAll, sdkInt = 34)
+        )
+        assertTrue(step1 is com.example.sms.WizardStep.RuntimeBatch)
+        assertEquals(
+            listOf(GateItem.RECEIVE_SMS, GateItem.READ_SMS, GateItem.POST_NOTIFICATIONS),
+            (step1 as com.example.sms.WizardStep.RuntimeBatch).items
+        )
+
+        val afterRuntime = missingAll.copy(receiveSms = true, readSms = true, postNotifications = true)
+        val step2 = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(afterRuntime, sdkInt = 34)
+        )
+        assertTrue(step2 is com.example.sms.WizardStep.SettingsStep)
+        assertEquals(GateItem.BATTERY_EXEMPT, (step2 as com.example.sms.WizardStep.SettingsStep).row.item)
+
+        val onlyNotifLeft = grantedAll().copy(notificationAccessGranted = false)
+        val notifFirst = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(onlyNotifLeft, sdkInt = 34),
+            triedNotificationAccess = false
+        )
+        assertTrue(notifFirst is com.example.sms.WizardStep.SettingsStep)
+        assertEquals(GateItem.NOTIFICATION_ACCESS, (notifFirst as com.example.sms.WizardStep.SettingsStep).row.item)
+
+        val notifSecond = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(onlyNotifLeft, sdkInt = 34),
+            triedNotificationAccess = true
+        )
+        assertTrue(notifSecond is com.example.sms.WizardStep.NotificationRestrictedUnlock)
+
+        assertEquals(
+            null,
+            com.example.sms.PermissionWizardPolicy.nextStep(PermissionGatePolicy.rows(grantedAll(), sdkInt = 34))
+        )
+    }
 }

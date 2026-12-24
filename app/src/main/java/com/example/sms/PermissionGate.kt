@@ -172,3 +172,100 @@ object PermissionGatePolicy {
         }
     }
 }
+
+sealed interface WizardStep {
+    val titleArabic: String
+    val hintArabic: String
+    val actionLabelArabic: String
+
+    data class RuntimeBatch(
+        val items: List<GateItem>,
+        override val titleArabic: String,
+        override val hintArabic: String,
+        override val actionLabelArabic: String
+    ) : WizardStep
+
+    data class SettingsStep(
+        val row: GateRow,
+        override val titleArabic: String,
+        override val hintArabic: String,
+        override val actionLabelArabic: String
+    ) : WizardStep
+
+    data class NotificationRestrictedUnlock(
+        override val titleArabic: String,
+        override val hintArabic: String,
+        override val actionLabelArabic: String
+    ) : WizardStep
+}
+
+/**
+ * Sequential one-tap setup order:
+ * 1) Batch all missing runtime permissions (SMS / SIM / app notifications).
+ * 2) Walk anti-sleep settings one by one (battery, background, data saver, auto-revoke).
+ * 3) For notification access on Android 13+: open the toggle first so the user triggers the
+ *    system "Restricted setting" notice, then offer App Info to unlock it on the next tap.
+ */
+object PermissionWizardPolicy {
+
+    private val runtimeOrder = setOf(
+        GateItem.RECEIVE_SMS,
+        GateItem.READ_SMS,
+        GateItem.SEND_SMS,
+        GateItem.PHONE_STATE,
+        GateItem.POST_NOTIFICATIONS
+    )
+
+    private val settingsOrder = listOf(
+        GateItem.BATTERY_EXEMPT,
+        GateItem.BACKGROUND_UNRESTRICTED,
+        GateItem.BACKGROUND_DATA,
+        GateItem.AUTO_REVOKE_EXEMPT,
+        GateItem.NOTIFICATION_ACCESS
+    )
+
+    fun isRuntime(item: GateItem): Boolean = item in runtimeOrder
+
+    fun nextStep(
+        rows: List<GateRow>,
+        triedNotificationAccess: Boolean = false
+    ): WizardStep? {
+        val missing = PermissionGatePolicy.missing(rows)
+        if (missing.isEmpty()) return null
+
+        val runtimeMissing = missing.filter { isRuntime(it.item) }
+        if (runtimeMissing.isNotEmpty()) {
+            return WizardStep.RuntimeBatch(
+                items = runtimeMissing.map { it.item },
+                titleArabic = "صلاحيات الهاتف الأساسية (${runtimeMissing.size})",
+                hintArabic = "ستظهر نوافذ الصلاحيات متتالية تلقائياً — اضغط «سماح» لكل واحدة.",
+                actionLabelArabic = "ابدأ / اسمح بالصلاحيات المتتالية"
+            )
+        }
+
+        val byItem = missing.associateBy { it.item }
+        val nextSetting = settingsOrder.firstNotNullOfOrNull { byItem[it] } ?: missing.first()
+
+        if (nextSetting.item == GateItem.NOTIFICATION_ACCESS && triedNotificationAccess) {
+            return WizardStep.NotificationRestrictedUnlock(
+                titleArabic = "تفعيل «السماح بالإعدادات المقيدة»",
+                hintArabic = "إذا رفض الهاتف تفعيل الإذن: افتح معلومات التطبيق واضغط (⋮) بالأعلى ← «السماح بالإعدادات المقيدة» ثم ارجع.",
+                actionLabelArabic = "افتح معلومات التطبيق لفك القيد"
+            )
+        }
+
+        val hint = if (nextSetting.item == GateItem.NOTIFICATION_ACCESS) {
+            "اضغط على «حصن الرسائل» مرة واحدة؛ لو ظهر «إعداد مقيد» ارجع واضغط التالي لفتح معلومات التطبيق."
+        } else {
+            nextSetting.whyArabic
+        }
+        return WizardStep.SettingsStep(
+            row = nextSetting,
+            titleArabic = nextSetting.titleArabic,
+            hintArabic = hint,
+            actionLabelArabic = "التالي: ${nextSetting.titleArabic}"
+        )
+    }
+
+    fun completedCount(rows: List<GateRow>): Int = rows.count { !it.needsAction }
+}

@@ -45,6 +45,13 @@
     <string name="gate_restricted_step3">٣. ارجع للخطوة ١ وشغّل «حصن الرسائل» — سيُفتح مباشرة.</string>
     <string name="gate_open_app_info">فتح معلومات التطبيق</string>
     <string name="gate_continue_anyway">المتابعة للوحة الآن وإكمال الإعداد بالداخل</string>
+    <string name="gate_wizard_title">معالج الإعداد المتسلسل</string>
+    <string name="gate_wizard_progress">اكتمل %1$d من %2$d</string>
+    <string name="gate_wizard_no_download_note">بدون تحميل أي تطبيق إضافي — يفتح كل صلاحية مطلوبة بالترتيب، ولا يطلب إلا ما يلزم لتشغيل التطبيق.</string>
+    <string name="gate_clean_and_check">تنظيف الملفات المؤقتة وفحص التشغيل</string>
+    <string name="gate_copy_termux_cmd">نسخ أمر التفعيل السريع (عبر Termux / ADB)</string>
+    <string name="gate_termux_copied">تم نسخ الأمر ✓ — الصقه في Termux بعد تفعيل تصحيح الأخطاء اللاسلكي.</string>
+    <string name="gate_termux_copy_note">اختياري للفني أو الإعداد عن بُعد: يمنح الصلاحيات ويفتح الإعدادات المقيدة ويمسح أدواته المؤقتة تلقائياً بعد الانتهاء.</string>
     <string name="action_fix">إصلاح</string>
     <string name="action_close">إغلاق</string>
     <string name="action_retry">إعادة الإرسال</string>

@@ -27,12 +27,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,12 +51,20 @@ import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.GateItem
 import com.example.sms.GateRow
 import com.example.sms.PermissionGatePolicy
+import com.example.sms.PermissionWizardPolicy
 import com.example.sms.PermissionsHelper
+import com.example.sms.SetupCommandHelper
+import com.example.sms.WizardStep
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.example.ui.theme.AmberAccent
 import com.example.ui.theme.EmeraldBright
+import com.example.ui.theme.EmeraldContainer
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -70,9 +84,18 @@ fun PermissionsGateScreen(
     onContinueAnyway: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val oemGuide = remember(context) { BackgroundImmunityHelper.getOemGuide(context) }
+    var triedNotificationAccess by rememberSaveable { mutableStateOf(false) }
+    var utilityStatusMessage by remember { mutableStateOf<String?>(null) }
+    val copiedMsg = stringResource(R.string.gate_termux_copied)
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
+    ) { onRecheck() }
+
+    val batchPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { onRecheck() }
 
     fun open(row: GateRow) {
@@ -83,12 +106,40 @@ fun PermissionsGateScreen(
         }
         val intent = PermissionsHelper.settingsIntentFor(context, row.item)
         if (intent != null) {
+            if (row.item == GateItem.NOTIFICATION_ACCESS) {
+                triedNotificationAccess = true
+            }
             PermissionsHelper.openSettingsWithFallback(
                 context = context,
                 primary = intent,
                 batteryFallback = row.item == GateItem.BATTERY_EXEMPT,
                 notificationListFallback = row.item == GateItem.NOTIFICATION_ACCESS
             )
+        }
+    }
+
+    val wizardStep = PermissionWizardPolicy.nextStep(rows, triedNotificationAccess)
+    val completedCount = PermissionWizardPolicy.completedCount(rows)
+    val totalCount = rows.size.coerceAtLeast(1)
+
+    fun runWizardStep(step: WizardStep) {
+        when (step) {
+            is WizardStep.RuntimeBatch -> {
+                val perms = step.items.mapNotNull { PermissionsHelper.runtimePermissionFor(it) }
+                if (perms.isNotEmpty()) {
+                    batchPermissionLauncher.launch(perms.toTypedArray())
+                } else {
+                    onRecheck()
+                }
+            }
+            is WizardStep.SettingsStep -> open(step.row)
+            is WizardStep.NotificationRestrictedUnlock -> {
+                triedNotificationAccess = false
+                PermissionsHelper.openSettingsWithFallback(
+                    context,
+                    PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                )
+            }
         }
     }
 
@@ -117,6 +168,70 @@ fun PermissionsGateScreen(
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary
         )
+
+        if (wizardStep != null) {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = EmeraldContainer),
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("gate_wizard_card")
+            ) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = stringResource(R.string.gate_wizard_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = EmeraldBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = stringResource(R.string.gate_wizard_progress, completedCount, totalCount),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { completedCount.toFloat() / totalCount.toFloat() },
+                        color = EmeraldBright,
+                        trackColor = ObsidianSurfaceElevated,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(
+                        text = wizardStep.titleArabic,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = wizardStep.hintArabic,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Text(
+                        text = stringResource(R.string.gate_wizard_no_download_note),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                    Button(
+                        onClick = { runWizardStep(wizardStep) },
+                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("gate_wizard_next_button")
+                    ) {
+                        Text(wizardStep.actionLabelArabic, style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
 
         rows.forEach { row ->
             GateRowCard(row = row, onClick = { open(row) })
@@ -217,7 +332,15 @@ fun PermissionsGateScreen(
         }
 
         Button(
-            onClick = onRecheck,
+            onClick = {
+                scope.launch {
+                    val freed = withContext(Dispatchers.IO) {
+                        SetupCommandHelper.clearTemporaryCache(context)
+                    }
+                    utilityStatusMessage = SetupCommandHelper.formatFreedBytesArabic(freed)
+                    onRecheck()
+                }
+            },
             colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -226,7 +349,51 @@ fun PermissionsGateScreen(
                 .heightIn(min = 48.dp)
                 .testTag("gate_recheck_button")
         ) {
-            Text(stringResource(R.string.gate_recheck), style = MaterialTheme.typography.labelLarge)
+            Text(stringResource(R.string.gate_clean_and_check), style = MaterialTheme.typography.labelLarge)
+        }
+
+        Card(
+            colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+            shape = RoundedCornerShape(10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("gate_termux_helper_card")
+        ) {
+            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.gate_termux_copy_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                OutlinedButton(
+                    onClick = {
+                        val ok = SetupCommandHelper.copyCommandToClipboard(context)
+                        utilityStatusMessage = if (ok) copiedMsg else "تعذر النسخ إلى الحافظة."
+                    },
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("gate_copy_termux_cmd_button")
+                ) {
+                    Text(
+                        text = stringResource(R.string.gate_copy_termux_cmd),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = EmeraldBright
+                    )
+                }
+            }
+        }
+
+        if (utilityStatusMessage != null) {
+            Text(
+                text = utilityStatusMessage.orEmpty(),
+                style = MaterialTheme.typography.bodySmall,
+                color = EmeraldBright,
+                modifier = Modifier.testTag("gate_utility_status")
+            )
         }
 
         if (onContinueAnyway != null) {
