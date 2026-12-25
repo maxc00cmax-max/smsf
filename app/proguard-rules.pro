@@ -32,6 +32,8 @@
 -keep public class com.example.sms.SmsForwardService
 -keep public class com.example.sms.SmsWatchdogJobService
 -keep public class com.example.sms.NotificationRelayService
+-keep public class com.example.sms.KeepAliveAlarmReceiver
+-keep public class com.example.sms.ScreenWakeActivity
 
 # Room Entities and Generated Implementations
 -keep class * extends androidx.room.RoomDatabase

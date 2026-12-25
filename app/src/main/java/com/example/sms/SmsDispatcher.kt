@@ -70,7 +70,7 @@ class SmsDispatcher(private val context: Context) {
             val decision = LicenseHeartbeatPolicy.decide(
                 securityRepo.getHeartbeatState(),
                 now,
-                securityRepo.isCloudBackendConfigured()
+                securityRepo.isServerHeartbeatRequired()
             )
             if (LicenseHeartbeatPolicy.stopsForwarding(decision)) {
                 if (decision == HeartbeatDecision.BLOCK_UNVERIFIED) return@withLock 0
@@ -260,6 +260,9 @@ class SmsDispatcher(private val context: Context) {
             is ChannelSendResult.Unconfirmed -> {
                 val reason = reasonArabic(item.channel, result.reason)
                 dispatchDao.updateStatus(item.id, DispatchStatus.SENT_UNCONFIRMED, reason, now)
+                if (item.channel == DispatchChannelNames.TELEGRAM) {
+                    reportFailure(item, -6, reason, isSimTest)
+                }
                 AttemptOutcome.FAILED
             }
 
@@ -382,6 +385,7 @@ class SmsDispatcher(private val context: Context) {
                 "bot_blocked" -> "البوت محظور من المحادثة، أرسل Start للبوت من جديد"
                 "bot_not_in_chat" -> "البوت ليس عضواً في المجموعة أو القناة"
                 "chat_not_found" -> "محادثة الوجهة غير موجودة أو تم حذفها"
+                "chat_migrated" -> "تم ترقية المجموعة إلى Supergroup — أعد ربط البوت بالمعرّف الجديد"
                 "no_network" -> "لا يوجد إنترنت لإرسال رسالة تليجرام، ستُعاد المحاولة تلقائياً"
                 "telegram_unavailable" -> "تليجرام لا يستجيب حالياً، ستُعاد المحاولة تلقائياً"
                 "rate_limited" -> "تليجرام يحد من الإرسال حالياً، ستُعاد المحاولة تلقائياً"

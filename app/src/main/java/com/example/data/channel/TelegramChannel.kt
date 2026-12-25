@@ -17,8 +17,15 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.PortUnreachableException
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.net.UnknownServiceException
 import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 
 /**
  * Sends one queued message to the customer's own Telegram bot.
@@ -45,7 +52,7 @@ class TelegramChannel(
         for (chunk in chunks) {
             val result = sendChunk(chunk)
             if (result !is ChannelSendResult.Accepted) {
-                // A partially delivered multi-part message is reported as rejected on purpose:
+                // A partially delivered multi-part message is reported as unconfirmed on purpose:
                 // retrying it would duplicate the chunks that already landed.
                 return@withContext if (sent > 0) {
                     ChannelSendResult.Unconfirmed("partial_delivery")
@@ -90,17 +97,43 @@ class TelegramChannel(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: UnknownHostException) {
-            ChannelSendResult.Deferred("no_network", 60_000L, e)
-        } catch (e: ConnectException) {
-            ChannelSendResult.Deferred("no_network", 60_000L, e)
-        } catch (_: IOException) {
-            ChannelSendResult.Unconfirmed("unconfirmed_delivery")
+        } catch (e: IOException) {
+            classifyTransportError(e)
         }
     }
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * Distinguishes definite pre-send network failures (DNS, TCP connect, route, TLS handshake,
+         * connect timeout) from ambiguous mid-flight failures after request bytes may have left.
+         */
+        internal fun classifyTransportError(error: IOException): ChannelSendResult {
+            val msg = error.message.orEmpty().lowercase()
+            val definitelyNotSent = when (error) {
+                is UnknownHostException,
+                is ConnectException,
+                is NoRouteToHostException,
+                is PortUnreachableException,
+                is UnknownServiceException,
+                is SSLHandshakeException,
+                is SSLPeerUnverifiedException -> true
+                is SocketTimeoutException -> msg.contains("connect") || msg.contains("failed to connect")
+                is SocketException -> msg.contains("network is unreachable") ||
+                    msg.contains("enetunreach") ||
+                    msg.contains("enonet") ||
+                    msg.contains("ehostunreach") ||
+                    msg.contains("econnrefused") ||
+                    msg.contains("failed to connect")
+                else -> false
+            }
+            return if (definitelyNotSent) {
+                ChannelSendResult.Deferred("no_network", 60_000L, error)
+            } else {
+                ChannelSendResult.Unconfirmed("unconfirmed_delivery")
+            }
+        }
 
         /**
          * The whole error policy in one pure function, so every branch can be checked without a
@@ -122,7 +155,11 @@ class TelegramChannel(
                 if (description.contains("blocked")) "bot_blocked" else "bot_not_in_chat"
             )
             code == 400 -> ChannelSendResult.Rejected(
-                if (description.contains("chat not found")) "chat_not_found" else "bad_request"
+                when {
+                    description.contains("upgraded to a supergroup") -> "chat_migrated"
+                    description.contains("chat not found") -> "chat_not_found"
+                    else -> "bad_request"
+                }
             )
             code >= 500 -> ChannelSendResult.Unconfirmed("unconfirmed_delivery")
             else -> ChannelSendResult.Rejected("unexpected_status_$code")
@@ -131,16 +168,15 @@ class TelegramChannel(
         /** The shared client. Kept public because tests build their own. */
         fun defaultClient(): OkHttpClient = sharedClient
 
-        // One client per process. OkHttp keeps a connection pool and a dispatcher thread pool
-        // inside every instance, so building one per message churned threads and sockets on a
-        // phone that is supposed to sit in a shop for months.
+        // One client per process. Shortened pool keep-alive and retryOnConnectionFailure(true)
+        // avoid stale carrier-NAT sockets silently dropping real sends on mobile networks.
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectionPool(ConnectionPool(5, 5, TimeUnit.MINUTES))
-                .connectTimeout(5, TimeUnit.SECONDS)
-                .readTimeout(10, TimeUnit.SECONDS)
-                .writeTimeout(10, TimeUnit.SECONDS)
-                .retryOnConnectionFailure(false)
+                .connectionPool(ConnectionPool(5, 90, TimeUnit.SECONDS))
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .followRedirects(false)
                 .followSslRedirects(false)
                 .build()

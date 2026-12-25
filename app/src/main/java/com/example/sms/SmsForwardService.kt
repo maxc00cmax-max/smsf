@@ -65,17 +65,25 @@ class SmsForwardService : Service() {
     private var lastInboxCatchUpAtMs = 0L
     private var lastHealthCheckAtMs = 0L
     @Volatile private var lastNotifiedText: String? = null
+    @Volatile private var lastHadInternet = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         _isRunning.value = true
-        // The foreground notification is the service's life support: if the system refuses it, the
-        // service is finished either way, but the app must not die with it.
+        // The foreground notification is the service's life support: if the system refuses it,
+        // drain any queued messages immediately before Android reclaims the background service.
+        var foregroundStarted = false
         FrameworkCallbackGuard.guard {
             // Immediately enter foreground with lightweight notification (no Main-thread Keystore IO)
             startForegroundCompat(buildNotification(getString(R.string.service_notification_title), getString(R.string.service_notification_text_paused)))
+            foregroundStarted = true
+        }
+        if (!foregroundStarted) {
+            serviceScope.launch {
+                FrameworkCallbackGuard.guard { drainWithWakeLock() }
+            }
         }
         FrameworkCallbackGuard.guard { registerNetworkCallback() }
         FrameworkCallbackGuard.guard { registerSmsInboxObserver() }
@@ -146,15 +154,22 @@ class SmsForwardService : Service() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                lastHadInternet = true
                 scheduleNetworkFlush()
             }
 
+            override fun onLost(network: Network) {
+                lastHadInternet = false
+            }
+
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                if (
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                ) {
+                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                if (hasInternet && (!lastHadInternet || validated)) {
+                    lastHadInternet = true
                     scheduleNetworkFlush()
+                } else if (!hasInternet) {
+                    lastHadInternet = false
                 }
             }
         }
@@ -334,7 +349,7 @@ class SmsForwardService : Service() {
                 val decision = LicenseHeartbeatPolicy.decide(
                     repo.getHeartbeatState(),
                     now,
-                    repo.isCloudBackendConfigured()
+                    repo.isServerHeartbeatRequired()
                 )
 
                 // A revoked or expired licence ends the service: the rows are marked failed with
@@ -384,7 +399,7 @@ class SmsForwardService : Service() {
         nowMs: Long
     ) {
         if (license.isUngated) return
-        if (!repo.isCloudBackendConfigured()) return
+        if (!repo.isServerHeartbeatRequired()) return
         val state = repo.getHeartbeatState()
         if (!LicenseHeartbeatPolicy.isDue(state, nowMs, jitteredIntervalMs(state))) return
 
@@ -457,7 +472,7 @@ class SmsForwardService : Service() {
         val decision = LicenseHeartbeatPolicy.decide(
             repo.getHeartbeatState(),
             System.currentTimeMillis(),
-            repo.isCloudBackendConfigured()
+            repo.isServerHeartbeatRequired()
         )
         val destination = config.destinationLabel()
 
@@ -484,7 +499,9 @@ class SmsForwardService : Service() {
         if (text == lastNotifiedText) return
         lastNotifiedText = text
         val mgr = getSystemService(NotificationManager::class.java)
-        mgr?.notify(NOTIFICATION_ID, buildNotification(getString(R.string.service_notification_title), text))
+        runCatching {
+            mgr?.notify(NOTIFICATION_ID, buildNotification(getString(R.string.service_notification_title), text))
+        }
     }
 
     private fun buildNotification(title: String, text: String): Notification {

@@ -178,4 +178,18 @@ class TelegramDirectConnectorNetworkTest {
         }
         assertTrue(outcome is TelegramDirectConnector.Outcome.Failed)
     }
+
+    @Test
+    fun aWebhookConflictExplainsTheFixPlainly() {
+        val outcome = runBlocking {
+            connector(
+                mapOf(
+                    "getMe" to meOk,
+                    "getUpdates" to (409 to """{"ok":false,"description":"Conflict: can't use getUpdates method while webhook is active"}""")
+                )
+            ).connect(token)
+        }
+        assertTrue(outcome is TelegramDirectConnector.Outcome.Failed)
+        assertTrue((outcome as TelegramDirectConnector.Outcome.Failed).message.contains("Webhook"))
+    }
 }

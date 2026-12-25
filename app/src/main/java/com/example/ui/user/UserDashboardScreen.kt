@@ -1,6 +1,8 @@
 package com.example.ui.user
 
 import android.Manifest
+import android.content.Intent
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -326,22 +328,37 @@ fun UserDashboardScreen(
 
                     item(key = "capability_overview") {
                         CapabilityOverviewCard(
-                            states = capabilityStates(state),
+                            states = capabilityStates(state, dispatches),
+                            settingsLocked = state.settingsFrozen && !state.adminSessionActive,
                             onToggle = { capability, enabled ->
                                 val selection = state.forwardingConfig.channelSelection
                                 when (capability) {
                                     Capability.NOTIFICATIONS -> onSetNotificationCapture(enabled)
                                     Capability.SMS_INBOX -> onSetSmsCapture(enabled)
-                                    Capability.TELEGRAM -> onSetChannelSelection(
-                                        channelSelectionWith(telegram = enabled, sms = selection.usesSms)
-                                    )
-                                    Capability.SMS_DELIVERY -> onSetChannelSelection(
-                                        channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
-                                    )
+                                    Capability.TELEGRAM -> {
+                                        if (!enabled && !selection.usesSms) {
+                                            // Do not silently turn SMS delivery ON when disabling Telegram.
+                                            onToggleForwarding(false)
+                                        } else {
+                                            onSetChannelSelection(
+                                                channelSelectionWith(telegram = enabled, sms = selection.usesSms)
+                                            )
+                                        }
+                                    }
+                                    Capability.SMS_DELIVERY -> {
+                                        if (!enabled && !selection.usesTelegram) {
+                                            onToggleForwarding(false)
+                                        } else {
+                                            onSetChannelSelection(
+                                                channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
+                                            )
+                                        }
+                                    }
                                 }
                             },
                             onFix = { capability ->
                                 val perms = state.permissions
+                                val config = state.forwardingConfig
                                 when (capability) {
                                     Capability.NOTIFICATIONS -> when {
                                         !perms.notificationAccessGranted -> PermissionsHelper.openSettingsWithFallback(
@@ -350,11 +367,11 @@ fun UserDashboardScreen(
                                             notificationListFallback = true
                                         )
                                         !state.listenerConnected -> onRunFullDiagnostic()
-                                        (!state.forwardingConfig.notificationCaptureAll &&
-                                            state.forwardingConfig.effectiveNotificationPackages().isEmpty()) ||
-                                            !state.forwardingConfig.notificationRuleVerified -> {
+                                        !config.hasNotificationScope || !config.notificationRuleVerified -> {
                                             activeSettingsPage = SettingsSubPage.NOTIFICATION_TARGET
                                         }
+                                        !config.isForwardingEnabled -> onToggleForwarding(true)
+                                        !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
                                         else -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             PermissionsHelper.buildAppDetailsSettingsIntent(context)
@@ -365,30 +382,45 @@ fun UserDashboardScreen(
                                             if (!perms.receiveSms) add(Manifest.permission.RECEIVE_SMS)
                                             if (!perms.readSms) add(Manifest.permission.READ_SMS)
                                         }
-                                        if (missing.isNotEmpty()) {
-                                            permissionLauncher.launch(missing.toTypedArray())
-                                        } else {
-                                            PermissionsHelper.openSettingsWithFallback(
+                                        when {
+                                            missing.isNotEmpty() -> permissionLauncher.launch(missing.toTypedArray())
+                                            !config.hasSmsTargetScope || !config.smsRuleVerified -> {
+                                                activeSettingsPage = SettingsSubPage.SMS_SOURCE
+                                            }
+                                            !config.isForwardingEnabled -> onToggleForwarding(true)
+                                            !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                            else -> PermissionsHelper.openSettingsWithFallback(
                                                 context,
                                                 PermissionsHelper.buildAppDetailsSettingsIntent(context)
                                             )
                                         }
                                     }
-                                    Capability.SMS_DELIVERY -> if (!perms.sendSms) {
-                                        permissionLauncher.launch(arrayOf(Manifest.permission.SEND_SMS))
-                                    } else {
-                                        PermissionsHelper.openSettingsWithFallback(
+                                    Capability.SMS_DELIVERY -> when {
+                                        !perms.sendSms -> permissionLauncher.launch(arrayOf(Manifest.permission.SEND_SMS))
+                                        !config.isSmsTargetReady || !config.hasActiveSmsDestination -> {
+                                            activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                        }
+                                        !config.isForwardingEnabled -> onToggleForwarding(true)
+                                        !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                        else -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             PermissionsHelper.buildAppDetailsSettingsIntent(context)
                                         )
                                     }
                                     Capability.TELEGRAM -> when {
-                                        !state.telegramConnected -> activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                        !state.forwardingConfig.isForwardingEnabled -> onToggleForwarding(true)
+                                        !state.telegramConnected || !config.hasActiveTelegramBotRoute -> {
+                                            activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                        }
+                                        !state.internetAvailable -> PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            Intent(Settings.ACTION_WIRELESS_SETTINGS)
+                                        )
                                         !perms.backgroundDataAllowed -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             com.example.sms.BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
                                         )
+                                        !config.isForwardingEnabled -> onToggleForwarding(true)
+                                        !state.serviceRunning -> onRunFullDiagnostic()
                                         else -> activeSettingsPage = SettingsSubPage.DESTINATIONS
                                     }
                                 }
@@ -447,9 +479,25 @@ fun UserDashboardScreen(
     }
 }
 
-private fun capabilityStates(state: MainUiState): List<CapabilityState> {
+private fun capabilityStates(
+    state: MainUiState,
+    dispatches: List<SmsDispatchEntity>
+): List<CapabilityState> {
     val config = state.forwardingConfig
     val permissions = state.permissions
+    val latestTelegram = dispatches.firstOrNull {
+        it.channel == com.example.data.channel.DispatchChannelNames.TELEGRAM
+    }
+    val lastTelegramError = if (
+        latestTelegram != null &&
+        latestTelegram.status != com.example.data.DispatchStatus.SENT &&
+        latestTelegram.status != com.example.data.DispatchStatus.DELIVERED &&
+        !latestTelegram.errorReason.isNullOrBlank()
+    ) {
+        latestTelegram.errorReason
+    } else {
+        null
+    }
     return listOf(
         CapabilityStatusPolicy.notifications(
             captureEnabled = config.notificationForwardingEnabled,
@@ -457,7 +505,10 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
             selectedApps = config.effectiveNotificationPackages(),
             ruleVerified = config.notificationRuleVerified,
             destinationReady = config.isDestinationReady,
-            captureAll = config.notificationCaptureAll
+            captureAll = config.notificationCaptureAll,
+            accessGranted = permissions.notificationAccessGranted,
+            hasScope = config.hasNotificationScope,
+            forwardingEnabled = config.isForwardingEnabled
         ),
         CapabilityStatusPolicy.smsInbox(
             forwardingEnabled = config.isForwardingEnabled,
@@ -465,19 +516,27 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
             canReadSms = permissions.readSms,
             canReceiveSms = permissions.receiveSms,
             ruleVerified = config.smsRuleVerified,
-            destinationReady = config.isDestinationReady
+            destinationReady = config.isDestinationReady,
+            hasSmsTarget = config.hasSmsTargetScope
         ),
         CapabilityStatusPolicy.telegram(
             forwardingEnabled = config.isForwardingEnabled,
             connected = state.telegramConnected,
-            destinationReady = config.isDestinationReady,
-            telegramSelected = config.channelSelection.usesTelegram
+            destinationReady = config.hasEnabledTelegramBot,
+            telegramSelected = config.channelSelection.usesTelegram,
+            hasActiveRoute = config.hasActiveTelegramBotRoute,
+            internetAvailable = state.internetAvailable,
+            backgroundDataAllowed = permissions.backgroundDataAllowed,
+            serviceRunning = state.serviceRunning,
+            lastTelegramError = lastTelegramError
         ),
         CapabilityStatusPolicy.smsDelivery(
             forwardingEnabled = config.isForwardingEnabled,
             canSendSms = permissions.sendSms,
             targetVerified = config.targetVerified,
-            destinationReady = config.isDestinationReady
+            destinationReady = config.isDestinationReady,
+            smsSelected = config.channelSelection.usesSms,
+            smsDestinationEnabled = config.hasActiveSmsDestination
         )
     )
 }

@@ -9,6 +9,13 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.SocketException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 
 /**
  * The Telegram send policy: how an answer from Telegram turns into what the queue does next.
@@ -99,6 +106,45 @@ class TelegramChannelDispatchTest {
     @Test
     fun `a server error leaves delivery uncertain rather than retrying the request`() {
         assertEquals(ChannelSendResult.Unconfirmed("unconfirmed_delivery"), classify(502))
+    }
+
+    @Test
+    fun `a supergroup migration is reported explicitly rather than generic bad request`() {
+        assertEquals(
+            ChannelSendResult.Rejected("chat_migrated"),
+            classify(400, description = "bad request: group chat was upgraded to a supergroup chat")
+        )
+    }
+
+    @Test
+    fun `pre-send network errors are deferred for automatic retry instead of silently unconfirmed`() {
+        assertTrue(TelegramChannel.classifyTransportError(UnknownHostException("api.telegram.org")) is ChannelSendResult.Deferred)
+        assertTrue(TelegramChannel.classifyTransportError(ConnectException("failed to connect")) is ChannelSendResult.Deferred)
+        assertTrue(TelegramChannel.classifyTransportError(NoRouteToHostException("no route")) is ChannelSendResult.Deferred)
+        assertTrue(TelegramChannel.classifyTransportError(SSLHandshakeException("handshake failed")) is ChannelSendResult.Deferred)
+        assertTrue(TelegramChannel.classifyTransportError(SocketTimeoutException("failed to connect to api.telegram.org/149.154.167.220 (port 443)")) is ChannelSendResult.Deferred)
+        assertTrue(TelegramChannel.classifyTransportError(SocketException("Network is unreachable")) is ChannelSendResult.Deferred)
+    }
+
+    @Test
+    fun `mid-flight read timeout stays unconfirmed to avoid duplicate alerts`() {
+        assertEquals(
+            ChannelSendResult.Unconfirmed("unconfirmed_delivery"),
+            TelegramChannel.classifyTransportError(SocketTimeoutException("Read timed out"))
+        )
+        assertEquals(
+            ChannelSendResult.Unconfirmed("unconfirmed_delivery"),
+            TelegramChannel.classifyTransportError(IOException("unexpected end of stream"))
+        )
+    }
+
+    @Test
+    fun `shared telegram client retries connection failures and gives mobile networks enough time`() {
+        val client = TelegramChannel.defaultClient()
+        assertTrue(client.retryOnConnectionFailure)
+        assertTrue(client.connectTimeoutMillis >= 15_000)
+        assertTrue(client.readTimeoutMillis >= 20_000)
+        assertTrue(client.writeTimeoutMillis >= 20_000)
     }
 
     @Test

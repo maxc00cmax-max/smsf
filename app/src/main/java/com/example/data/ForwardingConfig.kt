@@ -85,9 +85,12 @@ data class ForwardingConfig(
                 (dest.smsMatchMode == SectionMatchMode.ALL_SMS || dest.smsSectionFilter.isNotBlank())
         }
 
+    val hasSmsTargetScope: Boolean
+        get() = matchMode == SectionMatchMode.ALL_SMS || sectionName.isNotBlank() || hasBotSmsScope
+
     val isSmsSourceReady: Boolean
         get() = smsForwardingEnabled &&
-            (matchMode == SectionMatchMode.ALL_SMS || sectionName.isNotBlank() || hasBotSmsScope) &&
+            hasSmsTargetScope &&
             smsRuleVerified
 
     fun effectiveNotificationPackages(): Set<String> {
@@ -109,10 +112,13 @@ data class ForwardingConfig(
                     (dest.notificationPatternFilter.isNotBlank() && (notificationCaptureAll || notificationPackages.isNotEmpty())))
         }
 
+    val hasNotificationScope: Boolean
+        get() = hasGlobalNotificationScope || hasBotNotificationScope
+
     val isNotificationSourceReady: Boolean
         get() = notificationForwardingEnabled &&
             notificationRuleVerified &&
-            (hasGlobalNotificationScope || hasBotNotificationScope)
+            hasNotificationScope
 
     /** How the notification source describes itself, in the words the screens and the notification use. */
     fun notificationScopeLabel(everyAppLabel: String = "كل التطبيقات"): String =
@@ -121,9 +127,33 @@ data class ForwardingConfig(
     val isSmsTargetReady: Boolean
         get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified
 
+    val hasActiveSmsDestination: Boolean
+        get() = if (hasDestinationStore || destinations.isNotEmpty()) {
+            destinations.any {
+                it.kind == DestinationKind.SMS &&
+                    it.enabled &&
+                    it.isComplete &&
+                    it.phone == targetPhoneNumber
+            }
+        } else {
+            isSmsTargetReady
+        }
+
     val hasEnabledTelegramBot: Boolean
         get() = if (hasDestinationStore || destinations.isNotEmpty()) {
             destinations.any { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        } else {
+            telegramConnected
+        }
+
+    val hasActiveTelegramBotRoute: Boolean
+        get() = if (hasDestinationStore || destinations.isNotEmpty()) {
+            destinations.any {
+                it.kind == DestinationKind.TELEGRAM &&
+                    it.enabled &&
+                    it.isComplete &&
+                    (it.acceptSms || it.acceptNotifications)
+            }
         } else {
             telegramConnected
         }

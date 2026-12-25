@@ -91,4 +91,25 @@ class TelegramDirectConnectorTest {
         )
         assertTrue(TelegramDirectConnector.parseChats(body).isEmpty())
     }
+
+    @Test
+    fun `channel posts and newly added group memberships are discovered`() {
+        val body = JSONObject(
+            """
+            {"ok":true,"result":[
+              {"update_id":1,"channel_post":{"message_id":9,"text":"إشعار قناة","chat":{"id":-10077,"type":"channel","title":"قناة المحل"}}},
+              {"update_id":2,"my_chat_member":{"chat":{"id":-10088,"type":"supergroup","title":"مجموعة الإدارة"},"new_chat_member":{"status":"administrator"}}},
+              {"update_id":3,"my_chat_member":{"chat":{"id":-10099,"type":"group","title":"مجموعة محذوفة"},"new_chat_member":{"status":"left"}}},
+              {"update_id":4,"my_chat_member":{"chat":{"id":-10100,"type":"group","title":"مجموعة مطرودة"},"new_chat_member":{"status":"kicked"}}}
+            ]}
+            """.trimIndent()
+        )
+        val chats = TelegramDirectConnector.parseChats(body)
+        assertEquals(2, chats.size)
+        assertEquals("-10077", chats[0].chatId)
+        assertEquals("قناة المحل", chats[0].title)
+        assertEquals("-10088", chats[1].chatId)
+        assertEquals("مجموعة الإدارة", chats[1].title)
+        assertEquals("تمت إضافة البوت", chats[1].lastText)
+    }
 }

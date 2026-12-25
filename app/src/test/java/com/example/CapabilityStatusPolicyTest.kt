@@ -134,4 +134,148 @@ class CapabilityStatusPolicyTest {
         assertFalse(state.ready)
         assertTrue(state.blockingReason.orEmpty().contains("التحويل الرئيسية"))
     }
+
+    @Test
+    fun telegramFlagsClosedRouteNoInternetRestrictedDataStoppedServiceAndLatestError() {
+        val closedRoute = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = true,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true,
+            hasActiveRoute = false
+        )
+        assertFalse(closedRoute.ready)
+        assertTrue(closedRoute.blockingReason.orEmpty().contains("مغلق"))
+
+        val noInternet = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = true,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true,
+            internetAvailable = false
+        )
+        assertFalse(noInternet.ready)
+        assertTrue(noInternet.blockingReason.orEmpty().contains("الإنترنت"))
+
+        val restrictedData = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = true,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true,
+            backgroundDataAllowed = false
+        )
+        assertFalse(restrictedData.ready)
+        assertTrue(restrictedData.blockingReason.orEmpty().contains("الخلفية"))
+
+        val stoppedService = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = true,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true,
+            serviceRunning = false
+        )
+        assertFalse(stoppedService.ready)
+        assertTrue(stoppedService.blockingReason.orEmpty().contains("الخدمة") || stoppedService.blockingReason.orEmpty().contains("خدمة"))
+
+        val latestError = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = true,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true,
+            lastTelegramError = "chat not found"
+        )
+        assertFalse(latestError.ready)
+        assertTrue(latestError.blockingReason.orEmpty().contains("chat not found"))
+    }
+
+    @Test
+    fun notificationsFlagsDisconnectedListenerMissingKeywordAndMasterSwitchOff() {
+        val disconnected = CapabilityStatusPolicy.notifications(
+            captureEnabled = true,
+            listenerConnected = false,
+            selectedApps = setOf("com.bank"),
+            ruleVerified = true,
+            destinationReady = true,
+            accessGranted = true
+        )
+        assertFalse(disconnected.ready)
+        assertTrue(disconnected.blockingReason.orEmpty().contains("منفصلة"))
+
+        val missingKeyword = CapabilityStatusPolicy.notifications(
+            captureEnabled = true,
+            listenerConnected = true,
+            selectedApps = setOf("com.bank"),
+            ruleVerified = true,
+            destinationReady = true,
+            hasScope = false
+        )
+        assertFalse(missingKeyword.ready)
+        assertTrue(missingKeyword.blockingReason.orEmpty().contains("كلمة مفتاحية"))
+
+        val masterOff = CapabilityStatusPolicy.notifications(
+            captureEnabled = true,
+            listenerConnected = true,
+            selectedApps = setOf("com.bank"),
+            ruleVerified = true,
+            destinationReady = true,
+            forwardingEnabled = false
+        )
+        assertTrue(masterOff.enabled)
+        assertFalse(masterOff.ready)
+        assertTrue(masterOff.blockingReason.orEmpty().contains("التحويل الرئيسية"))
+    }
+
+    @Test
+    fun smsInboxStaysOnWhenMasterSwitchOffAndFlagsMissingTarget() {
+        val masterOff = CapabilityStatusPolicy.smsInbox(
+            forwardingEnabled = false,
+            smsEnabled = true,
+            canReadSms = true,
+            canReceiveSms = true,
+            ruleVerified = true,
+            destinationReady = true
+        )
+        assertTrue(masterOff.enabled)
+        assertFalse(masterOff.ready)
+        assertTrue(masterOff.blockingReason.orEmpty().contains("التحويل الرئيسية"))
+
+        val noTarget = CapabilityStatusPolicy.smsInbox(
+            forwardingEnabled = true,
+            smsEnabled = true,
+            canReadSms = true,
+            canReceiveSms = true,
+            ruleVerified = true,
+            destinationReady = true,
+            hasSmsTarget = false
+        )
+        assertFalse(noTarget.ready)
+        assertTrue(noTarget.blockingReason.orEmpty().contains("مرسل أو صندوق"))
+    }
+
+    @Test
+    fun smsDeliveryReflectsChannelSelectionAndDisabledDestination() {
+        val telegramOnly = CapabilityStatusPolicy.smsDelivery(
+            forwardingEnabled = true,
+            canSendSms = true,
+            targetVerified = true,
+            destinationReady = true,
+            smsSelected = false,
+            smsDestinationEnabled = true
+        )
+        assertFalse(telegramOnly.enabled)
+        assertFalse(telegramOnly.ready)
+        assertFalse(telegramOnly.needsAttention)
+
+        val disabledSmsDest = CapabilityStatusPolicy.smsDelivery(
+            forwardingEnabled = true,
+            canSendSms = true,
+            targetVerified = true,
+            destinationReady = true,
+            smsSelected = true,
+            smsDestinationEnabled = false
+        )
+        assertTrue(disabledSmsDest.enabled)
+        assertFalse(disabledSmsDest.ready)
+        assertTrue(disabledSmsDest.blockingReason.orEmpty().contains("معطّلة"))
+    }
 }

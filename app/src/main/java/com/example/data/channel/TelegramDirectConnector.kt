@@ -56,8 +56,12 @@ class TelegramDirectConnector(
                 val updates = call("https://api.telegram.org/bot$token/getUpdates?limit=100", null)
                 if (!updates.ok) {
                     return@withContext Outcome.Failed(
-                        if (updates.unauthorized) "التوكن غير صالح أو تم إلغاؤه من BotFather"
-                        else "تعذر قراءة محادثات البوت: ${updates.description.ifBlank { "لا يوجد اتصال" }}"
+                        when {
+                            updates.unauthorized -> "التوكن غير صالح أو تم إلغاؤه من BotFather"
+                            updates.statusCode == 409 || updates.description.contains("webhook", ignoreCase = true) ->
+                                "البوت مرتبط بـ Webhook نشط — احذفه أو أدخل Chat ID يدوياً أو أنشئ بوتاً جديداً"
+                            else -> "تعذر قراءة محادثات البوت: ${updates.description.ifBlank { "لا يوجد اتصال" }}"
+                        }
                     )
                 }
                 val chats = parseChats(updates.body)
@@ -105,6 +109,7 @@ class TelegramDirectConnector(
 
     private class Reply(
         val ok: Boolean,
+        val statusCode: Int,
         val unauthorized: Boolean,
         val description: String,
         val body: JSONObject
@@ -122,6 +127,7 @@ class TelegramDirectConnector(
             val json = runCatching { JSONObject(text) }.getOrNull() ?: JSONObject()
             return Reply(
                 ok = response.isSuccessful && json.optBoolean("ok", false),
+                statusCode = response.code,
                 unauthorized = response.code == 401,
                 description = json.optString("description"),
                 body = json
@@ -132,6 +138,8 @@ class TelegramDirectConnector(
     private fun describeSendFailure(reply: Reply): String = when {
         reply.unauthorized -> "التوكن غير صالح أو تم إلغاؤه من BotFather"
         reply.description.contains("blocked", ignoreCase = true) -> "البوت محظور. افتح البوت في تليجرام واضغط Start"
+        reply.description.contains("upgraded to a supergroup", ignoreCase = true) ->
+            "تم ترقية المجموعة إلى Supergroup — أعد ربط البوت بالمعرّف الجديد"
         reply.description.contains("chat not found", ignoreCase = true) ->
             "لم نجد المحادثة. افتح البوت واضغط Start ثم أعد المحاولة"
         reply.description.contains("deactivated", ignoreCase = true) ->
@@ -143,13 +151,15 @@ class TelegramDirectConnector(
     companion object {
         const val TEST_MESSAGE = "رسالة تجريبية من حصن الرسائل. إن وصلتك هذه الرسالة فقناة تليجرام تعمل."
 
-        // BotFather tokens look like 123456789:AA... and are at least 30 characters of payload.
-        private val BOT_TOKEN_PATTERN = Regex("^[0-9]{6,12}:[A-Za-z0-9_-]{30,64}$")
+        // BotFather tokens look like 123456789:AA... with a numeric bot id and URL-safe payload.
+        private val BOT_TOKEN_PATTERN = Regex("^[0-9]{5,16}:[A-Za-z0-9_-]{25,100}$")
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(12, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(20, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .build()
 
         /** The bot's @username, from a getMe reply. */
@@ -159,7 +169,8 @@ class TelegramDirectConnector(
         }
 
         /**
-         * Every distinct chat that has ever written to the bot, newest text kept.
+         * Every distinct chat that has written to the bot, posted in a channel it belongs to, or
+         * added it as a member/admin, newest text kept.
          *
          * Telegram returns updates oldest first and keeps them for 24 hours, so the last message
          * for a chat is the most useful line to show when asking which chat to use.
@@ -168,8 +179,13 @@ class TelegramDirectConnector(
             val updates = body.optJSONArray("result") ?: JSONArray()
             val byChat = LinkedHashMap<String, TelegramChatCandidate>()
             for (i in 0 until updates.length()) {
-                val message = updates.optJSONObject(i)?.optJSONObject("message") ?: continue
-                val chat = message.optJSONObject("chat") ?: continue
+                val update = updates.optJSONObject(i) ?: continue
+                val message = update.optJSONObject("message")
+                    ?: update.optJSONObject("channel_post")
+                val myChatMember = if (message == null) update.optJSONObject("my_chat_member") else null
+                val memberStatus = myChatMember?.optJSONObject("new_chat_member")?.optString("status").orEmpty()
+                if (myChatMember != null && (memberStatus == "left" || memberStatus == "kicked")) continue
+                val chat = (message ?: myChatMember)?.optJSONObject("chat") ?: continue
                 val id = chat.optLong("id", 0L)
                 if (id == 0L) continue
                 val key = id.toString()
@@ -179,11 +195,14 @@ class TelegramDirectConnector(
                         .joinToString(" ")
                         .ifBlank { chat.optString("username") }
                 }
+                val lastText = message?.optString("text").orEmpty().ifBlank {
+                    if (myChatMember != null) "تمت إضافة البوت" else byChat[key]?.lastText.orEmpty()
+                }
                 byChat[key] = TelegramChatCandidate(
                     chatId = key,
                     type = chat.optString("type"),
                     title = title,
-                    lastText = message.optString("text")
+                    lastText = lastText
                 )
             }
             return byChat.values.toList()

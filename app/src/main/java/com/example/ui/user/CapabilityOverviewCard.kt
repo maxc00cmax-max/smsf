@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
@@ -40,7 +41,8 @@ import com.example.ui.theme.TextSecondary
 fun CapabilityOverviewCard(
     states: List<CapabilityState>,
     onToggle: (Capability, Boolean) -> Unit,
-    onFix: ((Capability) -> Unit)? = null
+    onFix: ((Capability) -> Unit)? = null,
+    settingsLocked: Boolean = false
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
@@ -61,6 +63,13 @@ fun CapabilityOverviewCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+            if (settingsLocked) {
+                Text(
+                    text = "الإعدادات مقفولة (النسخة الأوفلاين) — تعديل المفاتيح يتطلب توكين الأدمن.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = AmberAccent
+                )
+            }
             states.forEach { state ->
                 CapabilityRow(
                     state = state,
@@ -94,13 +103,16 @@ private fun CapabilityRow(
             Text(
                 text = statusText(state),
                 style = MaterialTheme.typography.labelSmall,
-                color = statusColor(state)
+                color = statusColor(state),
+                maxLines = 2
             )
         }
         if (state.needsAttention && onFix != null) {
             TextButton(
                 onClick = onFix,
-                modifier = Modifier.testTag("capability_fix_${state.capability.name}")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("capability_fix_${state.capability.name}")
             ) {
                 Text(
                     text = stringResource(R.string.action_fix),

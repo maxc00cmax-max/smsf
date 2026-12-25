@@ -61,12 +61,12 @@ class AuditUpgradesUnitTest {
     }
 
     @Test
-    fun `telegram send client uses tight timeouts, pooling, and disables retries and redirects`() {
+    fun `telegram send client uses resilient mobile timeouts, connection retries, and disables redirects`() {
         val client = TelegramChannel.defaultClient()
-        assertEquals(5_000, client.connectTimeoutMillis)
-        assertEquals(10_000, client.readTimeoutMillis)
-        assertEquals(10_000, client.writeTimeoutMillis)
-        assertFalse(client.retryOnConnectionFailure)
+        assertEquals(15_000, client.connectTimeoutMillis)
+        assertEquals(20_000, client.readTimeoutMillis)
+        assertEquals(20_000, client.writeTimeoutMillis)
+        assertTrue(client.retryOnConnectionFailure)
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)
     }

@@ -419,6 +419,16 @@ class SecurityRepository(
     fun isCloudBackendConfigured(): Boolean =
         isSafePublicHttpsBaseUrl(getCloudBackendUrl().trim().trimEnd('/'))
 
+    /**
+     * True only when this install actually relies on the cloud license server for heartbeats.
+     * Offline-token activations and ungated (-PlicenseGate=false) builds must never be paused or
+     * flagged as unverified even if a build-time CLOUD_BACKEND_URL is baked in.
+     */
+    fun isServerHeartbeatRequired(): Boolean =
+        BuildConfig.LICENSE_GATE_ENABLED &&
+            !OfflineEditionStore(vault).isOfflineEdition() &&
+            isCloudBackendConfigured()
+
     fun getHeartbeatState(): LicenseHeartbeatState = LicenseHeartbeatState(
         lastAttemptAtMs = vault.getLong(KEY_HB_LAST_ATTEMPT_MS, 0L),
         lastSuccessAtMs = vault.getLong(KEY_HB_LAST_SUCCESS_MS, 0L),
