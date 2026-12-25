@@ -468,9 +468,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     oemGuide = bundle.oemGuide,
                     activeSims = bundle.sims,
                     forwardingConfig = bundle.cfg,
-                    telegramConnected = bundle.cfg.telegramConnected || bundle.cfg.destinations.any { d ->
-                        d.kind == DestinationKind.TELEGRAM && d.enabled && d.isComplete
-                    },
+                    telegramConnected = bundle.cfg.hasEnabledTelegramBot,
                     cooldownSeconds = bundle.cooldown,
                     adminSessionExpiresAtMs = bundle.adminSessionExpiresAtMs,
                     screenCaptureProtectionEnabled = bundle.flagSecure,
@@ -1597,6 +1595,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         securityRepo.destinationStore.setEnabled(command.id, command.enabled)
                         if (!command.enabled) failUnsentForDestination(command.id)
                     }
+                    if (command.enabled && existing != null && existing.kind == DestinationKind.TELEGRAM) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        if (!cfg.channelSelection.usesTelegram) {
+                            val nextChannel = if (cfg.isSmsTargetReady) ChannelSelection.BOTH else ChannelSelection.TELEGRAM_ONLY
+                            securityRepo.saveForwardingConfig(cfg.copy(channelSelection = nextChannel), SaveOrigin.INTERNAL)
+                        }
+                        syncConfigForBotRouting(existing.copy(enabled = true))
+                    }
                 }
                 if (command.enabled && existing != null && !existing.enabled && existing.kind == DestinationKind.TELEGRAM) {
                     launch(Dispatchers.IO) {
@@ -1637,6 +1643,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.upsert(command.destination)
+                    }
+                    if (command.destination.enabled) {
+                        syncConfigForBotRouting(command.destination)
                     }
                 }
                 refreshAfterDestinationChange("تم حفظ إعدادات توجيه البوت بنجاح")
@@ -1682,22 +1691,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             SmsDispatcher.withDestinationMutation {
                                 app.securityRepository.destinationStore.upsert(newDest)
                             }
-                            val cfg = securityRepo.getForwardingConfig()
-                            val nextChannel = when {
-                                cfg.channelSelection.usesTelegram -> cfg.channelSelection
-                                cfg.isSmsTargetReady -> ChannelSelection.BOTH
-                                else -> ChannelSelection.TELEGRAM_ONLY
-                            }
-                            val enableNotifForBot = command.acceptNotifications &&
-                                (command.notificationPackageFilter.isNotEmpty() || command.notificationPatternFilter.isNotBlank())
-                            val updatedCfg = cfg.copy(
-                                channelSelection = nextChannel,
-                                notificationForwardingEnabled = cfg.notificationForwardingEnabled || enableNotifForBot,
-                                notificationRuleVerified = cfg.notificationRuleVerified || enableNotifForBot
-                            )
-                            if (updatedCfg != cfg) {
-                                securityRepo.saveForwardingConfig(updatedCfg, SaveOrigin.INTERNAL)
-                            }
+                            syncConfigForBotRouting(newDest)
                         }
                         if (command.notificationPackageFilter.isNotEmpty()) {
                             "تمت إضافة البوت وربطه بـ ${command.notificationPackageFilter.size} تطبيق بنجاح"
@@ -1862,12 +1856,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 forwardingConfig = refreshed,
-                telegramConnected = refreshed.destinations.any { d ->
-                    d.kind == DestinationKind.TELEGRAM && d.isComplete
-                },
+                telegramConnected = refreshed.hasEnabledTelegramBot,
                 telegramStatusMessage = message ?: it.telegramStatusMessage,
                 statusBannerMessage = message ?: it.statusBannerMessage
             )
+        }
+        refreshSystemState()
+    }
+
+    private fun syncConfigForBotRouting(dest: DispatchDestination) {
+        val cfg = securityRepo.getForwardingConfig()
+        val nextChannel = when {
+            dest.kind != DestinationKind.TELEGRAM -> cfg.channelSelection
+            cfg.channelSelection.usesTelegram -> cfg.channelSelection
+            cfg.isSmsTargetReady -> ChannelSelection.BOTH
+            else -> ChannelSelection.TELEGRAM_ONLY
+        }
+        val enableNotifForBot = dest.acceptNotifications &&
+            (dest.notificationPackageFilter.isNotEmpty() || dest.notificationPatternFilter.isNotBlank())
+        val enableSmsForBot = dest.acceptSms &&
+            (dest.smsSectionFilter.isNotBlank() || dest.smsMatchMode == SectionMatchMode.ALL_SMS)
+        val updatedCfg = cfg.copy(
+            channelSelection = nextChannel,
+            notificationForwardingEnabled = cfg.notificationForwardingEnabled || enableNotifForBot,
+            notificationRuleVerified = cfg.notificationRuleVerified || enableNotifForBot,
+            smsForwardingEnabled = cfg.smsForwardingEnabled || enableSmsForBot,
+            smsRuleVerified = cfg.smsRuleVerified || enableSmsForBot
+        )
+        if (updatedCfg != cfg) {
+            securityRepo.saveForwardingConfig(updatedCfg, SaveOrigin.INTERNAL)
         }
     }
 
@@ -2417,6 +2434,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(forwardingConfig = persisted)
                 }
             }
+            if (!refused) {
+                refreshSystemState()
+            }
         }
     }
 
@@ -2485,9 +2505,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusBannerMessage = "الإعدادات مقفولة. القنوات مش هتتغير."
                     )
                 } else {
-                    val hasAnyTelegramBot = updated.telegramConnected || updated.destinations.any { d ->
-                        d.kind == DestinationKind.TELEGRAM && d.enabled && d.isComplete
-                    }
+                    val hasAnyTelegramBot = updated.hasEnabledTelegramBot
                     val banner = when {
                         selection.usesTelegram && !hasAnyTelegramBot ->
                             "تم تفعيل تليجرام — اربط بوت من «البوتات والوجهات» ليبدأ الإرسال."
@@ -2644,7 +2662,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         candidate
                     }
-                    if (securityRepo.saveForwardingConfig(saved)) saved else securityRepo.getForwardingConfig()
+                    if (securityRepo.saveForwardingConfig(saved, SaveOrigin.INTERNAL)) saved else securityRepo.getForwardingConfig()
                 }
             }
             _uiState.update {

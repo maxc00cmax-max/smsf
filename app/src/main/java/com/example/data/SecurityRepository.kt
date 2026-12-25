@@ -258,7 +258,7 @@ class SecurityRepository(
         // An upgraded phone has one bot and one number and no list yet: the migration copies them
         // in, token and all, so nothing has to be entered a second time.
         val destinations = destinationStore.migrateLegacyIfEmpty(phone, legacyTelegramCredentials.load())
-        val telegramReady = destinations.any { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+        val telegramReady = destinations.any { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
 
         return ForwardingConfig(
             smsForwardingEnabled = smsEnabled,
@@ -281,7 +281,7 @@ class SecurityRepository(
             channelSelection = ChannelSelection.fromName(vault.getString(KEY_CFG_CHANNEL_SELECTION)),
             destinations = destinations,
             hasDestinationStore = true,
-            telegramConnected = telegramReady || vault.getBoolean(KEY_CFG_TELEGRAM_CONNECTED, false),
+            telegramConnected = telegramReady,
             bodyRetentionDays = RetentionPolicy.normalizedDays(
                 vault.getInt(KEY_CFG_RETENTION_DAYS, RetentionPolicy.DEFAULT_RETENTION_DAYS)
             ),

@@ -79,9 +79,15 @@ data class ForwardingConfig(
 
     val isForwardingEnabled: Boolean = false
 ) {
+    val hasBotSmsScope: Boolean
+        get() = enabledDestinations().any { dest ->
+            dest.acceptSms &&
+                (dest.smsMatchMode == SectionMatchMode.ALL_SMS || dest.smsSectionFilter.isNotBlank())
+        }
+
     val isSmsSourceReady: Boolean
         get() = smsForwardingEnabled &&
-            (matchMode == SectionMatchMode.ALL_SMS || sectionName.isNotBlank()) &&
+            (matchMode == SectionMatchMode.ALL_SMS || sectionName.isNotBlank() || hasBotSmsScope) &&
             smsRuleVerified
 
     fun effectiveNotificationPackages(): Set<String> {
@@ -115,8 +121,15 @@ data class ForwardingConfig(
     val isSmsTargetReady: Boolean
         get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified
 
+    val hasEnabledTelegramBot: Boolean
+        get() = if (hasDestinationStore || destinations.isNotEmpty()) {
+            destinations.any { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        } else {
+            telegramConnected
+        }
+
     val isTelegramReady: Boolean
-        get() = telegramConnected
+        get() = hasEnabledTelegramBot
 
     /**
      * The destinations that will actually receive a message: on, complete, and of a kind the shop

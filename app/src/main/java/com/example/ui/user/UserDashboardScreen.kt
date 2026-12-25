@@ -343,14 +343,19 @@ fun UserDashboardScreen(
                             onFix = { capability ->
                                 val perms = state.permissions
                                 when (capability) {
-                                    Capability.NOTIFICATIONS -> if (!perms.notificationAccessGranted) {
-                                        PermissionsHelper.openSettingsWithFallback(
+                                    Capability.NOTIFICATIONS -> when {
+                                        !perms.notificationAccessGranted -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             PermissionsHelper.buildNotificationListenerDetailIntent(context),
                                             notificationListFallback = true
                                         )
-                                    } else {
-                                        PermissionsHelper.openSettingsWithFallback(
+                                        !state.listenerConnected -> onRunFullDiagnostic()
+                                        (!state.forwardingConfig.notificationCaptureAll &&
+                                            state.forwardingConfig.effectiveNotificationPackages().isEmpty()) ||
+                                            !state.forwardingConfig.notificationRuleVerified -> {
+                                            activeSettingsPage = SettingsSubPage.NOTIFICATION_TARGET
+                                        }
+                                        else -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             PermissionsHelper.buildAppDetailsSettingsIntent(context)
                                         )

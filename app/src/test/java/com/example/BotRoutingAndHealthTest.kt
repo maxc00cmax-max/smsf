@@ -383,4 +383,25 @@ class BotRoutingAndHealthTest {
         KeepAliveAlarmReceiver.cancel(context)
         NotificationDedupeTracker.reset(context)
     }
+
+    @Test
+    fun securityRepositoryIgnoresStaleTelegramConnectedFlagWhenBotsDisabledOrRemoved() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val vault = MemoryVault()
+        val repo = com.example.data.SecurityRepository(context = context, vault = vault)
+
+        val bot = DispatchDestination.telegram("123:abc", "999", label = "رئيسي").copy(enabled = true)
+        repo.destinationStore.save(listOf(bot))
+        vault.putBoolean("cfg_telegram_connected", true)
+
+        assertTrue(repo.getForwardingConfig().telegramConnected)
+
+        // Disabling the only bot must clear telegramConnected immediately despite stale vault flag.
+        repo.destinationStore.setEnabled(bot.id, false)
+        assertFalse(repo.getForwardingConfig().telegramConnected)
+
+        // Removing the only bot must also keep telegramConnected false despite stale vault flag.
+        repo.destinationStore.remove(bot.id)
+        assertFalse(repo.getForwardingConfig().telegramConnected)
+    }
 }

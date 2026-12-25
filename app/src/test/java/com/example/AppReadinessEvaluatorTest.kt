@@ -254,4 +254,68 @@ class AppReadinessEvaluatorTest {
             com.example.sms.NotificationMessageExtractor.formatSenderLabel("واتساب", "أحمد", false)
         )
     }
+
+    @Test
+    fun hasEnabledTelegramBotIgnoresDisabledBotsAndStaleFlagWhenStoreExists() {
+        val disabledBot = telegramBot("disabled").copy(enabled = false)
+        val cfgDisabled = healthyConfig().copy(
+            hasDestinationStore = true,
+            destinations = listOf(disabledBot),
+            telegramConnected = true
+        )
+        assertFalse(cfgDisabled.hasEnabledTelegramBot)
+        assertFalse(cfgDisabled.isTelegramReady)
+
+        val cfgEmpty = healthyConfig().copy(
+            hasDestinationStore = true,
+            destinations = emptyList(),
+            telegramConnected = true
+        )
+        assertFalse(cfgEmpty.hasEnabledTelegramBot)
+        assertFalse(cfgEmpty.isTelegramReady)
+
+        val cfgEnabled = cfgDisabled.copy(destinations = listOf(telegramBot("active").copy(enabled = true)))
+        assertTrue(cfgEnabled.hasEnabledTelegramBot)
+        assertTrue(cfgEnabled.isTelegramReady)
+    }
+
+    @Test
+    fun perBotSmsScopeSatisfiesSmsReadinessEvenWhenGlobalSectionIsBlank() {
+        val botWithSmsFilter = telegramBot("sms_bot").copy(
+            acceptSms = true,
+            smsSectionFilter = "VF-Cash"
+        )
+        val cfg = healthyConfig().copy(
+            sectionName = "",
+            matchMode = com.example.data.SectionMatchMode.SENDER_ONLY,
+            smsRuleVerified = true,
+            notificationForwardingEnabled = false,
+            destinations = listOf(botWithSmsFilter)
+        )
+        assertTrue(cfg.hasBotSmsScope)
+        assertTrue(cfg.isSmsSourceReady)
+
+        val report = AppReadinessEvaluator.evaluate(
+            AppReadinessInput(
+                config = cfg,
+                permissions = allPermissions(),
+                licenseActive = true,
+                offlineEdition = true,
+                offlineExpiresAtMs = 1_000_000L + 30L * 24L * 60L * 60L * 1000L,
+                securityAudit = null,
+                listenerConnected = true,
+                serviceRunning = true,
+                internetAvailable = true,
+                queuedCount = 0,
+                droppedCount = 0,
+                lastDispatchError = null,
+                nowMs = 1_000_000L
+            )
+        )
+        assertFalse(report.issues.any { it.id == "sms_section_empty" })
+
+        val disabledCfg = cfg.copy(destinations = listOf(botWithSmsFilter.copy(enabled = false)))
+        assertFalse(disabledCfg.hasBotSmsScope)
+        assertFalse(disabledCfg.isSmsSourceReady)
+    }
 }

@@ -175,7 +175,8 @@ object AppReadinessEvaluator {
                 )
             }
             val smsTargetConfigured = cfg.matchMode == com.example.data.SectionMatchMode.ALL_SMS ||
-                cfg.sectionName.isNotBlank()
+                cfg.sectionName.isNotBlank() ||
+                cfg.hasBotSmsScope
             check(smsTargetConfigured) {
                 ReadinessIssue(
                     id = "sms_section_empty",
