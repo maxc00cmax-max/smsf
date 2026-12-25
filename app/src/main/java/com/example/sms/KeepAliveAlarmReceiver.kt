@@ -42,8 +42,7 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
 
                 if (license is LicenseSessionState.ActiveUser &&
                     !audit.hasCriticalThreat &&
-                    config.isForwardingEnabled &&
-                    config.isReadyToForward
+                    config.isForwardingEnabled
                 ) {
                     // Re-arm next idle-safe wakeup before starting work.
                     schedule(context)
@@ -54,12 +53,17 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
                     ) {
                         NotificationRelayService.rebindIfNeeded(app)
                     }
-                    val started = SmsForwardService.startOrKick(context)
-                    if (!started) {
-                        if (config.isSmsSourceReady) {
-                            SmsInboxCatchUp.run(context, repo, config, app.database)
+                    if (config.isReadyToForward) {
+                        val started = SmsForwardService.startOrKick(context)
+                        if (!started) {
+                            if (config.isSmsSourceReady) {
+                                SmsInboxCatchUp.run(context, repo, config, app.database)
+                            }
+                            SmsDispatcher(context).drainQueue()
+                            runCatching { AppHealthReporter.notifyIfHealthChanged(app) }
                         }
-                        SmsDispatcher(context).drainQueue()
+                    } else {
+                        runCatching { AppHealthReporter.notifyIfHealthChanged(app) }
                     }
                 } else {
                     cancel(context)

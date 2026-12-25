@@ -20,7 +20,8 @@ enum class CaptureOutcome {
     SECURITY_BLOCKED,
     DUPLICATE_RECENT,
     DUPLICATE_OF_SMS,
-    BACKGROUND_SERVICE_SKIPPED
+    BACKGROUND_SERVICE_SKIPPED,
+    CAPTURE_ERROR
 }
 
 data class CaptureDecision(
@@ -49,5 +50,6 @@ data class CaptureDecision(
         CaptureOutcome.DUPLICATE_RECENT -> "مكرر خلال آخر ٣٠ ثانية"
         CaptureOutcome.DUPLICATE_OF_SMS -> "مكرر من رسالة SMS"
         CaptureOutcome.BACKGROUND_SERVICE_SKIPPED -> "إشعار خدمة في الخلفية، لم يُحوّل"
+        CaptureOutcome.CAPTURE_ERROR -> "خطأ غير متوقع أثناء التقاط الإشعار"
     }
 }

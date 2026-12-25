@@ -168,6 +168,7 @@ data class MainUiState(
     /** Destination ids whose Telegram chat is the approved money chat. Shown as a badge, not a guess. */
     val moneyChatApprovedIds: Set<String> = emptySet(),
     val offlineEdition: Boolean = false,
+    val offlineExpiresAtMs: Long = 0L,
 
     /** True when the offline edition's token has run out: the token screen is the way back. */
     val offlineRenewalDue: Boolean = false,
@@ -205,7 +206,13 @@ data class MainUiState(
     val telegramStatusMessage: String? = null,
     val telegramCandidates: List<TelegramChatCandidate> = emptyList(),
     val adminTelegramLink: String = "",
-    val adminTelegramStatus: String? = null
+    val adminTelegramStatus: String? = null,
+    val listenerConnected: Boolean = false,
+    val serviceRunning: Boolean = false,
+    val internetAvailable: Boolean = true,
+    val queuedCount: Int = 0,
+    val lastDispatchError: String? = null,
+    val isRunningDiagnostic: Boolean = false
 )
 
 // Known monolith: settings, license and channel state all live here. Splitting it is a
@@ -326,6 +333,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(missedInbound = missed) }
             }
         }
+        viewModelScope.launch {
+            NotificationRelayService.isListenerConnected.collectLatest { connected ->
+                _uiState.update { it.copy(listenerConnected = connected) }
+            }
+        }
+        viewModelScope.launch {
+            SmsForwardService.isRunning.collectLatest { running ->
+                _uiState.update { it.copy(serviceRunning = running) }
+            }
+        }
     }
 
     fun syncSupportAndLicenseWithServer() {
@@ -392,17 +409,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lockedNow = SettingsLockStore(app.vault).locked()
                 notDeliveredNow = dispatchDao.countDropped()
 
-                if (license is LicenseSessionState.ActiveUser && cfg.isForwardingEnabled && cfg.isReadyToForward) {
+                val queuedNow = dispatchDao.countQueued()
+                val lastErr = recentDispatches.value.firstOrNull { !it.errorReason.isNullOrBlank() }?.errorReason
+                val hasInternet = BackgroundImmunityHelper.hasActiveInternet(app)
+                if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && cfg.isForwardingEnabled) {
                     SmsWatchdogJobService.schedule(app)
+                    com.example.sms.KeepAliveAlarmReceiver.schedule(app)
                 } else {
                     SmsWatchdogJobService.cancel(app)
+                    com.example.sms.KeepAliveAlarmReceiver.cancel(app)
                 }
 
-                SnapshotBundle(
-                    devId, license, audit, perms, oemGuide, sims, cfg, cooldown,
-                    securityRepo.adminSessionExpiresAtMs(), flagSecure, backendUrl, heartbeat
+                Triple(
+                    SnapshotBundle(
+                        devId, license, audit, perms, oemGuide, sims, cfg, cooldown,
+                        securityRepo.adminSessionExpiresAtMs(), flagSecure, backendUrl, heartbeat
+                    ),
+                    Pair(queuedNow, hasInternet),
+                    lastErr
                 )
             }
+            val bundle = snapshot.first
+            val (queuedNow, hasInternet) = snapshot.second
+            val lastErr = snapshot.third
 
             _uiState.update { cur ->
                 // Which screen she lands on is decided in one tested place: LaunchDestination.
@@ -418,38 +447,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
                         offlinePinVerified = cur.offlinePinVerified,
                         hasPin = editionStore.hasPin(),
-                        licenceActive = snapshot.license is LicenseSessionState.ActiveUser,
+                        licenceActive = bundle.license is LicenseSessionState.ActiveUser,
                         offlineRecoveringAdmin = cur.offlineRecoveringAdmin
                     )
                 )
                 cur.copy(
                     currentScreen = nextScreen,
-                    deviceId = snapshot.deviceId,
-                    licenseState = snapshot.license,
+                    deviceId = bundle.deviceId,
+                    licenseState = bundle.license,
+                    offlineExpiresAtMs = editionStore.expiresAtMs(),
                     offlineRenewalDue = editionStore.isOfflineEdition() &&
                         OfflineLaunchGate.renewalDueForEdition(
                             editionStore.expiresAtMs(),
                             System.currentTimeMillis()
                         ),
-                    securityAudit = snapshot.audit,
+                    securityAudit = bundle.audit,
                     settingsFrozen = lockedNow,
                     notDeliveredCount = notDeliveredNow,
-                    permissions = snapshot.perms,
-                    oemGuide = snapshot.oemGuide,
-                    activeSims = snapshot.sims,
-                    forwardingConfig = snapshot.cfg,
-                    cooldownSeconds = snapshot.cooldown,
-                    adminSessionExpiresAtMs = snapshot.adminSessionExpiresAtMs,
-                    screenCaptureProtectionEnabled = snapshot.flagSecure,
-                    cloudBackendUrl = snapshot.backendUrl,
+                    permissions = bundle.perms,
+                    oemGuide = bundle.oemGuide,
+                    activeSims = bundle.sims,
+                    forwardingConfig = bundle.cfg,
+                    cooldownSeconds = bundle.cooldown,
+                    adminSessionExpiresAtMs = bundle.adminSessionExpiresAtMs,
+                    screenCaptureProtectionEnabled = bundle.flagSecure,
+                    cloudBackendUrl = bundle.backendUrl,
                     isServerConfigured = cloudRepo.isServerConfigured(),
-                    licenseHeartbeat = snapshot.heartbeat
+                    licenseHeartbeat = bundle.heartbeat,
+                    internetAvailable = hasInternet,
+                    queuedCount = queuedNow,
+                    lastDispatchError = lastErr
                 )
             }
-            if (snapshot.cooldown > 0L) {
-                startCooldownTicker(snapshot.cooldown)
+            if (bundle.cooldown > 0L) {
+                startCooldownTicker(bundle.cooldown)
             }
-            if (snapshot.license is LicenseSessionState.ActiveUser && cloudRepo.isServerConfigured()) {
+            if (bundle.license is LicenseSessionState.ActiveUser && cloudRepo.isServerConfigured()) {
                 refreshTelegramCredentials()
             }
         }
@@ -1744,6 +1777,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } else {
                         "لم يُرسل التقرير — تأكد من تفعيل بوت تليجرام واحد على الأقل وتوفر الإنترنت."
                     }
+                )
+            }
+        }
+    }
+
+    /** Rebinds notification listener, restarts background service/watchdog, catches up SMS, and drains queue. */
+    fun runFullDiagnosticAndRecover() {
+        if (_uiState.value.isRunningDiagnostic) return
+        _uiState.update { it.copy(isRunningDiagnostic = true) }
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                val cfg = securityRepo.getForwardingConfig()
+                val license = securityRepo.evaluateActiveLicense()
+                val audit = securityRepo.runSecurityAudit()
+                val perms = PermissionsHelper.getSnapshot(app)
+                val internet = BackgroundImmunityHelper.hasActiveInternet(app)
+
+                if (cfg.notificationForwardingEnabled && perms.notificationAccessGranted) {
+                    NotificationRelayService.rebindIfNeeded(app)
+                }
+                if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && cfg.isForwardingEnabled) {
+                    SmsWatchdogJobService.schedule(app)
+                    com.example.sms.KeepAliveAlarmReceiver.schedule(app)
+                    if (cfg.isReadyToForward) {
+                        val started = SmsForwardService.startOrKick(app)
+                        if (cfg.isSmsSourceReady) {
+                            runCatching { com.example.sms.SmsInboxCatchUp.run(app, securityRepo, cfg, app.database) }
+                        }
+                        if (!started) {
+                            runCatching { SmsDispatcher(app).drainQueue() }
+                        }
+                    }
+                }
+                val queued = runCatching { dispatchDao.countQueued() }.getOrDefault(0)
+                val dropped = runCatching { dispatchDao.countDropped() }.getOrDefault(0)
+                val lastErr = recentDispatches.value.firstOrNull { !it.errorReason.isNullOrBlank() }?.errorReason
+                com.example.sms.AppReadinessEvaluator.evaluate(
+                    com.example.sms.AppReadinessInput(
+                        config = cfg,
+                        permissions = perms,
+                        listenerConnected = NotificationRelayService.isListenerConnected.value,
+                        serviceRunning = SmsForwardService.isRunning.value,
+                        internetAvailable = internet,
+                        licenseActive = license is LicenseSessionState.ActiveUser,
+                        offlineEdition = editionStore.isOfflineEdition(),
+                        offlineExpiresAtMs = editionStore.expiresAtMs(),
+                        securityAudit = audit,
+                        queuedCount = queued,
+                        droppedCount = dropped,
+                        lastDispatchError = lastErr,
+                        nowMs = System.currentTimeMillis()
+                    )
+                )
+            }
+            refreshSystemState()
+            _uiState.update {
+                it.copy(
+                    isRunningDiagnostic = false,
+                    statusBannerMessage = report.summaryArabic
                 )
             }
         }

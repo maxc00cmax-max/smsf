@@ -42,8 +42,7 @@ class SmsWatchdogJobService : JobService() {
 
                 if (license is LicenseSessionState.ActiveUser &&
                     !audit.hasCriticalThreat &&
-                    config.isForwardingEnabled &&
-                    config.isReadyToForward
+                    config.isForwardingEnabled
                 ) {
                     KeepAliveAlarmReceiver.schedule(applicationContext)
                     if (config.notificationForwardingEnabled &&
@@ -52,10 +51,15 @@ class SmsWatchdogJobService : JobService() {
                     ) {
                         NotificationRelayService.rebindIfNeeded(applicationContext)
                     }
-                    val started = SmsForwardService.startOrKick(applicationContext)
-                    if (!started) {
-                        if (config.isSmsSourceReady) SmsInboxCatchUp.run(applicationContext, repo, config, app.database)
-                        SmsDispatcher(applicationContext).drainQueue()
+                    if (config.isReadyToForward) {
+                        val started = SmsForwardService.startOrKick(applicationContext)
+                        if (!started) {
+                            if (config.isSmsSourceReady) SmsInboxCatchUp.run(applicationContext, repo, config, app.database)
+                            SmsDispatcher(applicationContext).drainQueue()
+                            runCatching { AppHealthReporter.notifyIfHealthChanged(applicationContext) }
+                        }
+                    } else {
+                        runCatching { AppHealthReporter.notifyIfHealthChanged(applicationContext) }
                     }
                 } else {
                     KeepAliveAlarmReceiver.cancel(applicationContext)

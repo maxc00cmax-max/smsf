@@ -43,6 +43,42 @@ object NotificationMessageExtractor {
         return cleaned.joinToString("\n").take(MAX_EXTRACTED_CHARS)
     }
 
+    /**
+     * Resolves the inbox/conversation/sender box name for a notification:
+     * prefers conversationTitle, then notification title, then the latest MessagingStyle sender,
+     * ignoring values that only echo the app label itself.
+     */
+    fun resolveBoxName(
+        conversationTitle: String,
+        title: String,
+        messagingLines: List<MessageLine>,
+        appLabel: String
+    ): String {
+        val cleanApp = appLabel.trim()
+        val candidates = listOf(
+            conversationTitle.trim(),
+            title.trim(),
+            messagingLines.asReversed().firstOrNull { it.sender.isNotBlank() }?.sender?.trim().orEmpty()
+        )
+        return candidates.firstOrNull { candidate ->
+            candidate.isNotEmpty() && !candidate.equals(cleanApp, ignoreCase = true)
+        }.orEmpty()
+    }
+
+    /** Formats originalSender so SMS notifications explicitly carry the inbox/box name. */
+    fun formatSenderLabel(
+        appLabel: String,
+        boxName: String,
+        isSmsAppNotification: Boolean
+    ): String {
+        val cleanBox = boxName.trim()
+        return when {
+            cleanBox.isNotEmpty() && isSmsAppNotification -> "صندوق: $cleanBox"
+            cleanBox.isNotEmpty() -> cleanBox
+            else -> "إشعار: $appLabel"
+        }
+    }
+
     internal fun extractMessagingStyleLines(extras: Bundle): List<MessageLine> {
         val rawArray = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

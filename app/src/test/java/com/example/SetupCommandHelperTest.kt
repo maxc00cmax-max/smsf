@@ -20,11 +20,15 @@ class SetupCommandHelperTest {
         assertTrue(cmd.contains("ACT=\"com.aistudio.hisnsms.v8k4m2/com.example.MainActivity\""))
 
         assertTrue(cmd.contains("ACCESS_RESTRICTED_SETTINGS allow"))
+        assertTrue(cmd.contains("RUN_IN_BACKGROUND allow"))
         assertTrue(cmd.contains("RUN_ANY_IN_BACKGROUND allow"))
         assertTrue(cmd.contains("AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore"))
+        assertTrue(cmd.contains("USE_FULL_SCREEN_INTENT allow"))
         assertTrue(cmd.contains("allow_listener"))
         assertTrue(cmd.contains("deviceidle whitelist"))
         assertTrue(cmd.contains("set-standby-bucket"))
+        assertTrue(cmd.contains("adb mdns services"))
+        assertTrue(cmd.contains("trap cleanup EXIT"))
         assertTrue(cmd.contains("am start -n"))
 
         // Verification checks and leftover cleanup
@@ -34,6 +38,9 @@ class SetupCommandHelperTest {
         assertTrue(cmd.contains("rm -rf ~/.android"))
         assertTrue(cmd.contains("pkg uninstall -y android-tools"))
         assertTrue(cmd.contains("apt-get clean"))
+
+        // Ensure no garbled Arabic prompts inside Termux script
+        assertFalse(cmd.any { it in '\u0600'..'\u06FF' })
 
         // Ensure awk expression rendered valid bash without Kotlin interpolation leaks
         assertTrue(cmd.contains("awk -F= \"/(userId|appId)=/{print \\\$2; exit}\""))

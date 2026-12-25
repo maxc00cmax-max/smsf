@@ -61,6 +61,7 @@ class NotificationRelayService : NotificationListenerService() {
     }
 
     private fun onNotificationPostedSafely(sbn: StatusBarNotification?) {
+        _isListenerConnected.value = true
         val item = sbn ?: return
         val pkg = item.packageName ?: return
         if (pkg == packageName) return
@@ -94,9 +95,15 @@ class NotificationRelayService : NotificationListenerService() {
         }
 
         val extras = notification.extras
+        val publicExtras = notification.publicVersion?.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
+            .ifBlank { publicExtras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim() }
+        val conversationTitle = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty().trim()
+            .ifBlank { publicExtras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty().trim() }
         val messagingLines = extras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty()
-        val fallbackBody = if (messagingLines.isEmpty()) extractBody(extras) else ""
+        val fallbackBody = if (messagingLines.isEmpty()) {
+            extractBody(extras).ifBlank { extractBody(publicExtras) }
+        } else ""
         val eventKey = item.key ?: "$pkg:${item.id}:${item.tag.orEmpty()}"
         val whenMs = notification.`when`
 
@@ -112,7 +119,7 @@ class NotificationRelayService : NotificationListenerService() {
         }
 
         serviceScope.launch {
-            handleCaptured(item, eventKey, pkg, title, fallbackBody, messagingLines, whenMs, now)
+            handleCaptured(item, eventKey, pkg, title, conversationTitle, fallbackBody, messagingLines, whenMs, now)
         }
     }
 
@@ -130,11 +137,15 @@ class NotificationRelayService : NotificationListenerService() {
         eventKey: String,
         pkg: String,
         title: String,
+        conversationTitle: String,
         fallbackBody: String,
         messagingLines: List<NotificationMessageExtractor.MessageLine>,
         whenMs: Long,
         postedNowMs: Long
     ) = captureMutex.withLock {
+        val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_capture_wl")
+        runCatching { wakeLock?.acquire(20_000L) }
         try {
             val app = applicationContext as? HisnApplication ?: return@withLock
             NotificationDedupeTracker.warm(app, postedNowMs)
@@ -211,6 +222,18 @@ class NotificationRelayService : NotificationListenerService() {
 
             val now = System.currentTimeMillis()
             val mirroredFor = matchingSmsDestinations(app, config, item, pkg, title, body, now)
+            val isSmsApp = runCatching { Telephony.Sms.getDefaultSmsPackage(app) == pkg }.getOrDefault(false)
+            val boxName = NotificationMessageExtractor.resolveBoxName(
+                conversationTitle = conversationTitle,
+                title = title,
+                messagingLines = messagingLines,
+                appLabel = appLabel
+            )
+            val senderLabel = NotificationMessageExtractor.formatSenderLabel(
+                appLabel = appLabel,
+                boxName = boxName,
+                isSmsAppNotification = isSmsApp
+            )
             val dedupeHash = preHash
             var enqueuedAny = false
             var repeatNotification = false
@@ -228,7 +251,7 @@ class NotificationRelayService : NotificationListenerService() {
                     }
                     dispatchDao.insert(
                         SmsDispatchEntity(
-                            originalSender = "إشعار: $appLabel",
+                            originalSender = senderLabel,
                             matchedSection = appLabel,
                             messageBody = combined.take(NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
                             targetPhone = destination.phone,
@@ -263,7 +286,12 @@ class NotificationRelayService : NotificationListenerService() {
             if (messagingLines.isNotEmpty()) {
                 NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
             }
-            val detail = if (mirroredFor.isNotEmpty()) "مكرر من رسالة SMS لبعض الوجهات" else appLabel
+            val detail = when {
+                mirroredFor.isNotEmpty() -> "مكرر من رسالة SMS لبعض الوجهات"
+                boxName.isNotEmpty() && isSmsApp -> "$appLabel • صندوق: $boxName"
+                boxName.isNotEmpty() -> "$appLabel • $boxName"
+                else -> appLabel
+            }
             recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
             // She asked for the screen to come on when something is captured. It happens here, after
             // the capture is queued, never before: a screen lighting up for something that was then
@@ -275,8 +303,18 @@ class NotificationRelayService : NotificationListenerService() {
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
-            // Keep NotificationListenerService resilient on unexpected OEM payload quirks
+        } catch (t: Throwable) {
+            recordDecision(
+                item,
+                pkg,
+                title,
+                CaptureOutcome.CAPTURE_ERROR,
+                t.javaClass.simpleName.ifBlank { "error" }
+            )
+        } finally {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
         }
     }
 

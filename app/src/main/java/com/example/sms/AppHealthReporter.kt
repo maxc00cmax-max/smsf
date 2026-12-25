@@ -36,7 +36,8 @@ object AppHealthReporter {
         val licenseActive: Boolean,
         val offlineEdition: Boolean,
         val offlineExpiresAtMs: Long,
-        val nowMs: Long
+        val nowMs: Long,
+        val internetAvailable: Boolean = true
     )
 
     data class HealthSnapshot(
@@ -93,12 +94,19 @@ object AppHealthReporter {
         if (cfg.smsForwardingEnabled) {
             if (!perms.receiveSms) issues += "صلاحية استقبال SMS مفقودة"
             if (!perms.readSms) issues += "صلاحية قراءة SMS مفقودة"
+            if (!cfg.smsRuleVerified) issues += "قاعدة SMS غير مختبرة — اضغط حفظ واختبار"
         }
         if (cfg.notificationForwardingEnabled) {
             if (!perms.notificationAccessGranted) {
                 issues += "صلاحية الوصول للإشعارات مفقودة"
             } else if (!input.listenerConnected) {
                 issues += "خدمة قراءة الإشعارات غير متصلة حالياً — أعد تشغيل الصلاحية أو الهاتف"
+            }
+            if (!cfg.notificationCaptureAll && cfg.effectiveNotificationPackages().isEmpty()) {
+                issues += "لم يتم تحديد أي تطبيق لالتقاط إشعاراته"
+            }
+            if (!cfg.notificationRuleVerified) {
+                issues += "قاعدة الإشعارات غير مختبرة — اضغط حفظ واختبار"
             }
         }
         if (cfg.needsSmsSendPermission && !perms.sendSms) {
@@ -118,6 +126,10 @@ object AppHealthReporter {
         }
         if (!cfg.isDestinationReady) {
             issues += "لا توجد وجهة إرسال مفعّلة ومكتملة"
+        }
+        val usesTelegram = cfg.enabledDestinations().any { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+        if (usesTelegram && !input.internetAvailable) {
+            issues += "لا يوجد اتصال بالإنترنت لإرسال رسائل تليجرام"
         }
 
         val isHealthy = issues.isEmpty()
@@ -226,7 +238,8 @@ object AppHealthReporter {
                 licenseActive = license is LicenseSessionState.ActiveUser,
                 offlineEdition = edition.isOfflineEdition(),
                 offlineExpiresAtMs = edition.expiresAtMs(),
-                nowMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis(),
+                internetAvailable = BackgroundImmunityHelper.hasActiveInternet(app)
             )
         )
     }

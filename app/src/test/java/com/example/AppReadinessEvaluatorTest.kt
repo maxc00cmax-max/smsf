@@ -1,0 +1,257 @@
+package com.example
+
+import com.example.data.ChannelSelection
+import com.example.data.DestinationKind
+import com.example.data.DispatchDestination
+import com.example.data.ForwardingConfig
+import com.example.security.SecurityAuditReport
+import com.example.sms.AppHealthReporter
+import com.example.sms.AppReadinessEvaluator
+import com.example.sms.AppReadinessInput
+import com.example.sms.CaptureDecision
+import com.example.sms.CaptureOutcome
+import com.example.sms.PermissionsSnapshot
+import com.example.sms.ReadinessFixTarget
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppReadinessEvaluatorTest {
+
+    private fun allPermissions() = PermissionsSnapshot(
+        readSms = true,
+        receiveSms = true,
+        sendSms = true,
+        readPhoneState = true,
+        postNotifications = true,
+        notificationAccessGranted = true,
+        batteryOptimizationIgnored = true,
+        autoRevokeWhitelisted = true,
+        backgroundUnrestricted = true,
+        backgroundDataAllowed = true
+    )
+
+    private fun telegramBot(id: String = "b1") = DispatchDestination(
+        id = id,
+        kind = DestinationKind.TELEGRAM,
+        label = "بوت",
+        botToken = "123456:ABC",
+        chatId = "98765",
+        enabled = true
+    )
+
+    private fun healthyConfig() = ForwardingConfig(
+        isForwardingEnabled = true,
+        smsForwardingEnabled = true,
+        matchMode = com.example.data.SectionMatchMode.ALL_SMS,
+        smsRuleVerified = true,
+        notificationForwardingEnabled = true,
+        notificationPackages = setOf("com.bank.app"),
+        notificationRuleVerified = true,
+        channelSelection = ChannelSelection.TELEGRAM_ONLY,
+        destinations = listOf(telegramBot())
+    )
+
+    private fun healthyInput(
+        config: ForwardingConfig = healthyConfig(),
+        perms: PermissionsSnapshot = allPermissions(),
+        listenerConnected: Boolean = true,
+        serviceRunning: Boolean = true,
+        internetAvailable: Boolean = true,
+        licenseActive: Boolean = true,
+        offlineEdition: Boolean = false,
+        offlineExpiresAtMs: Long = 0L,
+        audit: SecurityAuditReport? = null,
+        droppedCount: Int = 0,
+        lastError: String? = null,
+        nowMs: Long = 10_000_000_000L
+    ) = AppReadinessInput(
+        config = config,
+        permissions = perms,
+        listenerConnected = listenerConnected,
+        serviceRunning = serviceRunning,
+        internetAvailable = internetAvailable,
+        licenseActive = licenseActive,
+        offlineEdition = offlineEdition,
+        offlineExpiresAtMs = offlineExpiresAtMs,
+        securityAudit = audit,
+        queuedCount = 0,
+        droppedCount = droppedCount,
+        lastDispatchError = lastError,
+        nowMs = nowMs
+    )
+
+    @Test
+    fun healthyEndToEndReports100PercentAndLockScreenReady() {
+        val report = AppReadinessEvaluator.evaluate(healthyInput())
+        assertEquals(100, report.readinessPercent)
+        assertTrue(report.isReadyEndToEnd)
+        assertFalse(report.hasCriticalBlocker)
+        assertTrue(report.issues.isEmpty())
+    }
+
+    @Test
+    fun allOsPermissionsGrantedButUnverifiedRulesNeverReport100Percent() {
+        val cfg = healthyConfig().copy(smsRuleVerified = false, notificationRuleVerified = false)
+        val report = AppReadinessEvaluator.evaluate(healthyInput(config = cfg))
+        assertTrue(report.readinessPercent < 100)
+        assertTrue(report.hasCriticalBlocker)
+        assertTrue(report.issues.any { it.id == "sms_rule_unverified" })
+        assertTrue(report.issues.any { it.id == "notif_rule_unverified" })
+    }
+
+    @Test
+    fun notificationAccessGrantedButListenerDisconnectedFlagsRebindFix() {
+        val report = AppReadinessEvaluator.evaluate(healthyInput(listenerConnected = false))
+        assertTrue(report.hasCriticalBlocker)
+        val issue = report.issues.first { it.id == "notif_listener_disconnected" }
+        assertEquals(ReadinessFixTarget.REBIND_LISTENER, issue.fixTarget)
+    }
+
+    @Test
+    fun telegramWithoutInternetIsFlaggedAsCriticalBlocker() {
+        val report = AppReadinessEvaluator.evaluate(healthyInput(internetAvailable = false))
+        assertTrue(report.hasCriticalBlocker)
+        assertTrue(report.issues.any { it.id == "no_internet" })
+    }
+
+    @Test
+    fun forwardingDisabledIsFlaggedEvenWhenEveryPermissionIsGranted() {
+        val report = AppReadinessEvaluator.evaluate(
+            healthyInput(config = healthyConfig().copy(isForwardingEnabled = false))
+        )
+        assertTrue(report.hasCriticalBlocker)
+        val issue = report.issues.first { it.id == "forwarding_off" }
+        assertEquals(ReadinessFixTarget.ENABLE_FORWARDING, issue.fixTarget)
+    }
+
+    @Test
+    fun clockTamperIsFlaggedWithDateSettingsFix() {
+        val audit = SecurityAuditReport(
+            isDebuggerDetected = false,
+            isRootDetected = false,
+            isHookFrameworkDetected = false,
+            isSignatureMismatch = false,
+            isClockTampered = true,
+            isProxyOrVpnDetected = false,
+            isCloneOrVirtualDetected = false,
+            isKeystoreBacked = true,
+            apkSignatureSha256 = "abc"
+        )
+        val report = AppReadinessEvaluator.evaluate(healthyInput(audit = audit))
+        assertTrue(report.hasCriticalBlocker)
+        assertEquals(
+            ReadinessFixTarget.OPEN_DATE_SETTINGS,
+            report.issues.first { it.id == "clock_tampered" }.fixTarget
+        )
+    }
+
+    @Test
+    fun lockScreenBatteryBackgroundAndDataRestrictionsAreAllSurfaced() {
+        val perms = allPermissions().copy(
+            batteryOptimizationIgnored = false,
+            backgroundUnrestricted = false,
+            backgroundDataAllowed = false,
+            autoRevokeWhitelisted = false
+        )
+        val report = AppReadinessEvaluator.evaluate(healthyInput(perms = perms))
+        assertFalse(report.isReadyEndToEnd)
+        assertTrue(report.issues.any { it.id == "battery_optimized" })
+        assertTrue(report.issues.any { it.id == "background_restricted" })
+        assertTrue(report.issues.any { it.id == "background_data_blocked" })
+        assertTrue(report.issues.any { it.id == "auto_revoke_enabled" })
+    }
+
+    @Test
+    fun stoppedServiceWhenReadyIsFlaggedWithRestartAction() {
+        val report = AppReadinessEvaluator.evaluate(healthyInput(serviceRunning = false))
+        val issue = report.issues.first { it.id == "service_stopped" }
+        assertEquals(ReadinessFixTarget.REBIND_LISTENER, issue.fixTarget)
+    }
+
+    @Test
+    fun appHealthReporterFlagsUnverifiedRulesAndMissingInternet() {
+        val snap = AppHealthReporter.buildSnapshot(
+            AppHealthReporter.HealthInput(
+                config = healthyConfig().copy(smsRuleVerified = false, notificationRuleVerified = false),
+                permissions = allPermissions(),
+                listenerConnected = true,
+                queuedCount = 0,
+                droppedCount = 0,
+                securityAudit = null,
+                licenseActive = true,
+                offlineEdition = false,
+                offlineExpiresAtMs = 0L,
+                nowMs = 10_000L,
+                internetAvailable = false
+            )
+        )
+        assertFalse(snap.isHealthy)
+        assertTrue(snap.issues.any { it.contains("قاعدة SMS غير مختبرة") })
+        assertTrue(snap.issues.any { it.contains("قاعدة الإشعارات غير مختبرة") })
+        assertTrue(snap.issues.any { it.contains("الإنترنت") })
+    }
+
+    @Test
+    fun captureErrorOutcomeProducesReadableArabicReason() {
+        val decision = CaptureDecision(
+            packageName = "com.bank",
+            appLabel = "بنك",
+            title = "إيداع",
+            outcome = CaptureOutcome.CAPTURE_ERROR,
+            detail = "RuntimeException",
+            timestampMs = 1L
+        )
+        assertFalse(decision.forwarded)
+        assertTrue(decision.reasonArabic().contains("خطأ"))
+    }
+
+    @Test
+    fun smsNotificationResolvesBoxNameFromConversationTitleOrTitleOrSender() {
+        val fromConversation = com.example.sms.NotificationMessageExtractor.resolveBoxName(
+            conversationTitle = "VF-Cash",
+            title = "الرسائل",
+            messagingLines = emptyList(),
+            appLabel = "الرسائل"
+        )
+        assertEquals("VF-Cash", fromConversation)
+        assertEquals(
+            "صندوق: VF-Cash",
+            com.example.sms.NotificationMessageExtractor.formatSenderLabel("الرسائل", fromConversation, true)
+        )
+
+        val fromTitle = com.example.sms.NotificationMessageExtractor.resolveBoxName(
+            conversationTitle = "",
+            title = "CIB",
+            messagingLines = emptyList(),
+            appLabel = "الرسائل"
+        )
+        assertEquals("CIB", fromTitle)
+
+        val fromMessagingSender = com.example.sms.NotificationMessageExtractor.resolveBoxName(
+            conversationTitle = "",
+            title = "الرسائل",
+            messagingLines = listOf(com.example.sms.NotificationMessageExtractor.MessageLine("OrangeCash", "تم الإيداع")),
+            appLabel = "الرسائل"
+        )
+        assertEquals("OrangeCash", fromMessagingSender)
+
+        val fallbackEmpty = com.example.sms.NotificationMessageExtractor.resolveBoxName(
+            conversationTitle = "",
+            title = "الرسائل",
+            messagingLines = emptyList(),
+            appLabel = "الرسائل"
+        )
+        assertEquals("", fallbackEmpty)
+        assertEquals(
+            "إشعار: الرسائل",
+            com.example.sms.NotificationMessageExtractor.formatSenderLabel("الرسائل", fallbackEmpty, true)
+        )
+
+        assertEquals(
+            "أحمد",
+            com.example.sms.NotificationMessageExtractor.formatSenderLabel("واتساب", "أحمد", false)
+        )
+    }
+}

@@ -69,7 +69,8 @@ fun LazyListScope.userHeroSection(
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
-    onRetryDispatch: (Long) -> Unit
+    onRetryDispatch: (Long) -> Unit,
+    readinessPercent: Int? = null
 ) {
     val alert = state.urgentFailureAlert
     if (alert != null) {
@@ -306,10 +307,11 @@ fun LazyListScope.userHeroSection(
                         accent = AmberAccent,
                         modifier = Modifier.weight(1f)
                     )
+                    val shownReadiness = readinessPercent ?: perms.readinessPercent
                     MiniMetricPill(
                         label = stringResource(R.string.metric_readiness),
-                        value = "${perms.readinessPercent}%",
-                        accent = if (perms.allSystemImmunityGranted) EmeraldBright else AmberAccent,
+                        value = "$shownReadiness%",
+                        accent = if (shownReadiness >= 100) EmeraldBright else AmberAccent,
                         modifier = Modifier.weight(1f)
                     )
                 }

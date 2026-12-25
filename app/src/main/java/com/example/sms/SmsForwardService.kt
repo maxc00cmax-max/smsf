@@ -42,6 +42,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
@@ -67,6 +70,7 @@ class SmsForwardService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        _isRunning.value = true
         // The foreground notification is the service's life support: if the system refuses it, the
         // service is finished either way, but the app must not die with it.
         FrameworkCallbackGuard.guard {
@@ -105,6 +109,12 @@ class SmsForwardService : Service() {
                 val audit = repo.runSecurityAudit()
                 if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && config.isForwardingEnabled) {
                     registerSmsInboxObserver()
+                    if (config.notificationForwardingEnabled &&
+                        !NotificationRelayService.isListenerConnected.value &&
+                        PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                    ) {
+                        NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                    }
                     runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
                     refreshNotificationAsync()
                     drainWithWakeLock()
@@ -191,32 +201,39 @@ class SmsForwardService : Service() {
         smsObserverJob?.cancel()
         smsObserverJob = serviceScope.launch {
             delay(SMS_OBSERVER_DEBOUNCE_MS)
-            FrameworkCallbackGuard.guard {
-                val app = applicationContext as? HisnApplication ?: return@guard
-                if (!PermissionsHelper.hasSmsReadPermission(this@SmsForwardService)) return@guard
-                val repo = app.securityRepository
-                val config = repo.getForwardingConfig()
-                if (!config.isForwardingEnabled || !config.isSmsSourceReady || !config.isDestinationReady) {
-                    return@guard
-                }
-                val license = repo.evaluateActiveLicense()
-                if (license !is LicenseSessionState.ActiveUser) return@guard
-                if (repo.runSecurityAudit().hasCriticalThreat) return@guard
+            val powerMgr = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            val wakeLock = powerMgr?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hisn:sms_observer_wl")
+            runCatching { wakeLock?.acquire(20_000L) }
+            try {
+                FrameworkCallbackGuard.guard {
+                    val app = applicationContext as? HisnApplication ?: return@guard
+                    if (!PermissionsHelper.hasSmsReadPermission(this@SmsForwardService)) return@guard
+                    val repo = app.securityRepository
+                    val config = repo.getForwardingConfig()
+                    if (!config.isForwardingEnabled || !config.isSmsSourceReady || !config.isDestinationReady) {
+                        return@guard
+                    }
+                    val license = repo.evaluateActiveLicense()
+                    if (license !is LicenseSessionState.ActiveUser) return@guard
+                    if (repo.runSecurityAudit().hasCriticalThreat) return@guard
 
-                val now = System.currentTimeMillis()
-                val written = SmsInboxCatchUp.run(
-                    context = this@SmsForwardService,
-                    securityRepo = repo,
-                    config = config,
-                    database = app.database,
-                    nowMs = now
-                )
-                lastInboxCatchUpAtMs = now
-                if (written > 0) {
-                    ScreenWake.wake(this@SmsForwardService)
-                    drainWithWakeLock()
-                    refreshNotificationAsync()
+                    val now = System.currentTimeMillis()
+                    val written = SmsInboxCatchUp.run(
+                        context = this@SmsForwardService,
+                        securityRepo = repo,
+                        config = config,
+                        database = app.database,
+                        nowMs = now
+                    )
+                    lastInboxCatchUpAtMs = now
+                    if (written > 0) {
+                        ScreenWake.wake(this@SmsForwardService)
+                        drainWithWakeLock()
+                        refreshNotificationAsync()
+                    }
                 }
+            } finally {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
             }
         }
     }
@@ -487,6 +504,8 @@ class SmsForwardService : Service() {
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(pendingOpen)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
@@ -503,6 +522,7 @@ class SmsForwardService : Service() {
     }
 
     override fun onDestroy() {
+        _isRunning.value = false
         unregisterSmsInboxObserver()
         unregisterNetworkCallback()
         smsObserverJob?.cancel()
@@ -516,6 +536,8 @@ class SmsForwardService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.example.action.HISN_STOP_SERVICE"
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
         private const val NOTIFICATION_ID = 4401
         private const val LOOP_INTERVAL_MS = 45_000L
         private const val IDLE_LOOP_INTERVAL_MS = 5L * 60L * 1000L

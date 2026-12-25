@@ -29,7 +29,8 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                     Intent.ACTION_BOOT_COMPLETED,
                     ACTION_QUICKBOOT_POWERON,
                     ACTION_HTC_QUICKBOOT,
-                    Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                    Intent.ACTION_MY_PACKAGE_REPLACED,
+                    Intent.ACTION_USER_UNLOCKED -> {
                         val expiryMessage = com.example.data.OfflineExpiryEnforcer(
                             edition = com.example.security.OfflineEditionStore(app.vault),
                             currentConfig = { repo.getForwardingConfig() },
@@ -41,6 +42,21 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                         val license = repo.evaluateActiveLicense()
                         val audit = repo.runSecurityAudit()
                         val config = repo.getForwardingConfig()
+                        val canKeepAlive = license is LicenseSessionState.ActiveUser &&
+                            !audit.hasCriticalThreat &&
+                            config.isForwardingEnabled
+                        if (canKeepAlive) {
+                            SmsWatchdogJobService.schedule(context)
+                            KeepAliveAlarmReceiver.schedule(context)
+                            if (config.notificationForwardingEnabled &&
+                                PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                            ) {
+                                NotificationRelayService.rebindIfNeeded(context)
+                            }
+                            if (config.isSmsSourceReady && config.isDestinationReady) {
+                                runCatching { SmsInboxCatchUp.run(context, repo, config, app.database) }
+                            }
+                        }
                         if (BootRearmPolicy.shouldRearm(
                                 licenseActive = license is LicenseSessionState.ActiveUser,
                                 criticalThreat = audit.hasCriticalThreat,
@@ -48,12 +64,11 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                                 readyToForward = config.isReadyToForward
                             )
                         ) {
-                            SmsWatchdogJobService.schedule(context)
-                            KeepAliveAlarmReceiver.schedule(context)
-                            if (config.notificationForwardingEnabled) {
-                                NotificationRelayService.rebindIfNeeded(context)
+                            val started = SmsForwardService.startOrKick(context)
+                            if (!started) {
+                                runCatching { SmsDispatcher(context).drainQueue() }
+                                runCatching { AppHealthReporter.notifyIfHealthChanged(context) }
                             }
-                            SmsForwardService.startOrKick(context)
                         }
                     }
                 }

@@ -57,6 +57,8 @@ import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineLaunchGate
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
+import com.example.sms.AppReadinessEvaluator
+import com.example.sms.AppReadinessInput
 import com.example.sms.PermissionsHelper
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
@@ -94,6 +96,7 @@ fun UserDashboardScreen(
     onConnectTelegramDirect: (String, String) -> Unit,
     onTestTelegram: () -> Unit,
     onSendHealthReportToBots: () -> Unit = {},
+    onRunFullDiagnostic: () -> Unit = onRefreshPermissions,
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
@@ -250,6 +253,26 @@ fun UserDashboardScreen(
                     }
                 }
 
+                val readinessReport = remember(state) {
+                    AppReadinessEvaluator.evaluate(
+                        AppReadinessInput(
+                            config = state.forwardingConfig,
+                            permissions = state.permissions,
+                            listenerConnected = state.listenerConnected,
+                            serviceRunning = state.serviceRunning,
+                            internetAvailable = state.internetAvailable,
+                            licenseActive = state.licenseState is LicenseSessionState.ActiveUser,
+                            offlineEdition = state.offlineEdition,
+                            offlineExpiresAtMs = state.offlineExpiresAtMs,
+                            securityAudit = state.securityAudit,
+                            queuedCount = state.queuedCount,
+                            droppedCount = state.notDeliveredCount,
+                            lastDispatchError = state.lastDispatchError,
+                            nowMs = System.currentTimeMillis()
+                        )
+                    )
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
@@ -284,8 +307,22 @@ fun UserDashboardScreen(
                         onToggleForwarding = onToggleForwarding,
                         onRunLiveSimTest = onRunLiveSimTest,
                         onDismissUrgentAlert = onDismissUrgentAlert,
-                        onRetryDispatch = onRetryDispatch
+                        onRetryDispatch = onRetryDispatch,
+                        readinessPercent = readinessReport.readinessPercent
                     )
+
+                    item(key = "readiness_diagnostic") {
+                        ReadinessDiagnosticCard(
+                            report = readinessReport,
+                            isRunningDiagnostic = state.isRunningDiagnostic,
+                            onRunFullDiagnostic = onRunFullDiagnostic,
+                            onToggleForwarding = onToggleForwarding,
+                            onOpenPage = { activeSettingsPage = it },
+                            onRequestPermissions = { perms -> permissionLauncher.launch(perms) },
+                            onRequeueNotDelivered = onRequeueNotDelivered,
+                            onRefreshPermissions = onRefreshPermissions
+                        )
+                    }
 
                     item(key = "capability_overview") {
                         CapabilityOverviewCard(
@@ -413,7 +450,7 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
     return listOf(
         CapabilityStatusPolicy.notifications(
             captureEnabled = config.notificationForwardingEnabled,
-            listenerConnected = permissions.notificationAccessGranted,
+            listenerConnected = permissions.notificationAccessGranted && state.listenerConnected,
             selectedApps = config.effectiveNotificationPackages(),
             ruleVerified = config.notificationRuleVerified,
             destinationReady = config.isDestinationReady,
