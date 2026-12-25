@@ -107,4 +107,31 @@ class CapabilityStatusPolicyTest {
         assertFalse(state.ready)
         assertEquals("لم تختر أي تطبيق لقراءة إشعاراته", state.blockingReason)
     }
+
+    @Test
+    fun telegramSelectedWithoutBotStaysOnAndExplainsMissingBot() {
+        val state = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = false,
+            connected = false,
+            destinationReady = false,
+            telegramSelected = true
+        )
+        assertTrue(state.enabled)
+        assertFalse(state.ready)
+        assertTrue(state.needsAttention)
+        assertTrue(state.blockingReason.orEmpty().contains("ربط بوت تليجرام"))
+    }
+
+    @Test
+    fun telegramSelectedWithBotButForwardingOffExplainsMasterSwitch() {
+        val state = CapabilityStatusPolicy.telegram(
+            forwardingEnabled = false,
+            connected = true,
+            destinationReady = true,
+            telegramSelected = true
+        )
+        assertTrue(state.enabled)
+        assertFalse(state.ready)
+        assertTrue(state.blockingReason.orEmpty().contains("التحويل الرئيسية"))
+    }
 }

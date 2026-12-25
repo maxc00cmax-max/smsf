@@ -468,6 +468,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     oemGuide = bundle.oemGuide,
                     activeSims = bundle.sims,
                     forwardingConfig = bundle.cfg,
+                    telegramConnected = bundle.cfg.telegramConnected || bundle.cfg.destinations.any { d ->
+                        d.kind == DestinationKind.TELEGRAM && d.enabled && d.isComplete
+                    },
                     cooldownSeconds = bundle.cooldown,
                     adminSessionExpiresAtMs = bundle.adminSessionExpiresAtMs,
                     screenCaptureProtectionEnabled = bundle.flagSecure,
@@ -2482,13 +2485,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         statusBannerMessage = "الإعدادات مقفولة. القنوات مش هتتغير."
                     )
                 } else {
+                    val hasAnyTelegramBot = updated.telegramConnected || updated.destinations.any { d ->
+                        d.kind == DestinationKind.TELEGRAM && d.enabled && d.isComplete
+                    }
+                    val banner = when {
+                        selection.usesTelegram && !hasAnyTelegramBot ->
+                            "تم تفعيل تليجرام — اربط بوت من «البوتات والوجهات» ليبدأ الإرسال."
+                        selection.usesTelegram && !updated.isForwardingEnabled ->
+                            "تم تفعيل تليجرام — شغّل مفتاح التحويل الرئيسي بالأعلى."
+                        else -> it.statusBannerMessage
+                    }
                     it.copy(
                         forwardingConfig = updated,
-                        telegramStatusMessage = if (selection.usesTelegram && !updated.telegramConnected) {
+                        telegramConnected = hasAnyTelegramBot,
+                        telegramStatusMessage = if (selection.usesTelegram && !hasAnyTelegramBot) {
                             "اخترت تليجرام: اربط المحادثة أولاً ثم شغّل التوجيه"
                         } else {
                             it.telegramStatusMessage
-                        }
+                        },
+                        statusBannerMessage = banner
                     )
                 }
             }

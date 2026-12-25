@@ -377,16 +377,14 @@ fun UserDashboardScreen(
                                             PermissionsHelper.buildAppDetailsSettingsIntent(context)
                                         )
                                     }
-                                    Capability.TELEGRAM -> if (!perms.backgroundDataAllowed) {
-                                        PermissionsHelper.openSettingsWithFallback(
+                                    Capability.TELEGRAM -> when {
+                                        !state.telegramConnected -> activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                        !state.forwardingConfig.isForwardingEnabled -> onToggleForwarding(true)
+                                        !perms.backgroundDataAllowed -> PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             com.example.sms.BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
                                         )
-                                    } else {
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
-                                        )
+                                        else -> activeSettingsPage = SettingsSubPage.DESTINATIONS
                                     }
                                 }
                             }
@@ -467,7 +465,8 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
         CapabilityStatusPolicy.telegram(
             forwardingEnabled = config.isForwardingEnabled,
             connected = state.telegramConnected,
-            destinationReady = config.isDestinationReady
+            destinationReady = config.isDestinationReady,
+            telegramSelected = config.channelSelection.usesTelegram
         ),
         CapabilityStatusPolicy.smsDelivery(
             forwardingEnabled = config.isForwardingEnabled,

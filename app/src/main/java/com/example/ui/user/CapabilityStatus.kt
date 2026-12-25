@@ -66,12 +66,14 @@ object CapabilityStatusPolicy {
     fun telegram(
         forwardingEnabled: Boolean,
         connected: Boolean,
-        destinationReady: Boolean
+        destinationReady: Boolean,
+        telegramSelected: Boolean = forwardingEnabled && connected
     ): CapabilityState = evaluate(
         Capability.TELEGRAM,
-        enabled = forwardingEnabled && connected,
+        enabled = telegramSelected,
         checks = listOf(
-            !connected to "لم يتم ربط بوت تيليجرام",
+            !connected to "لم يتم ربط بوت تليجرام — اضغط إصلاح لإضافته",
+            !forwardingEnabled to "خدمة التحويل الرئيسية متوقفة",
             !destinationReady to "رقم الهدف أو قناة الإرسال غير جاهزة"
         )
     )
