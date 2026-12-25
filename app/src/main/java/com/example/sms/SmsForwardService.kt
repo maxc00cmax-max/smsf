@@ -91,14 +91,30 @@ class SmsForwardService : Service() {
             // forwarding stopped with the app that was supposed to do it.
             FrameworkCallbackGuard.guard {
                 val app = applicationContext as? HisnApplication ?: return@guard
-                val config = app.securityRepository.getForwardingConfig()
-                val license = app.securityRepository.evaluateActiveLicense()
-                if (license is LicenseSessionState.ActiveUser && !app.securityRepository.runSecurityAudit().hasCriticalThreat) {
+                val repo = app.securityRepository
+                val expiryMessage = OfflineExpiryEnforcer(
+                    edition = OfflineEditionStore(app.vault),
+                    currentConfig = { repo.getForwardingConfig() },
+                    saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+                ).enforce()
+                if (expiryMessage != null) {
+                    runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
+                }
+                val config = repo.getForwardingConfig()
+                val license = repo.evaluateActiveLicense()
+                val audit = repo.runSecurityAudit()
+                if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && config.isForwardingEnabled) {
                     registerSmsInboxObserver()
                     runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
+                    refreshNotificationAsync()
+                    drainWithWakeLock()
+                } else {
+                    if (audit.hasCriticalThreat) {
+                        runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                    }
+                    drainWithWakeLock()
+                    stopSelfCleanly()
                 }
-                refreshNotificationAsync()
-                drainWithWakeLock()
             }
         }
         return START_STICKY
@@ -270,21 +286,29 @@ class SmsForwardService : Service() {
                 delay(nextDelayMs)
                 val app = applicationContext as? HisnApplication ?: break
                 val repo = app.securityRepository
-                val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()
                 // A token that lapsed stops forwarding here, even on a phone that is never opened.
-                OfflineExpiryEnforcer(
+                val expiryMessage = OfflineExpiryEnforcer(
                     edition = OfflineEditionStore(app.vault),
                     currentConfig = { repo.getForwardingConfig() },
                     saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
                 ).enforce()
+                val license = repo.evaluateActiveLicense()
                 val config = repo.getForwardingConfig()
                 val now = System.currentTimeMillis()
+
+                if (expiryMessage != null) {
+                    runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
+                }
 
                 if (license !is LicenseSessionState.ActiveUser ||
                     audit.hasCriticalThreat ||
                     !config.isForwardingEnabled
                 ) {
+                    if (audit.hasCriticalThreat) {
+                        runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                    }
+                    drainWithWakeLock()
                     stopSelfCleanly()
                     break
                 }
@@ -308,6 +332,12 @@ class SmsForwardService : Service() {
                 SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
                 pruneRetainedBodiesIfDue(config, now)
                 runInboxCatchUpIfDue(app, config, now)
+                if (config.notificationForwardingEnabled &&
+                    !NotificationRelayService.isListenerConnected.value &&
+                    PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                ) {
+                    NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                }
                 if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
                     lastHealthCheckAtMs = now
                     runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
@@ -424,7 +454,7 @@ class SmsForwardService : Service() {
             config.isNotificationSourceReady && !config.isSmsSourceReady && config.notificationCaptureAll ->
                 getString(R.string.service_notification_text_notif_all, destination)
             config.isNotificationSourceReady && !config.isSmsSourceReady ->
-                getString(R.string.service_notification_text_notif, config.notificationPackages.size, destination)
+                getString(R.string.service_notification_text_notif, config.effectiveNotificationPackages().size, destination)
             config.matchMode == SectionMatchMode.ALL_SMS ->
                 getString(R.string.service_notification_text_all, destination)
             else ->
@@ -503,12 +533,14 @@ class SmsForwardService : Service() {
         fun startOrKick(context: Context): Boolean {
             val intent = Intent(context, SmsForwardService::class.java)
             return runCatching {
+                KeepAliveAlarmReceiver.schedule(context)
                 ContextCompat.startForegroundService(context, intent)
                 true
             }.getOrDefault(false)
         }
 
         fun stop(context: Context) {
+            KeepAliveAlarmReceiver.cancel(context)
             runCatching {
                 context.stopService(Intent(context, SmsForwardService::class.java))
             }

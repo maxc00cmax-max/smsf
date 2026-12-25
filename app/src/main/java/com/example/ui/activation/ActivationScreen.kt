@@ -55,6 +55,8 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -107,8 +109,12 @@ fun ActivationScreen(
     state: MainUiState,
     onInputChange: (String) -> Unit,
     onSubmit: () -> Unit,
-    onSaveBackendUrl: (String) -> Unit
+    onSaveBackendUrl: (String) -> Unit,
+    onCancelOfflineRecovery: () -> Unit = {}
 ) {
+    BackHandler(enabled = state.offlineRecoveringAdmin) {
+        onCancelOfflineRecovery()
+    }
     val context = LocalContext.current
     var copiedBanner by remember { mutableStateOf(false) }
     var revealToken by remember { mutableStateOf(true) }
@@ -193,6 +199,42 @@ fun ActivationScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = EmeraldBright
                         )
+                    }
+                }
+
+                if (state.offlineRecoveringAdmin) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = AmberContainer),
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f)),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("offline_admin_recovery_banner")
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "استرجاع الرقم السري بتوكين الأدمن",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "أدخل توكين الأدمن لإعادة تعيين الرقم السري دون مسح الإعدادات أو السجل.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            OutlinedButton(
+                                onClick = onCancelOfflineRecovery,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("cancel_admin_recovery_button")
+                            ) {
+                                Text("رجوع لشاشة الرقم السري", color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
                     }
                 }
 

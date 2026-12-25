@@ -84,15 +84,33 @@ data class ForwardingConfig(
             (matchMode == SectionMatchMode.ALL_SMS || sectionName.isNotBlank()) &&
             smsRuleVerified
 
+    fun effectiveNotificationPackages(): Set<String> {
+        val pkgs = notificationPackages.toMutableSet()
+        enabledDestinations().forEach { dest ->
+            if (dest.acceptNotifications) pkgs.addAll(dest.notificationPackageFilter)
+        }
+        return pkgs
+    }
+
+    private val hasGlobalNotificationScope: Boolean
+        get() = (notificationCaptureAll || notificationPackages.isNotEmpty()) &&
+            (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank())
+
+    private val hasBotNotificationScope: Boolean
+        get() = enabledDestinations().any { dest ->
+            dest.acceptNotifications &&
+                (dest.notificationPackageFilter.isNotEmpty() ||
+                    (dest.notificationPatternFilter.isNotBlank() && (notificationCaptureAll || notificationPackages.isNotEmpty())))
+        }
+
     val isNotificationSourceReady: Boolean
         get() = notificationForwardingEnabled &&
-            (notificationCaptureAll || notificationPackages.isNotEmpty()) &&
-            (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank()) &&
-            notificationRuleVerified
+            notificationRuleVerified &&
+            (hasGlobalNotificationScope || hasBotNotificationScope)
 
     /** How the notification source describes itself, in the words the screens and the notification use. */
     fun notificationScopeLabel(everyAppLabel: String = "كل التطبيقات"): String =
-        if (notificationCaptureAll) everyAppLabel else "${notificationPackages.size} تطبيق"
+        if (notificationCaptureAll) everyAppLabel else "${effectiveNotificationPackages().size} تطبيق"
 
     val isSmsTargetReady: Boolean
         get() = targetPhoneNumber.count { it.isDigit() } in 8..16 && targetVerified

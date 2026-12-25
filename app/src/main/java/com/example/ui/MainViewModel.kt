@@ -418,7 +418,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         gatedBuild = BuildConfig.LICENSE_GATE_ENABLED,
                         offlinePinVerified = cur.offlinePinVerified,
                         hasPin = editionStore.hasPin(),
-                        licenceActive = snapshot.license is LicenseSessionState.ActiveUser
+                        licenceActive = snapshot.license is LicenseSessionState.ActiveUser,
+                        offlineRecoveringAdmin = cur.offlineRecoveringAdmin
                     )
                 )
                 cur.copy(
@@ -495,6 +496,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun cancelOfflineAdminRecovery() {
+        viewModelScope.launch {
+            val hasPin = withContext(Dispatchers.IO) { editionStore.hasPin() }
+            _uiState.update {
+                it.copy(
+                    offlineRecoveringAdmin = false,
+                    currentScreen = if (it.offlinePinRecoverable || !hasPin) {
+                        AppScreen.PIN_SETUP
+                    } else {
+                        AppScreen.PIN_ENTRY
+                    },
+                    activationInput = "",
+                    activationError = null,
+                    isActivating = false
+                )
+            }
+        }
+    }
+
     /**
      * The ungated build's way into the offline edition: the token entry screen, and nothing else.
      *
@@ -515,10 +535,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelOfflineTokenEntry() {
         _uiState.update {
             it.copy(
-                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
-                    AppScreen.USER_DASHBOARD
-                } else {
-                    AppScreen.ACTIVATION
+                currentScreen = when {
+                    it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition -> AppScreen.PIN_ENTRY
+                    !BuildConfig.LICENSE_GATE_ENABLED -> AppScreen.USER_DASHBOARD
+                    else -> AppScreen.ACTIVATION
                 },
                 activationInput = "",
                 activationError = null,
@@ -540,23 +562,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val raw = _uiState.value.activationInput
         _uiState.update { it.copy(isActivating = true, activationError = null) }
         viewModelScope.launch {
+            val securityError = withContext(Dispatchers.IO) {
+                securityRepo.offlineActivationSecurityRejection()
+            }
+            if (securityError != null) {
+                _uiState.update { it.copy(isActivating = false, activationError = securityError) }
+                refreshSystemState()
+                return@launch
+            }
             val alreadyHasPin = withContext(Dispatchers.IO) { editionStore.hasPin() }
             when (val offline = withContext(Dispatchers.IO) { OfflineActivationService(app.vault).activate(raw) }) {
-                is OfflineActivation.Activated -> _uiState.update {
-                    it.copy(
-                        offlineEdition = true,
-                        currentScreen = if (alreadyHasPin) AppScreen.USER_DASHBOARD else AppScreen.PIN_SETUP,
-                        offlineRenewalDue = false,
-                        offlinePinRecoverable = false,
-                        activationInput = "",
-                        activationError = null,
-                        isActivating = false,
-                        statusBannerMessage = if (alreadyHasPin) {
-                            "التوكين اتجدد. التحويل هيرجع يشتغل."
-                        } else {
-                            "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                is OfflineActivation.Activated -> {
+                    _uiState.update {
+                        val nextScreen = when {
+                            alreadyHasPin && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
+                            alreadyHasPin -> AppScreen.PIN_ENTRY
+                            else -> AppScreen.PIN_SETUP
                         }
-                    )
+                        it.copy(
+                            offlineEdition = true,
+                            currentScreen = nextScreen,
+                            offlineRenewalDue = false,
+                            offlinePinRecoverable = false,
+                            activationInput = "",
+                            activationError = null,
+                            isActivating = false,
+                            statusBannerMessage = if (alreadyHasPin) {
+                                "التوكين اتجدد بنجاح. راجع الإعدادات وشغّل التحويل."
+                            } else {
+                                "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                            }
+                        )
+                    }
+                    refreshSystemState()
                 }
 
                 is OfflineActivation.Rejected -> _uiState.update {
@@ -586,10 +624,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun cancelAdminLogin() {
         _uiState.update {
             it.copy(
-                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
-                    AppScreen.USER_DASHBOARD
-                } else {
-                    AppScreen.ACTIVATION
+                currentScreen = when {
+                    it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition -> AppScreen.PIN_ENTRY
+                    !BuildConfig.LICENSE_GATE_ENABLED -> AppScreen.USER_DASHBOARD
+                    else -> AppScreen.ACTIVATION
                 },
                 adminLoginInput = "",
                 adminLoginError = null,
@@ -728,6 +768,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         currentScreen = LaunchDestination.afterPin(renewalDue),
                         offlineRenewalDue = renewalDue,
                         offlinePinVerified = true,
+                        offlinePinRecoverable = false,
                         offlinePin = "",
                         offlinePinConfirm = "",
                         offlinePinError = null,
@@ -870,19 +911,42 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         viewModelScope.launch {
+            val trimmed = raw.trim()
+            if (trimmed.startsWith("${OfflineToken.PREFIX}.")) {
+                val securityError = withContext(Dispatchers.IO) {
+                    securityRepo.offlineActivationSecurityRejection()
+                }
+                if (securityError != null) {
+                    _uiState.update { it.copy(isActivating = false, activationError = securityError) }
+                    refreshSystemState()
+                    return@launch
+                }
+            }
+            val alreadyHasPin = withContext(Dispatchers.IO) { editionStore.hasPin() }
             when (val offline = withContext(Dispatchers.IO) { OfflineActivationService(app.vault).activate(raw) }) {
                 is OfflineActivation.Activated -> {
                     _uiState.update {
+                        val nextScreen = when {
+                            alreadyHasPin && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
+                            alreadyHasPin -> AppScreen.PIN_ENTRY
+                            else -> AppScreen.PIN_SETUP
+                        }
                         it.copy(
                             offlineEdition = true,
-                            currentScreen = AppScreen.PIN_SETUP,
+                            currentScreen = nextScreen,
+                            offlineRenewalDue = false,
                             offlinePinRecoverable = false,
                             activationInput = "",
                             activationError = null,
                             isActivating = false,
-                            statusBannerMessage = "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                            statusBannerMessage = if (alreadyHasPin) {
+                                "التوكين اتجدد بنجاح. راجع الإعدادات وشغّل التحويل."
+                            } else {
+                                "التوكين مقبول. اختار رقم سري ٦ أرقام."
+                            }
                         )
                     }
+                    refreshSystemState()
                     return@launch
                 }
 
@@ -1051,12 +1115,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     updatedBase
                 }
-                securityRepo.saveForwardingConfig(updated)
-                if (!updated.isForwardingEnabled) {
-                    SmsForwardService.stop(app)
-                    SmsWatchdogJobService.cancel(app)
+                val saved = securityRepo.saveForwardingConfig(updated)
+                val finalDiag = if (!saved) {
+                    SettingsChangeDiagnostic(
+                        actionTitle = "الإعدادات مقفولة",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = "الإعدادات مقفولة — لم يُحفظ أي تعديل على قاعدة SMS."
+                    )
+                } else {
+                    if (!updated.isForwardingEnabled) {
+                        SmsForwardService.stop(app)
+                        SmsWatchdogJobService.cancel(app)
+                    }
+                    diag
                 }
-                QuadSave(securityRepo.getForwardingConfig(), curPerms, inboxResult, diag)
+                QuadSave(securityRepo.getForwardingConfig(), curPerms, inboxResult, finalDiag)
             }
             _uiState.update {
                 it.copy(
@@ -1098,12 +1171,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 } else {
                     updatedBase
                 }
-                securityRepo.saveForwardingConfig(updated)
-                if (!updated.isForwardingEnabled) {
-                    SmsForwardService.stop(app)
-                    SmsWatchdogJobService.cancel(app)
+                val saved = securityRepo.saveForwardingConfig(updated)
+                val finalDiag = if (!saved) {
+                    SettingsChangeDiagnostic(
+                        actionTitle = "الإعدادات مقفولة",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = "الإعدادات مقفولة — لم يُحفظ أي تعديل على قاعدة الإشعارات."
+                    )
+                } else {
+                    if (!updated.isForwardingEnabled) {
+                        SmsForwardService.stop(app)
+                        SmsWatchdogJobService.cancel(app)
+                    }
+                    diag
                 }
-                Triple(securityRepo.getForwardingConfig(), curPerms, diag)
+                Triple(securityRepo.getForwardingConfig(), curPerms, finalDiag)
             }
             _uiState.update {
                 it.copy(
@@ -1147,17 +1229,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val verifiedConfig = candidate.copy(targetVerified = verified).let {
                     if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
                 }
-                securityRepo.saveForwardingConfig(verifiedConfig)
-                if (verified) {
-                    securityRepo.destinationStore.upsert(sms)
+                val saved = securityRepo.saveForwardingConfig(verifiedConfig)
+                val finalDiag = if (!saved) {
+                    SettingsChangeDiagnostic(
+                        actionTitle = "الإعدادات مقفولة",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = "الإعدادات مقفولة — تغيير الرقم أو الشريحة غير مسموح."
+                    )
                 } else {
-                    securityRepo.destinationStore.remove(DispatchDestination.SMS_ID)
+                    if (verified) {
+                        securityRepo.destinationStore.upsert(sms)
+                    } else {
+                        securityRepo.destinationStore.remove(DispatchDestination.SMS_ID)
+                    }
+                    if (!verifiedConfig.isForwardingEnabled) {
+                        SmsForwardService.stop(app)
+                        SmsWatchdogJobService.cancel(app)
+                    }
+                    diag
                 }
-                if (!verifiedConfig.isForwardingEnabled) {
-                    SmsForwardService.stop(app)
-                    SmsWatchdogJobService.cancel(app)
-                }
-                QuadSave(securityRepo.getForwardingConfig(), curPerms, curSims, diag)
+                QuadSave(securityRepo.getForwardingConfig(), curPerms, curSims, finalDiag)
             }
             _uiState.update {
                 it.copy(
@@ -1175,7 +1266,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val persisted: ForwardingConfig,
         val perms: com.example.sms.PermissionsSnapshot,
         val audit: com.example.security.SecurityAuditReport,
-        val previouslyEnabled: Boolean
+        val previouslyEnabled: Boolean,
+        val blockedByFreeze: Boolean = false
     )
 
     fun toggleForwardingService(enable: Boolean) {
@@ -1193,50 +1285,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         com.example.sms.SmsInboxCatchUp.anchorToLatestInboxRow(app, securityRepo, System.currentTimeMillis())
                     }
                     val updated = curCfg.copy(isForwardingEnabled = enable)
-                    securityRepo.saveForwardingConfig(updated)
-                    ToggleResult(securityRepo.getForwardingConfig(), curPerms, curAudit, curCfg.isForwardingEnabled)
+                    val saved = securityRepo.saveForwardingConfig(updated)
+                    ToggleResult(
+                        persisted = securityRepo.getForwardingConfig(),
+                        perms = curPerms,
+                        audit = curAudit,
+                        previouslyEnabled = curCfg.isForwardingEnabled,
+                        blockedByFreeze = !saved
+                    )
                 }
             }
             val persisted = result.persisted
             val perms = result.perms
             val audit = result.audit
             val previouslyEnabled = result.previouslyEnabled
-            if (persisted.isForwardingEnabled && enable && !audit.hasCriticalThreat) {
-                SmsForwardService.startOrKick(app)
-                SmsWatchdogJobService.schedule(app)
-            } else if (!enable || !persisted.isForwardingEnabled) {
-                SmsForwardService.stop(app)
-                SmsWatchdogJobService.cancel(app)
+            if (!result.blockedByFreeze) {
+                if (persisted.isForwardingEnabled && enable && !audit.hasCriticalThreat) {
+                    SmsForwardService.startOrKick(app)
+                    SmsWatchdogJobService.schedule(app)
+                } else if (!enable || !persisted.isForwardingEnabled) {
+                    SmsForwardService.stop(app)
+                    SmsWatchdogJobService.cancel(app)
+                }
+                if (previouslyEnabled != persisted.isForwardingEnabled) {
+                    viewModelScope.launch(Dispatchers.IO) {
+                        com.example.sms.AppHealthReporter.notifyAllEnabledBots(
+                            app,
+                            com.example.sms.AppHealthReporter.buildServiceStateMessage(persisted.isForwardingEnabled)
+                        )
+                    }
+                }
             }
-            if (previouslyEnabled != persisted.isForwardingEnabled) {
-                viewModelScope.launch(Dispatchers.IO) {
-                    com.example.sms.AppHealthReporter.notifyAllEnabledBots(
-                        app,
-                        com.example.sms.AppHealthReporter.buildServiceStateMessage(persisted.isForwardingEnabled)
+            val diagnostic = when {
+                result.blockedByFreeze -> SettingsChangeDiagnostic(
+                    actionTitle = "الإعدادات مقفولة",
+                    level = com.example.sms.DiagnosticLevel.FAILED,
+                    summaryArabic = "الإعدادات مقفولة — لا يمكن تغيير حالة التوجيه."
+                )
+                enable && audit.hasCriticalThreat -> {
+                    val reasons = buildList {
+                        if (audit.isSignatureMismatch) add("توقيع ملف التثبيت (APK) لا يطابق المفتاح الرسمي لهذه النسخة")
+                        if (audit.isClockTampered) add("تم رصد تعديل في ساعة/تاريخ الهاتف — فعّل الضبط التلقائي للوقت")
+                        if (audit.isDebuggerDetected) add("تم رصد أداة تتبّع (Debugger) متصلة بالتطبيق")
+                        if (audit.isHookFrameworkDetected) add("تم رصد أداة حقن (Frida / Xposed / Hook) على النظام")
+                        if (audit.isCloneOrVirtualDetected) add("التطبيق يعمل داخل نسخة مكررة أو بيئة وهمية — ثبّته مباشرة على الهاتف")
+                    }
+                    val actions = buildList {
+                        if (audit.isClockTampered) add(com.example.sms.DiagnosticAction.OPEN_DATE_SETTINGS)
+                        add(com.example.sms.DiagnosticAction.OPEN_APP_INFO)
+                    }
+                    com.example.sms.SettingsChangeDiagnostic(
+                        actionTitle = "تعذر التشغيل (فحص الأمان)",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = "أوقف التطبيق التشغيل بسبب:",
+                        details = reasons,
+                        actions = actions
                     )
                 }
-            }
-            val diagnostic = if (enable && audit.hasCriticalThreat) {
-                val reasons = buildList {
-                    if (audit.isSignatureMismatch) add("توقيع ملف التثبيت (APK) لا يطابق المفتاح الرسمي لهذه النسخة")
-                    if (audit.isClockTampered) add("تم رصد تعديل في ساعة/تاريخ الهاتف — فعّل الضبط التلقائي للوقت")
-                    if (audit.isDebuggerDetected) add("تم رصد أداة تتبّع (Debugger) متصلة بالتطبيق")
-                    if (audit.isHookFrameworkDetected) add("تم رصد أداة حقن (Frida / Xposed / Hook) على النظام")
-                    if (audit.isCloneOrVirtualDetected) add("التطبيق يعمل داخل نسخة مكررة أو بيئة وهمية — ثبّته مباشرة على الهاتف")
-                }
-                val actions = buildList {
-                    if (audit.isClockTampered) add(com.example.sms.DiagnosticAction.OPEN_DATE_SETTINGS)
-                    add(com.example.sms.DiagnosticAction.OPEN_APP_INFO)
-                }
-                com.example.sms.SettingsChangeDiagnostic(
-                    actionTitle = "تعذر التشغيل (فحص الأمان)",
-                    level = com.example.sms.DiagnosticLevel.FAILED,
-                    summaryArabic = "أوقف التطبيق التشغيل بسبب:",
-                    details = reasons,
-                    actions = actions
-                )
-            } else {
-                SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)
+                else -> SettingsAnalyzer.analyzeServiceToggle(enable, persisted, perms)
             }
             _uiState.update {
                 it.copy(
@@ -1256,6 +1362,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
      * found from getUpdates, and nothing is saved until a real test message arrives.
      */
     fun connectTelegramDirect(botToken: String, chatId: String = "") {
+        if (
+            !DestinationLockPolicy.canChange(
+                settingsLocked = SettingsLockStore(app.vault).locked(),
+                adminSessionActive = _uiState.value.adminSessionActive
+            )
+        ) {
+            _uiState.update {
+                it.copy(
+                    telegramStatusMessage = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل.",
+                    statusBannerMessage = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل."
+                )
+            }
+            return
+        }
         if (_uiState.value.telegramBusy) {
             _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
             return
@@ -1267,15 +1387,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (outcome) {
                 is TelegramDirectConnector.Outcome.Connected -> {
                     val credentials = outcome.credentials
-                    withContext(Dispatchers.IO) { app.telegramCredentials.save(credentials) }
+                    withContext(Dispatchers.IO) {
+                        app.telegramCredentials.save(credentials)
+                        // Also add/update inside destinationStore so multi-bot setups never lose previous bots.
+                        SmsDispatcher.withDestinationMutation {
+                            securityRepo.destinationStore.upsert(
+                                DispatchDestination.telegram(
+                                    botToken = credentials.botToken,
+                                    chatId = credentials.chatId,
+                                    label = credentials.destinationLabel(),
+                                    chatTitle = credentials.chatTitle
+                                )
+                            )
+                        }
+                        val cfg = securityRepo.getForwardingConfig()
+                        if (!cfg.channelSelection.usesTelegram) {
+                            val nextChannel = if (cfg.isSmsTargetReady) ChannelSelection.BOTH else ChannelSelection.TELEGRAM_ONLY
+                            securityRepo.saveForwardingConfig(cfg.copy(channelSelection = nextChannel), SaveOrigin.INTERNAL)
+                        }
+                    }
                     applyTelegramState(
                         connected = true,
                         label = credentials.destinationLabel(),
                         botUsername = credentials.botUsername,
                         startLink = buildStartLink(credentials.botUsername),
-                        message = "تم ربط المحادثة وإرسال رسالة تأكيد"
+                        message = "تم ربط المحادثة وإضافتها لقائمة البوتات وإرسال رسالة تأكيد"
                     )
                     _uiState.update { it.copy(telegramCandidates = emptyList()) }
+                    refreshAfterDestinationChange("تم ربط البوت وإضافته للوجهات")
                 }
 
                 is TelegramDirectConnector.Outcome.NeedsSelection -> {
@@ -1315,32 +1454,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ) {
                     return@withContext "الاشتراك مش مفعّل. اختبار الإرسال مش هيشتغل."
                 }
-                val destination = securityRepo.getForwardingConfig().enabledDestinations()
-                    .filter { it.kind == DestinationKind.TELEGRAM }.singleOrNull()
-                    ?: return@withContext "اختر بوت تليجرام واحداً قبل اختبار الإرسال"
+                val bots = securityRepo.getForwardingConfig().enabledDestinations()
+                    .filter { it.kind == DestinationKind.TELEGRAM }
+                if (bots.isEmpty()) {
+                    return@withContext "أضف وفعّل بوت تليجرام واحد على الأقل قبل اختبار الإرسال"
+                }
 
                 val now = System.currentTimeMillis()
-                val id = dispatchDao.insert(
-                    SmsDispatchEntity(
-                        originalSender = "اختبار تليجرام",
-                        matchedSection = "اختبار",
-                        messageBody = "رسالة تجريبية من حصن الرسائل. إن وصلتك هذه الرسالة فقناة تليجرام تعمل.",
-                        targetPhone = "",
-                        subscriptionId = -1,
-                        dedupeHash = "TG_TEST_$now",
-                        destinationId = destination.id,
-                        destinationLabel = destination.displayLabel(),
-                        channel = DispatchChannelNames.TELEGRAM,
-                        status = DispatchStatus.PENDING,
-                        createdAtMs = now,
-                        updatedAtMs = now
+                var delivered = 0
+                var lastError: String? = null
+                bots.forEachIndexed { idx, destination ->
+                    val id = dispatchDao.insert(
+                        SmsDispatchEntity(
+                            originalSender = "اختبار تليجرام",
+                            matchedSection = "اختبار",
+                            messageBody = "رسالة تجريبية من حصن الرسائل (${destination.displayLabel()}). القناة تعمل بنجاح.",
+                            targetPhone = "",
+                            subscriptionId = -1,
+                            dedupeHash = "TG_TEST_${now}_$idx",
+                            destinationId = destination.id,
+                            destinationLabel = destination.displayLabel(),
+                            channel = DispatchChannelNames.TELEGRAM,
+                            status = DispatchStatus.PENDING,
+                            createdAtMs = now + idx,
+                            updatedAtMs = now + idx
+                        )
                     )
-                )
-                SmsDispatcher(app).sendSingleDispatchNow(id)
-                val row = dispatchDao.getById(id)
-                when (row?.status) {
-                    DispatchStatus.DELIVERED -> "تم إرسال رسالة الاختبار إلى تليجرام بنجاح"
-                    else -> row?.errorReason ?: "تعذر إرسال رسالة الاختبار"
+                    SmsDispatcher(app).sendSingleDispatchNow(id)
+                    val row = dispatchDao.getById(id)
+                    if (row?.status == DispatchStatus.DELIVERED) {
+                        delivered++
+                    } else {
+                        lastError = row?.errorReason
+                    }
+                }
+                when {
+                    delivered == bots.size && bots.size == 1 -> "تم إرسال رسالة الاختبار إلى تليجرام بنجاح"
+                    delivered == bots.size -> "تم إرسال رسالة الاختبار إلى كل البوتات ($delivered/${bots.size}) بنجاح"
+                    delivered > 0 -> "وصل الاختبار إلى $delivered من ${bots.size} بوت — تحقق من الباقي"
+                    else -> lastError ?: "تعذر إرسال رسالة الاختبار"
                 }
             }
             _uiState.update { it.copy(isTestingTelegram = false, telegramTestMessage = message) }
@@ -1477,16 +1629,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     is TelegramDirectConnector.Outcome.Connected -> {
                         withContext(Dispatchers.IO) {
                             val credentials = outcome.credentials
-                            app.securityRepository.destinationStore.upsert(
-                                DispatchDestination.telegram(
-                                    botToken = credentials.botToken,
-                                    chatId = credentials.chatId,
-                                    label = command.name.trim(),
-                                    chatTitle = credentials.chatTitle
-                                )
+                            val newDest = DispatchDestination.telegram(
+                                botToken = credentials.botToken,
+                                chatId = credentials.chatId,
+                                label = command.name.trim(),
+                                chatTitle = credentials.chatTitle
+                            ).copy(
+                                acceptSms = command.acceptSms,
+                                smsSectionFilter = command.smsSectionFilter.trim(),
+                                smsMatchMode = command.smsMatchMode,
+                                smsReceiveSubId = command.smsReceiveSubId,
+                                acceptNotifications = command.acceptNotifications,
+                                notificationPackageFilter = command.notificationPackageFilter,
+                                notificationPatternFilter = command.notificationPatternFilter.trim()
                             )
+                            SmsDispatcher.withDestinationMutation {
+                                app.securityRepository.destinationStore.upsert(newDest)
+                            }
+                            val cfg = securityRepo.getForwardingConfig()
+                            val nextChannel = when {
+                                cfg.channelSelection.usesTelegram -> cfg.channelSelection
+                                cfg.isSmsTargetReady -> ChannelSelection.BOTH
+                                else -> ChannelSelection.TELEGRAM_ONLY
+                            }
+                            val enableNotifForBot = command.acceptNotifications &&
+                                (command.notificationPackageFilter.isNotEmpty() || command.notificationPatternFilter.isNotBlank())
+                            val updatedCfg = cfg.copy(
+                                channelSelection = nextChannel,
+                                notificationForwardingEnabled = cfg.notificationForwardingEnabled || enableNotifForBot,
+                                notificationRuleVerified = cfg.notificationRuleVerified || enableNotifForBot
+                            )
+                            if (updatedCfg != cfg) {
+                                securityRepo.saveForwardingConfig(updatedCfg, SaveOrigin.INTERNAL)
+                            }
                         }
-                        "أُضيف البوت إلى الوجهات"
+                        if (command.notificationPackageFilter.isNotEmpty()) {
+                            "تمت إضافة البوت وربطه بـ ${command.notificationPackageFilter.size} تطبيق بنجاح"
+                        } else {
+                            "تمت إضافة البوت إلى قائمة الوجهات بنجاح"
+                        }
                     }
 
                     is TelegramDirectConnector.Outcome.NeedsSelection ->
@@ -1497,7 +1678,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     null -> "تعذر الاتصال بتليجرام. تحقق من الإنترنت وأعد المحاولة."
                 }
                 _uiState.update { it.copy(isTestingTelegram = false, telegramStatusMessage = message) }
-                refreshAfterDestinationChange()
+                refreshAfterDestinationChange(message)
             }
         }
     }
@@ -1997,10 +2178,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 adminGeneratedToken = null,
                 adminTokenInspection = null,
                 serverLicenses = emptyList(),
-                currentScreen = if (it.licenseState is LicenseSessionState.ActiveUser) {
-                    AppScreen.USER_DASHBOARD
-                } else {
-                    AppScreen.ACTIVATION
+                currentScreen = when {
+                    it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
+                    it.offlineEdition -> AppScreen.PIN_ENTRY
+                    !BuildConfig.LICENSE_GATE_ENABLED -> AppScreen.USER_DASHBOARD
+                    else -> AppScreen.ACTIVATION
                 }
             )
         }
@@ -2099,14 +2282,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setReceiveSubscriptionId(subscriptionId: Int) {
         viewModelScope.launch {
+            var refused = false
             val (persisted, activeSims) = withContext(Dispatchers.IO) {
                 val sims = SimSlotHelper.getActiveSims(app)
                 if (subscriptionId == ReceiveSimPolicy.ALL || sims.any { it.subscriptionId == subscriptionId }) {
-                    securityRepo.saveReceiveSubscriptionId(subscriptionId)
+                    refused = !securityRepo.saveReceiveSubscriptionId(subscriptionId)
                 }
                 securityRepo.getForwardingConfig() to sims
             }
-            _uiState.update { it.copy(forwardingConfig = persisted, activeSims = activeSims) }
+            _uiState.update {
+                if (refused) {
+                    it.copy(
+                        forwardingConfig = persisted,
+                        activeSims = activeSims,
+                        statusBannerMessage = "الإعدادات مقفولة. شريحة الاستقبال مش هتتغير."
+                    )
+                } else {
+                    it.copy(forwardingConfig = persisted, activeSims = activeSims)
+                }
+            }
         }
     }
 

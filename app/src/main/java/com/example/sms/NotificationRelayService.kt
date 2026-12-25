@@ -1,6 +1,8 @@
 package com.example.sms
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.provider.Telephony
@@ -43,10 +45,12 @@ class NotificationRelayService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         _isListenerConnected.value = true
+        NotificationDedupeTracker.warm(applicationContext)
     }
 
     override fun onListenerDisconnected() {
         _isListenerConnected.value = false
+        rebindIfNeeded(applicationContext)
         super.onListenerDisconnected()
     }
 
@@ -72,6 +76,7 @@ class NotificationRelayService : NotificationListenerService() {
         val isOngoing = (flags and Notification.FLAG_ONGOING_EVENT) != 0
         val isGroupSummary = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
         val now = System.currentTimeMillis()
+        NotificationDedupeTracker.warm(applicationContext, now)
         val ranking = Ranking()
         val importance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && currentRanking?.getRanking(item.key, ranking) == true) {
             ranking.importance
@@ -91,29 +96,9 @@ class NotificationRelayService : NotificationListenerService() {
         val extras = notification.extras
         val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
         val messagingLines = extras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty()
+        val fallbackBody = if (messagingLines.isEmpty()) extractBody(extras) else ""
         val eventKey = item.key ?: "$pkg:${item.id}:${item.tag.orEmpty()}"
-        val rawBody = if (messagingLines.isNotEmpty()) {
-            val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, now)
-            if (deltaLines.isEmpty()) {
-                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
-                return
-            }
-            NotificationMessageExtractor.formatMessageLines(deltaLines)
-        } else {
-            extractBody(extras)
-        }
-        val combined = NotificationMatcher.extractNotificationText(title, rawBody)
-        if (combined.isBlank()) {
-            recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
-            return
-        }
-
-        val quickHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
         val whenMs = notification.`when`
-        if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, quickHash, whenMs, now)) {
-            recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
-            return
-        }
 
         // The notification carries the group key; StatusBarNotification has no Kotlin property for it.
         val groupKey = notification.group ?: pkg
@@ -127,7 +112,7 @@ class NotificationRelayService : NotificationListenerService() {
         }
 
         serviceScope.launch {
-            handleCaptured(item, eventKey, pkg, title, rawBody, combined, messagingLines, whenMs)
+            handleCaptured(item, eventKey, pkg, title, fallbackBody, messagingLines, whenMs, now)
         }
     }
 
@@ -145,13 +130,37 @@ class NotificationRelayService : NotificationListenerService() {
         eventKey: String,
         pkg: String,
         title: String,
-        body: String,
-        combined: String,
+        fallbackBody: String,
         messagingLines: List<NotificationMessageExtractor.MessageLine>,
-        whenMs: Long
+        whenMs: Long,
+        postedNowMs: Long
     ) = captureMutex.withLock {
         try {
             val app = applicationContext as? HisnApplication ?: return@withLock
+            NotificationDedupeTracker.warm(app, postedNowMs)
+
+            // Resolve MessagingStyle delta INSIDE captureMutex so parallel updates cannot race.
+            val body = if (messagingLines.isNotEmpty()) {
+                val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, postedNowMs)
+                if (deltaLines.isEmpty()) {
+                    recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
+                    return@withLock
+                }
+                NotificationMessageExtractor.formatMessageLines(deltaLines)
+            } else {
+                fallbackBody
+            }
+            val combined = NotificationMatcher.extractNotificationText(title, body)
+            if (combined.isBlank()) {
+                recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
+                return@withLock
+            }
+            val preHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
+            if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, preHash, whenMs, postedNowMs)) {
+                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
+                return@withLock
+            }
+
             val securityRepo = app.securityRepository
             val dispatchDao = app.database.smsDispatchDao()
 
@@ -202,11 +211,7 @@ class NotificationRelayService : NotificationListenerService() {
 
             val now = System.currentTimeMillis()
             val mirroredFor = matchingSmsDestinations(app, config, item, pkg, title, body, now)
-            val dedupeHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
-            if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, dedupeHash, whenMs, now)) {
-                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
-                return@withLock
-            }
+            val dedupeHash = preHash
             var enqueuedAny = false
             var repeatNotification = false
             app.database.withTransaction {
@@ -243,7 +248,7 @@ class NotificationRelayService : NotificationListenerService() {
             }
             if (!enqueuedAny) {
                 if (messagingLines.isNotEmpty()) {
-                    NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now)
+                    NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
                 }
                 val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {
                     CaptureOutcome.DUPLICATE_OF_SMS
@@ -254,9 +259,9 @@ class NotificationRelayService : NotificationListenerService() {
                 return@withLock
             }
 
-            NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now)
+            NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now, app)
             if (messagingLines.isNotEmpty()) {
-                NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now)
+                NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
             }
             val detail = if (mirroredFor.isNotEmpty()) "مكرر من رسالة SMS لبعض الوجهات" else appLabel
             recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
@@ -374,6 +379,14 @@ class NotificationRelayService : NotificationListenerService() {
 
         private val _recentPreviews = MutableStateFlow<List<CapturedNotificationPreview>>(emptyList())
         val recentPreviews: StateFlow<List<CapturedNotificationPreview>> = _recentPreviews.asStateFlow()
+
+        fun rebindIfNeeded(context: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                runCatching {
+                    requestRebind(ComponentName(context.applicationContext, NotificationRelayService::class.java))
+                }
+            }
+        }
 
         private fun recordRecentPreview(preview: CapturedNotificationPreview) {
             val current = _recentPreviews.value

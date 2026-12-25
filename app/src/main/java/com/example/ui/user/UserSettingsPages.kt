@@ -92,66 +92,71 @@ fun SettingsHubCard(
     val cfg = state.forwardingConfig
     val perms = state.permissions
 
+    val activeBotsCount = cfg.destinations.count {
+        it.kind == com.example.data.DestinationKind.TELEGRAM && it.enabled && it.isComplete
+    }
+
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
         border = BorderStroke(1.dp, ObsidianBorder),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_hub_card")
     ) {
         Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Text(
-                text = "الإعدادات (كل قسم في صفحة مستقلة)",
+                text = "الإعدادات",
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
             )
             SettingsHubRow(
                 icon = Icons.Filled.FilterAlt,
-                title = "صندوق SMS والمرسل المستهدف",
+                title = "رسائل SMS",
                 subtitle = if (!cfg.smsForwardingEnabled) {
                     "متوقف"
                 } else if (cfg.matchMode == SectionMatchMode.ALL_SMS) {
-                    "كل الرسائل الواردة"
+                    "كل الرسائل"
                 } else {
-                    cfg.sectionName.ifBlank { "اختر المرسل / الصندوق" }
+                    cfg.sectionName.ifBlank { "حدد المرسل" }
                 },
                 statusOk = !cfg.smsForwardingEnabled || cfg.isSmsSourceReady,
-                statusText = if (cfg.isSmsSourceReady) "جاهز" else if (!cfg.smsForwardingEnabled) "متوقف" else "يحتاج إعداد",
+                statusText = if (cfg.isSmsSourceReady) "جاهز" else if (!cfg.smsForwardingEnabled) "متوقف" else "ناقص",
                 testTag = "hub_sms_source_row",
                 onClick = { onOpenPage(SettingsSubPage.SMS_SOURCE) }
             )
+            val effectiveNotifPkgs = cfg.effectiveNotificationPackages()
             SettingsHubRow(
                 icon = Icons.Filled.NotificationsActive,
-                title = "التطبيق المستهدف والإشعارات",
+                title = "إشعارات التطبيقات",
                 subtitle = when {
                     !cfg.notificationForwardingEnabled -> "متوقف"
                     cfg.notificationCaptureAll -> "كل التطبيقات"
-                    cfg.notificationPackages.isEmpty() -> "لم يُحدد تطبيق بعد"
-                    else -> "مقيد بـ ${cfg.notificationPackages.size} تطبيق فقط"
+                    effectiveNotifPkgs.isEmpty() -> "حدد التطبيق"
+                    else -> "${effectiveNotifPkgs.size} تطبيق فقط"
                 },
                 statusOk = !cfg.notificationForwardingEnabled || cfg.isNotificationSourceReady,
-                statusText = if (cfg.isNotificationSourceReady) "جاهز" else if (!cfg.notificationForwardingEnabled) "متوقف" else "يحتاج إعداد",
+                statusText = if (cfg.isNotificationSourceReady) "جاهز" else if (!cfg.notificationForwardingEnabled) "متوقف" else "ناقص",
                 testTag = "hub_notif_target_row",
                 onClick = { onOpenPage(SettingsSubPage.NOTIFICATION_TARGET) }
             )
             SettingsHubRow(
                 icon = Icons.AutoMirrored.Filled.Send,
-                title = "الوجهات وقنوات الإرسال",
-                subtitle = cfg.destinationLabel(),
+                title = "البوتات والوجهات",
+                subtitle = if (activeBotsCount > 0) "$activeBotsCount بوت مفعّل • ${cfg.destinationLabel()}" else cfg.destinationLabel(),
                 statusOk = cfg.isDestinationReady,
-                statusText = if (cfg.isDestinationReady) "جاهز" else "يحتاج إعداد",
+                statusText = if (activeBotsCount > 0) "$activeBotsCount بوت" else if (cfg.isDestinationReady) "جاهز" else "ناقص",
                 testTag = "hub_destinations_row",
                 onClick = { onOpenPage(SettingsSubPage.DESTINATIONS) }
             )
             SettingsHubRow(
                 icon = Icons.Filled.Security,
-                title = "الصلاحيات ومنع التقييد",
+                title = "الصلاحيات وعدم الخمول",
                 subtitle = "الجاهزية ${perms.readinessPercent}%",
                 statusOk = perms.allSystemImmunityGranted,
                 statusText = "${perms.readinessPercent}%",
@@ -160,8 +165,8 @@ fun SettingsHubCard(
             )
             SettingsHubRow(
                 icon = Icons.Filled.CleaningServices,
-                title = "الحفظ والتنظيف والأمان",
-                subtitle = "احتفاظ ${cfg.bodyRetentionDays} يوم • تنظيف الملفات المؤقتة",
+                title = "التنظيف والأمان",
+                subtitle = "حفظ ${cfg.bodyRetentionDays} يوم",
                 statusOk = true,
                 statusText = "إدارة",
                 testTag = "hub_maintenance_row",
@@ -182,22 +187,22 @@ private fun SettingsHubRow(
     onClick: () -> Unit
 ) {
     Surface(
-        color = ObsidianBg.copy(alpha = 0.55f),
+        color = ObsidianBg,
         border = BorderStroke(
             1.dp,
-            if (statusOk) ObsidianBorder else AmberAccent.copy(alpha = 0.55f)
+            if (statusOk) ObsidianBorder else AmberAccent.copy(alpha = 0.45f)
         ),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(8.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 56.dp)
+            .heightIn(min = 50.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -389,8 +394,8 @@ fun UserSettingsSubPageScreen(
                     SettingsSubPage.SMS_SOURCE -> {
                         item(key = "sms_strict_note") {
                             InfoCalloutCard(
-                                title = "التقاط فوري حتى لو تطبيق الرسائل مفتوح",
-                                body = "يرصد التطبيق صندوق الرسائل مباشرة بالإضافة للبث الفوري، مع منع تكرار أي رسالة بنفس المعرّف. عند اختيار شريحة أو مرسل/صندوق محدد فلن يُلتقط غيره."
+                                title = "التقاط فوري بدون تكرار",
+                                body = "يرصد SMS مباشرة حتى لو تطبيق الرسائل مفتوح، وبنفس الفلتر والشريحة المحددة فقط."
                             )
                         }
                         item(key = "sms_rule_page") {
@@ -407,13 +412,14 @@ fun UserSettingsSubPageScreen(
                     SettingsSubPage.NOTIFICATION_TARGET -> {
                         item(key = "notif_strict_note") {
                             val cfg = state.forwardingConfig
+                            val effectiveNotifPkgs = cfg.effectiveNotificationPackages()
                             InfoCalloutCard(
-                                title = if (!cfg.notificationCaptureAll && cfg.notificationPackages.isNotEmpty()) {
-                                    "وضع صارم: مقيد بـ ${cfg.notificationPackages.size} تطبيق فقط"
+                                title = if (!cfg.notificationCaptureAll && effectiveNotifPkgs.isNotEmpty()) {
+                                    "مقيد بـ ${effectiveNotifPkgs.size} تطبيق • بدون تكرار"
                                 } else {
-                                    "ملاحظة مهمة حول الإشعارات والتطبيقات المفتوحة"
+                                    "منع تكرار دائم للإشعارات"
                                 },
-                                body = "التقاط الإشعارات لا يكرّر نفس الإشعار ولا يعيد إرسال الرسائل القديمة في المحادثة. إذا كان تطبيق المحادثة مفتوحاً وأخفى النظام إشعاره من الستارة فلن يصل لأي قارئ إشعارات — أما رسائل SMS فتُلتقط مباشرة حتى لو تطبيق الرسائل مفتوح."
+                                body = "لا يعيد إرسال الإشعار نفسه حتى بعد إعادة تشغيل التطبيق. لتخصيص تطبيق لكل بوت، افتح «البوتات والوجهات»."
                             )
                         }
                         item(key = "notif_rule_page") {
@@ -428,8 +434,8 @@ fun UserSettingsSubPageScreen(
                     SettingsSubPage.DESTINATIONS -> {
                         item(key = "destinations_routing_note") {
                             InfoCalloutCard(
-                                title = "توجيه مستقل لكل بوت + تنبيهات الحالة والفصل",
-                                body = "يمكنك ربط كل بوت بمصدر محدد (مثلاً بوت لتطبيق معين وبوت آخر لصندوق SMS أو شريحة محددة). عند إيقاف أو حذف أي بوت تصله رسالة فصل أخيرة، وعند حدوث خطأ تصلك تنبيهات تلقائية أو عبر زر «حالة التطبيق» داخل البوت."
+                                title = "تعدد البوتات والتوجيه المستقل",
+                                body = "أضف أي عدد من البوتات وخصص لكل بوت تطبيقه أو صندوق SMS الخاص به. يرسل التطبيق إشعار فصل عند إيقاف أي بوت."
                             )
                         }
                         item(key = "target_sim_page") {

@@ -15,6 +15,7 @@ import java.security.PublicKey
  */
 class OfflineActivationService(
     private val vault: VaultStore,
+    private val expectedDeviceId: () -> String? = { null },
     private val offlineKey: () -> PublicKey? = { OfflineTokenKeys.publicKeyOrNull() }
 ) {
 
@@ -23,7 +24,7 @@ class OfflineActivationService(
         if (!trimmed.startsWith("${OfflineToken.PREFIX}.")) return OfflineActivation.NotAnOfflineToken
 
         val key = offlineKey() ?: return OfflineActivation.Rejected(OfflineTokenKeys.MISSING_KEY)
-        return when (val result = OfflineToken.verify(trimmed, key, OfflineToken.KIND_USER, nowMs)) {
+        return when (val result = OfflineToken.verify(trimmed, key, OfflineToken.KIND_USER, nowMs, expectedDeviceId())) {
             is OfflineToken.Verification.Valid -> {
                 OfflineEditionStore(vault).activate(result.claims.deviceId, result.claims.expiresAtMs, nowMs)
                 OfflineActivation.Activated(result.claims)
@@ -41,7 +42,7 @@ class OfflineActivationService(
         val trimmed = rawInput.trim()
         if (!trimmed.startsWith("${OfflineToken.PREFIX}.")) return OfflineRecovery.NotAnOfflineToken
         val key = offlineKey() ?: return OfflineRecovery.Rejected(OfflineTokenKeys.MISSING_KEY)
-        return when (val result = OfflineToken.verify(trimmed, key, OfflineToken.KIND_ADMIN, nowMs)) {
+        return when (val result = OfflineToken.verify(trimmed, key, OfflineToken.KIND_ADMIN, nowMs, expectedDeviceId())) {
             is OfflineToken.Verification.Valid -> OfflineRecovery.Accepted
             is OfflineToken.Verification.Rejected -> OfflineRecovery.Rejected(result.reason)
         }

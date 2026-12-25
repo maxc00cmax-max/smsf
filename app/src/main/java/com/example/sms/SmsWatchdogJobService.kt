@@ -28,6 +28,14 @@ class SmsWatchdogJobService : JobService() {
             try {
                 val app = applicationContext as? HisnApplication ?: return@launch
                 val repo = app.securityRepository
+                val expiryMessage = com.example.data.OfflineExpiryEnforcer(
+                    edition = com.example.security.OfflineEditionStore(app.vault),
+                    currentConfig = { repo.getForwardingConfig() },
+                    saveConfig = { repo.saveForwardingConfig(it, com.example.data.SaveOrigin.INTERNAL) }
+                ).enforce()
+                if (expiryMessage != null) {
+                    runCatching { AppHealthReporter.notifyAllEnabledBots(applicationContext, expiryMessage) }
+                }
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()
                 val config = repo.getForwardingConfig()
@@ -37,11 +45,20 @@ class SmsWatchdogJobService : JobService() {
                     config.isForwardingEnabled &&
                     config.isReadyToForward
                 ) {
+                    KeepAliveAlarmReceiver.schedule(applicationContext)
+                    if (config.notificationForwardingEnabled &&
+                        PermissionsHelper.getSnapshot(app).notificationAccessGranted &&
+                        !NotificationRelayService.isListenerConnected.value
+                    ) {
+                        NotificationRelayService.rebindIfNeeded(applicationContext)
+                    }
                     val started = SmsForwardService.startOrKick(applicationContext)
                     if (!started) {
                         if (config.isSmsSourceReady) SmsInboxCatchUp.run(applicationContext, repo, config, app.database)
                         SmsDispatcher(applicationContext).drainQueue()
                     }
+                } else {
+                    KeepAliveAlarmReceiver.cancel(applicationContext)
                 }
             } catch (ce: CancellationException) {
                 throw ce

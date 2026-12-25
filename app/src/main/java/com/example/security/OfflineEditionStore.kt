@@ -23,6 +23,7 @@ class OfflineEditionStore(private val vault: VaultStore) {
         vault.putString(KEY_DEVICE_ID, deviceId)
         vault.putLong(KEY_EXPIRES_AT, expiresAtMs)
         vault.putLong(KEY_OPENED_AT, openedAtMs)
+        vault.remove(KEY_EXPIRY_WARNED)
         vault.flushWrites()
     }
 
@@ -64,7 +65,10 @@ class OfflineEditionStore(private val vault: VaultStore) {
         if (!isSixDigits(pin)) return false
         val salt = vault.getString(KEY_PIN_SALT)?.hexToBytes() ?: return false
         val stored = vault.getString(KEY_PIN_HASH) ?: return false
-        return MessageDigest.isEqual(stored.toByteArray(), hash(asciiDigits(pin), salt).toByteArray())
+        return MessageDigest.isEqual(
+            stored.toByteArray(Charsets.UTF_8),
+            hash(asciiDigits(pin), salt).toByteArray(Charsets.UTF_8)
+        )
     }
 
     fun clearPin() {

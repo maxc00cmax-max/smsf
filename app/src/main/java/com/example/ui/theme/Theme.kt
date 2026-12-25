@@ -3,24 +3,24 @@ package com.example.ui.theme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 
-private val CyberVaultDarkScheme = darkColorScheme(
+private val HisnLightColorScheme = lightColorScheme(
     primary = EmeraldPrimary,
     onPrimary = EmeraldOnPrimary,
     primaryContainer = EmeraldContainer,
     onPrimaryContainer = EmeraldBright,
     secondary = AmberAccent,
-    onSecondary = ObsidianBg,
+    onSecondary = EmeraldOnPrimary,
     secondaryContainer = AmberContainer,
     onSecondaryContainer = AmberAccent,
     error = CrimsonAlert,
-    onError = TextPrimary,
+    onError = EmeraldOnPrimary,
     errorContainer = CrimsonContainer,
     onErrorContainer = CrimsonAlert,
     background = ObsidianBg,
@@ -33,16 +33,16 @@ private val CyberVaultDarkScheme = darkColorScheme(
 )
 
 private val AppShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp)
+    small = RoundedCornerShape(8.dp),
+    medium = RoundedCornerShape(12.dp),
+    large = RoundedCornerShape(16.dp)
 )
 
 @Composable
 fun HisnSmsTheme(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         MaterialTheme(
-            colorScheme = CyberVaultDarkScheme,
+            colorScheme = HisnLightColorScheme,
             typography = AppTypography,
             shapes = AppShapes,
             content = content

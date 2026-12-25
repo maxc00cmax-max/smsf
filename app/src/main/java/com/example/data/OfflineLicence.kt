@@ -18,12 +18,13 @@ object OfflineLicence {
         val edition = OfflineEditionStore(vault)
         if (!edition.isOfflineEdition()) return null
         val expiresAtMs = edition.expiresAtMs()
+        if (expiresAtMs <= 0L) return LicenseSessionState.Locked
         val expired = OfflineExpiryPolicy.state(expiresAtMs, nowMs) == OfflineExpiryPolicy.State.EXPIRED
         if (expired) return LicenseSessionState.Locked
         return LicenseSessionState.ActiveUser(
             token = TOKEN_LABEL,
             issuedAtMs = edition.openedAtMs(),
-            expiresAtMs = if (expiresAtMs > 0L) expiresAtMs else Long.MAX_VALUE,
+            expiresAtMs = expiresAtMs,
             isDeviceBound = true,
             // The offline edition has no server to check with, so the heartbeat must not run.
             isUngated = true

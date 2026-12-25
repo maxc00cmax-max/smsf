@@ -11,25 +11,30 @@ class ClockGuard(private val vault: VaultStore) {
 
     fun checkAndAdvanceClock(
         nowWallMs: Long = System.currentTimeMillis(),
-        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        bootCount: Int = -1
     ): ClockStatus {
         val alreadyTampered = vault.getBoolean(KEY_TAMPERED, false)
         val maxSeenWallMs = vault.getLong(KEY_MAX_WALL_MS, 0L)
         val lastWallMs = vault.getLong(KEY_LAST_WALL_MS, 0L)
         val lastElapsedMs = vault.getLong(KEY_LAST_ELAPSED_MS, 0L)
+        val lastBootCount = vault.getInt(KEY_LAST_BOOT_COUNT, -1)
 
         // If device clock rolled backward beyond 2 minutes tolerance
         if (maxSeenWallMs > 0L && nowWallMs + BACKWARD_TOLERANCE_MS < maxSeenWallMs) {
             vault.putBoolean(KEY_TAMPERED, true)
+            vault.flushWrites()
             return ClockStatus.Tampered
         }
 
-        // Same boot session monotonic progression check
-        if (lastElapsedMs > 0L && elapsedRealtimeMs > lastElapsedMs && lastWallMs > 0L) {
+        // Same boot session monotonic progression check (skip if boot count changed across reboot)
+        val sameBoot = bootCount < 0 || lastBootCount < 0 || bootCount == lastBootCount
+        if (sameBoot && lastElapsedMs > 0L && elapsedRealtimeMs > lastElapsedMs && lastWallMs > 0L) {
             val deltaElapsed = elapsedRealtimeMs - lastElapsedMs
             val minExpectedWall = lastWallMs + deltaElapsed - SESSION_DRIFT_TOLERANCE_MS
             if (nowWallMs < minExpectedWall) {
                 vault.putBoolean(KEY_TAMPERED, true)
+                vault.flushWrites()
                 return ClockStatus.Tampered
             }
         }
@@ -44,13 +49,15 @@ class ClockGuard(private val vault: VaultStore) {
         vault.putLong(KEY_MAX_WALL_MS, newMaxWall)
         vault.putLong(KEY_LAST_WALL_MS, nowWallMs)
         vault.putLong(KEY_LAST_ELAPSED_MS, elapsedRealtimeMs)
+        if (bootCount >= 0) vault.putInt(KEY_LAST_BOOT_COUNT, bootCount)
         return ClockStatus.Valid(nowWallMs)
     }
 
     fun resetAnchorOnFreshActivation(
         nowWallMs: Long = System.currentTimeMillis(),
-        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()
-    ) = resetAnchor(nowWallMs, elapsedRealtimeMs)
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        bootCount: Int = -1
+    ) = resetAnchor(nowWallMs, elapsedRealtimeMs, bootCount)
 
     /**
      * Starts the clock anchor over from the current reading.
@@ -63,12 +70,15 @@ class ClockGuard(private val vault: VaultStore) {
      */
     fun resetAnchor(
         nowWallMs: Long = System.currentTimeMillis(),
-        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime()
+        elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
+        bootCount: Int = -1
     ) {
         vault.putBoolean(KEY_TAMPERED, false)
         vault.putLong(KEY_MAX_WALL_MS, nowWallMs)
         vault.putLong(KEY_LAST_WALL_MS, nowWallMs)
         vault.putLong(KEY_LAST_ELAPSED_MS, elapsedRealtimeMs)
+        if (bootCount >= 0) vault.putInt(KEY_LAST_BOOT_COUNT, bootCount)
+        vault.flushWrites()
     }
 
     fun isTampered(): Boolean = vault.getBoolean(KEY_TAMPERED, false)
@@ -77,6 +87,7 @@ class ClockGuard(private val vault: VaultStore) {
         private const val KEY_MAX_WALL_MS = "cg_max_wall_ms"
         private const val KEY_LAST_WALL_MS = "cg_last_wall_ms"
         private const val KEY_LAST_ELAPSED_MS = "cg_last_elapsed_ms"
+        private const val KEY_LAST_BOOT_COUNT = "cg_last_boot_count"
         private const val KEY_TAMPERED = "cg_tampered"
 
         private const val BACKWARD_TOLERANCE_MS = 120_000L // 2 minutes

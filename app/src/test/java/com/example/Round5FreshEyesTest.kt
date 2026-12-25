@@ -82,10 +82,8 @@ class Round5FreshEyesTest {
     }
 
     @Test
-    fun `a token issued without an expiry is licensed indefinitely`() {
+    fun `an offline edition with missing expiry fails closed as locked`() {
         OfflineEditionStore(vault).activate("device-1", 0L, now)
-        val session = OfflineLicence.session(vault, now + 900 * day)
-        assertTrue(session.toString(), session is LicenseSessionState.ActiveUser)
-        assertEquals(Long.MAX_VALUE, (session as LicenseSessionState.ActiveUser).expiresAtMs)
+        assertEquals(LicenseSessionState.Locked, OfflineLicence.session(vault, now + 900 * day))
     }
 }

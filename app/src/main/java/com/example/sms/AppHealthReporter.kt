@@ -8,6 +8,7 @@ import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.channel.TelegramBotHttpTransport
 import com.example.security.OfflineEditionStore
+import com.example.security.OfflineExpiryPolicy
 import com.example.security.SecurityAuditReport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -56,13 +57,26 @@ object AppHealthReporter {
             } else {
                 "الترخيص غير مفعّل أو منتهٍ"
             }
-        } else if (input.offlineEdition && input.offlineExpiresAtMs > 0L) {
-            val remainingMs = input.offlineExpiresAtMs - input.nowMs
-            val remainingDays = remainingMs / (24L * 60L * 60L * 1000L)
-            if (remainingMs <= 0L) {
-                issues += "انتهت صلاحية التوكين الأوفلاين"
-            } else if (remainingDays in 0L..3L) {
-                issues += "تنبيه: صلاحية التوكين الأوفلاين تنتهي خلال $remainingDays يوم"
+        } else if (input.offlineEdition) {
+            if (input.offlineExpiresAtMs <= 0L) {
+                issues += "بيانات صلاحية التوكين الأوفلاين مفقودة أو تالفة — جدّد التوكين"
+            } else {
+                when (OfflineExpiryPolicy.state(input.offlineExpiresAtMs, input.nowMs)) {
+                    OfflineExpiryPolicy.State.EXPIRED ->
+                        issues += "انتهت صلاحية التوكين الأوفلاين — جدّد التوكين من داخل التطبيق"
+                    OfflineExpiryPolicy.State.GRACE -> {
+                        val graceDays = OfflineExpiryPolicy.daysLeftInGrace(input.offlineExpiresAtMs, input.nowMs)
+                        issues += "صلاحية التوكين الأوفلاين انتهت (مهلة متبقية: $graceDays يوم)"
+                    }
+                    OfflineExpiryPolicy.State.ACTIVE -> {
+                        val remainingMs = input.offlineExpiresAtMs - input.nowMs
+                        val remainingDays = remainingMs / (24L * 60L * 60L * 1000L)
+                        if (remainingDays in 0L..3L) {
+                            val label = if (remainingDays == 0L) "أقل من يوم" else "$remainingDays يوم"
+                            issues += "تنبيه: صلاحية التوكين الأوفلاين تنتهي خلال $label"
+                        }
+                    }
+                }
             }
         }
 
@@ -134,9 +148,16 @@ object AppHealthReporter {
             }
             if (input.offlineEdition) {
                 append("\n• الوضع: أوفلاين")
-                if (input.offlineExpiresAtMs > 0L) {
-                    val days = ((input.offlineExpiresAtMs - input.nowMs) / (24L * 60L * 60L * 1000L)).coerceAtLeast(0L)
-                    append(" (المتبقي ~$days يوم)")
+                when {
+                    input.offlineExpiresAtMs <= 0L -> append(" (الصلاحية غير معروفة)")
+                    input.nowMs >= input.offlineExpiresAtMs -> {
+                        val graceDays = OfflineExpiryPolicy.daysLeftInGrace(input.offlineExpiresAtMs, input.nowMs)
+                        if (graceDays > 0L) append(" (مهلة $graceDays يوم)") else append(" (منتهي)")
+                    }
+                    else -> {
+                        val days = (input.offlineExpiresAtMs - input.nowMs) / (24L * 60L * 60L * 1000L)
+                        if (days == 0L) append(" (المتبقي أقل من يوم)") else append(" (المتبقي ~$days يوم)")
+                    }
                 }
             }
             if (issues.isNotEmpty()) {

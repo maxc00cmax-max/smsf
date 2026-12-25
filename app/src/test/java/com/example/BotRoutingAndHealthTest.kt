@@ -10,12 +10,16 @@ import com.example.data.SectionMatchMode
 import com.example.security.VaultStore
 import com.example.sms.AppHealthReporter
 import com.example.sms.BotRoutingPolicy
+import com.example.sms.KeepAliveAlarmReceiver
 import com.example.sms.MoneyBotPoller
 import com.example.sms.MoneyBotRouter
+import com.example.sms.NotificationDedupeTracker
+import com.example.sms.NotificationMessageExtractor.MessageLine
 import com.example.sms.OwnerChat
 import com.example.sms.PermissionsSnapshot
 import com.example.sms.TelegramBotStateStore
 import com.example.sms.TelegramBotTransport
+import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.test.runTest
 import org.json.JSONArray
 import org.json.JSONObject
@@ -312,5 +316,71 @@ class BotRoutingAndHealthTest {
         assertEquals("STATUS_OK_REPORT", sent[0].second)
         assertEquals(MoneyBotPoller.REFUSAL, sent[1].second)
         assertFalse(sent[1].second.contains("SECRET_TOTAL"))
+    }
+
+    @Test
+    fun multipleBotsCanShareOneAppOrIsolateDifferentApps() {
+        val sharedBotA = DispatchDestination.telegram("111:aaa", "1001", label = "Bot A").copy(
+            acceptSms = false,
+            acceptNotifications = true,
+            notificationPackageFilter = setOf("com.whatsapp")
+        )
+        val sharedBotB = DispatchDestination.telegram("222:bbb", "1002", label = "Bot B").copy(
+            acceptSms = false,
+            acceptNotifications = true,
+            notificationPackageFilter = setOf("com.whatsapp", "com.instapay")
+        )
+        val dedicatedBankBot = DispatchDestination.telegram("333:ccc", "1003", label = "Bank Bot").copy(
+            acceptSms = false,
+            acceptNotifications = true,
+            notificationPackageFilter = setOf("com.bank.egypt")
+        )
+        val cfg = baseConfig().copy(destinations = listOf(sharedBotA, sharedBotB, dedicatedBankBot))
+
+        // Shared app (WhatsApp) matches BOTH Bot A and Bot B, but NOT Bank Bot.
+        val whatsappTargets = cfg.destinations.filter {
+            BotRoutingPolicy.allowsNotification(it, cfg, "com.whatsapp", "أحمد", "تحويل 100")
+        }
+        assertEquals(setOf(sharedBotA.id, sharedBotB.id), whatsappTargets.map { it.id }.toSet())
+
+        // Dedicated app (Bank) matches ONLY Bank Bot.
+        val bankTargets = cfg.destinations.filter {
+            BotRoutingPolicy.allowsNotification(it, cfg, "com.bank.egypt", "بنك", "إيداع 500")
+        }
+        assertEquals(listOf(dedicatedBankBot.id), bankTargets.map { it.id })
+
+        // Fast listener snapshot includes the union of all custom bot apps.
+        val allowed = BotRoutingPolicy.effectiveAllowedPackages(cfg, cfg.destinations)
+        assertTrue(allowed.containsAll(setOf("com.whatsapp", "com.instapay", "com.bank.egypt")))
+    }
+
+    @Test
+    fun notificationDedupeSurvivesProcessRestartAndKeepAliveArmsCleanly() {
+        val context = ApplicationProvider.getApplicationContext<android.content.Context>()
+        NotificationDedupeTracker.reset(context)
+        val now = System.currentTimeMillis()
+        val key = "0|com.whatsapp|42|null|100"
+        val lines = listOf(MessageLine("علي", "تم تحويل 250"))
+
+        NotificationDedupeTracker.recordForwarded(key, "com.whatsapp", "hashXYZ", now - 500L, now, context)
+        NotificationDedupeTracker.recordMessagingLines(key, lines, now, context)
+        // Wait briefly for the async single-thread dedupe writer to flush to SharedPreferences.
+        Thread.sleep(250L)
+
+        // Simulate process death by clearing memory only (not SharedPreferences).
+        NotificationDedupeTracker.reset(context = null)
+        NotificationDedupeTracker.warm(context, now + 60_000L)
+
+        assertTrue(
+            NotificationDedupeTracker.isDuplicate(key, "com.whatsapp", "hashXYZ", now - 500L, now + 60_000L)
+        )
+        assertTrue(
+            NotificationDedupeTracker.extractNewMessagingLines(key, lines, now + 60_000L).isEmpty()
+        )
+
+        // Ensure Doze-aware KeepAliveAlarmReceiver schedules and cancels cleanly.
+        KeepAliveAlarmReceiver.schedule(context)
+        KeepAliveAlarmReceiver.cancel(context)
+        NotificationDedupeTracker.reset(context)
     }
 }

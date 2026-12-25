@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
+import android.provider.Settings
 import com.example.BuildConfig
 import com.example.data.channel.TelegramCredentialStore
 import com.example.security.AdminSessionPolicy
@@ -60,15 +61,15 @@ class SecurityRepository(
                 isUngated = true
             )
         }
-        // The offline edition is its own authority: the signed token she activated with is the
-        // licence, and its expiry is enforced by OfflineExpiryEnforcer. Without this the drain would
-        // fail every message as "licence expired" on a phone that has no licence by design.
-        OfflineLicence.session(vault)?.let { return it }
-        val clockStatus = clockGuard.checkAndAdvanceClock()
+        val clockStatus = clockGuard.checkAndAdvanceClock(bootCount = currentBootCount())
         if (clockStatus is ClockStatus.Tampered) {
             return LicenseSessionState.ClockTampered
         }
         val trustedNowMs = (clockStatus as ClockStatus.Valid).trustedNowMs
+        // The offline edition is its own authority: the signed token she activated with is the
+        // licence, and its expiry is enforced by OfflineExpiryEnforcer. Checking ClockGuard first
+        // ensures rolling the clock backward cannot keep an expired offline token alive.
+        OfflineLicence.session(vault, trustedNowMs)?.let { return it }
         val savedToken = vault.getString(KEY_ACTIVE_TOKEN) ?: return LicenseSessionState.Locked
         return when (val result = tokenEngine.verifyUserToken(savedToken, deviceId, trustedNowMs)) {
             is TokenVerificationResult.Valid -> LicenseSessionState.ActiveUser(
@@ -119,7 +120,7 @@ class SecurityRepository(
         return when (val result = tokenEngine.verifyUserToken(trimmed, deviceId, nowMs)) {
             is TokenVerificationResult.Valid -> {
                 resetFailureCounter()
-                clockGuard.resetAnchorOnFreshActivation(nowMs)
+                clockGuard.resetAnchorOnFreshActivation(nowMs, bootCount = currentBootCount())
                 vault.putString(KEY_ACTIVE_TOKEN, trimmed)
                 ActivationOutcome.UserActivated(
                     LicenseSessionState.ActiveUser(
@@ -213,7 +214,7 @@ class SecurityRepository(
     }
 
     fun runSecurityAudit(): SecurityAuditReport {
-        val clockStatus = clockGuard.checkAndAdvanceClock()
+        val clockStatus = clockGuard.checkAndAdvanceClock(bootCount = currentBootCount())
         return TamperIntegrityMonitor.audit(
             context = context,
             vault = vault,
@@ -288,12 +289,23 @@ class SecurityRepository(
         )
     }
 
-    /** Frozen with the rest of the settings once the offline edition is open. */
+    /** Frozen with the rest of the settings once locked by offline activation or the one-way latch. */
     fun saveReceiveSubscriptionId(subscriptionId: Int): Boolean {
-        if (OfflineEditionStore(vault).settingsFrozen()) return false
+        if (SettingsLockStore(vault).locked()) return false
         vault.putInt(KEY_CFG_RECEIVE_SUB_ID, subscriptionId)
         vault.flushWrites()
         return true
+    }
+
+    /** Returns an Arabic rejection reason if clock tampering or environment threats block offline activation. */
+    fun offlineActivationSecurityRejection(): String? {
+        val audit = runSecurityAudit()
+        if (!audit.hasCriticalThreat) return null
+        return when {
+            audit.isClockTampered -> "تم رصد تغيير في وقت الجهاز — أعد ضبط الساعة تلقائياً أولاً"
+            audit.isSignatureMismatch -> "توقيع ملف التطبيق غير مطابق للنسخة الرسمية"
+            else -> "بيئة غير آمنة: أوقف المتتبع أو التطبيق المستنسخ"
+        }
     }
 
     /**
@@ -360,7 +372,7 @@ class SecurityRepository(
      * undo.
      */
     fun resetClockAnchor() {
-        clockGuard.resetAnchor()
+        clockGuard.resetAnchor(bootCount = currentBootCount())
     }
 
     /** A single encrypted value keeps both cursor fields together across process restarts. */
@@ -423,8 +435,12 @@ class SecurityRepository(
     }
 
     fun onSystemTimeChanged() {
-        clockGuard.checkAndAdvanceClock()
+        clockGuard.checkAndAdvanceClock(bootCount = currentBootCount())
     }
+
+    private fun currentBootCount(): Int = runCatching {
+        Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
+    }.getOrDefault(-1)
 
     private fun recordFailure(nowMs: Long) {
         val count = vault.getInt(KEY_FAIL_COUNT, 0) + 1

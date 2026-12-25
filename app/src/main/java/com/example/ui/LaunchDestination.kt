@@ -30,7 +30,9 @@ object LaunchDestination {
         /** A PIN exists, so the gate asks for it; otherwise it asks her to choose one. */
         val hasPin: Boolean,
         /** The device holds a licence the server has not revoked or expired. */
-        val licenceActive: Boolean
+        val licenceActive: Boolean,
+        /** True while the user deliberately left the PIN screen to enter an admin recovery token. */
+        val offlineRecoveringAdmin: Boolean = false
     )
 
     /** Whether this install is behind a PIN: the offline edition always, the gated build once licensed. */
@@ -38,6 +40,9 @@ object LaunchDestination {
         state.offlineEdition || (state.gatedBuild && state.licenceActive)
 
     fun nextScreen(state: State): AppScreen = when {
+        // Holding the admin recovery screen avoids kicking a user back to PIN entry when she
+        // switches apps to copy the admin token and onResume refreshes state.
+        state.offlineRecoveringAdmin && state.currentScreen == AppScreen.ACTIVATION -> AppScreen.ACTIVATION
         // The PIN gate is asked first, before any screen is allowed to hold itself open. Nothing
         // reaches the token or admin screens on an offline install without it today, and this order
         // is what keeps that true if one of those doors is ever opened a different way.

@@ -56,7 +56,7 @@ class ContrastTest {
     )
 
     @Test
-    fun `body text is readable on every dark surface`() {
+    fun `body text is readable on every light surface`() {
         surfaces.forEach { (name, surface) ->
             assertReadable(TextPrimary, surface, "primary text on $name")
             assertReadable(TextSecondary, surface, "secondary text on $name")
@@ -74,10 +74,9 @@ class ContrastTest {
 
     @Test
     fun `the muted tone stays visibly quieter than the secondary tone`() {
-        // The point of a muted colour is hierarchy: if it stops being darker than secondary text
-        // the screens lose their structure, which is its own usability problem.
+        // On light surfaces, a quieter tone has higher luminance (softer gray) than secondary text.
         val muted = luminance(TextMuted)
         val secondary = luminance(TextSecondary)
-        assertTrue("muted text must stay dimmer than secondary text", muted < secondary)
+        assertTrue("muted text must stay softer than secondary text on light surfaces", muted > secondary)
     }
 }

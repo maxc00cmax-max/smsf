@@ -73,6 +73,7 @@ class OfflineTokenEngine(
         buf.int
 
         if (isDeviceBound) {
+            if (currentDeviceId.isBlank()) return TokenVerificationResult.WrongDevice
             val currentHash = DeviceFingerprintProvider.deviceIdHash8Bytes(currentDeviceId)
             if (!currentHash.contentEquals(tokenDeviceHash)) {
                 return TokenVerificationResult.WrongDevice
@@ -80,7 +81,7 @@ class OfflineTokenEngine(
         }
 
         val nowSec = nowMillis / 1000L
-        if (issuedSec > nowSec + 300L) {
+        if (issuedSec <= 0L || expiresSec <= issuedSec || issuedSec > nowSec + 300L) {
             return TokenVerificationResult.InvalidFormat
         }
         if (nowSec >= expiresSec) {
@@ -199,8 +200,8 @@ class OfflineTokenEngine(
                 in 'A'..'Z' -> ch - 'A'
                 in 'a'..'z' -> ch - 'a' + 26
                 in '0'..'9' -> ch - '0' + 52
-                '-', '+' -> 62
-                '_', '/' -> 63
+                '-' -> 62
+                '_' -> 63
                 else -> throw IllegalArgumentException("Invalid Base64Url char")
             }
             acc = (acc shl 6) or v

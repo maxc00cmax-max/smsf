@@ -128,6 +128,17 @@ class SmsDispatcher(private val context: Context) {
             val entity = dispatchDao.getById(dispatchId) ?: return@withLock false
             if (entity.status != DispatchStatus.PENDING) return@withLock false
             val isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+            val license = securityRepo.evaluateActiveLicense()
+            val audit = securityRepo.runSecurityAudit()
+            if (license !is LicenseSessionState.ActiveUser || audit.hasCriticalThreat) {
+                val reason = when {
+                    license is LicenseSessionState.ClockTampered -> "موقوف: تم رصد تلاعب بساعة النظام"
+                    audit.hasCriticalThreat -> "موقوف: تهديد أمني على بيئة التطبيق"
+                    else -> "موقوف: الترخيص منتهي أو غير مفعل"
+                }
+                dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
+                return@withLock false
+            }
             val config = securityRepo.getForwardingConfig()
 
             // A Telegram destination needs no SMS permission, so the gate is per row, not per app.

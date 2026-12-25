@@ -182,7 +182,7 @@ fun UserDashboardScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -194,15 +194,19 @@ fun UserDashboardScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = EmeraldContainer,
-                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
-                                modifier = Modifier.size(30.dp)
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Shield, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Shield, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
                                 }
                             }
                             Column {
-                                Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(
+                                    stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
                                 if (activeLic != null) {
                                     Text(
                                         text = FormatUtils.formatRemainingTime(activeLic.expiresAtMs),
@@ -249,9 +253,9 @@ fun UserDashboardScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 8.dp)
+                        .padding(horizontal = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp)
                 ) {
                     if (AdminEntryPolicy.entryVisible(BuildConfig.LICENSE_GATE_ENABLED)) {
                         item {
@@ -410,7 +414,7 @@ private fun capabilityStates(state: MainUiState): List<CapabilityState> {
         CapabilityStatusPolicy.notifications(
             captureEnabled = config.notificationForwardingEnabled,
             listenerConnected = permissions.notificationAccessGranted,
-            selectedApps = config.notificationPackages,
+            selectedApps = config.effectiveNotificationPackages(),
             ruleVerified = config.notificationRuleVerified,
             destinationReady = config.isDestinationReady,
             captureAll = config.notificationCaptureAll

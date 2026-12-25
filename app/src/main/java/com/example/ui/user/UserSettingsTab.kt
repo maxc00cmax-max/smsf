@@ -301,20 +301,63 @@ internal fun CompactDestinationsCard(
 ) {
     val destinations = state.forwardingConfig.destinations
     var showAddBot by remember { mutableStateOf(false) }
+    var showAddBotAppPicker by remember { mutableStateOf(false) }
     var newBotName by rememberSaveable { mutableStateOf("") }
     var newBotToken by remember { mutableStateOf("") }
     var newBotChat by rememberSaveable { mutableStateOf("") }
+    var newBotAcceptSms by remember { mutableStateOf(true) }
+    var newBotSmsFilter by rememberSaveable { mutableStateOf("") }
+    var newBotSmsSubId by remember { mutableStateOf(DispatchDestination.INHERIT_RECEIVE_SIM) }
+    var newBotAcceptNotif by remember { mutableStateOf(true) }
+    var newBotNotifPackages by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var newBotNotifPattern by rememberSaveable { mutableStateOf("") }
+
+    fun resetAddBotForm() {
+        newBotName = ""
+        newBotToken = ""
+        newBotChat = ""
+        newBotAcceptSms = true
+        newBotSmsFilter = ""
+        newBotSmsSubId = DispatchDestination.INHERIT_RECEIVE_SIM
+        newBotAcceptNotif = true
+        newBotNotifPackages = emptySet()
+        newBotNotifPattern = ""
+    }
+
+    if (showAddBotAppPicker) {
+        InstalledAppsPickerDialog(
+            apps = state.installedApps,
+            isLoading = state.isLoadingApps,
+            initialSelected = newBotNotifPackages,
+            onDismiss = { showAddBotAppPicker = false },
+            onConfirm = { picked ->
+                newBotNotifPackages = picked
+                showAddBotAppPicker = false
+            }
+        )
+    }
 
     if (showAddBot) {
         AlertDialog(
             onDismissRequest = {
-                newBotToken = ""
+                resetAddBotForm()
                 showAddBot = false
             },
             containerColor = ObsidianSurface,
-            title = { Text(stringResource(R.string.settings_add_bot_title), color = TextPrimary) },
+            title = {
+                Text(
+                    text = stringResource(R.string.settings_add_bot_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+            },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedTextField(
                         value = newBotName,
                         onValueChange = { newBotName = it },
@@ -343,6 +386,107 @@ internal fun CompactDestinationsCard(
                             .fillMaxWidth()
                             .testTag("new_bot_chat_input")
                     )
+
+                    HorizontalDivider(color = ObsidianBorder, modifier = Modifier.padding(vertical = 2.dp))
+                    Text(
+                        text = "مصدر هذا البوت (اختياري):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("إشعارات التطبيقات", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        HisnSwitch(
+                            checked = newBotAcceptNotif,
+                            onCheckedChange = { newBotAcceptNotif = it },
+                            modifier = Modifier.testTag("new_bot_notif_switch")
+                        )
+                    }
+                    if (newBotAcceptNotif) {
+                        OutlinedButton(
+                            onClick = {
+                                if (state.installedApps.isEmpty()) onLoadInstalledApps()
+                                showAddBotAppPicker = true
+                            },
+                            border = BorderStroke(1.dp, ObsidianBorder),
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("new_bot_pick_apps_button")
+                        ) {
+                            Text(
+                                text = if (newBotNotifPackages.isEmpty()) {
+                                    "تحديد تطبيق(ات) لهذا البوت"
+                                } else {
+                                    "مربوط بـ ${newBotNotifPackages.size} تطبيق"
+                                },
+                                color = EmeraldBright,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                        OutlinedTextField(
+                            value = newBotNotifPattern,
+                            onValueChange = { newBotNotifPattern = it },
+                            label = { Text("كلمة مفتاحية للإشعار (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_bot_notif_keyword_input")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("رسائل SMS", style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+                        HisnSwitch(
+                            checked = newBotAcceptSms,
+                            onCheckedChange = { newBotAcceptSms = it },
+                            modifier = Modifier.testTag("new_bot_sms_switch")
+                        )
+                    }
+                    if (newBotAcceptSms) {
+                        OutlinedTextField(
+                            value = newBotSmsFilter,
+                            onValueChange = { newBotSmsFilter = it },
+                            label = { Text("مرسل / صندوق SMS (اختياري)") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("new_bot_sms_filter_input")
+                        )
+                        if (state.activeSims.isNotEmpty()) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilterChip(
+                                    selected = newBotSmsSubId == DispatchDestination.INHERIT_RECEIVE_SIM,
+                                    onClick = { newBotSmsSubId = DispatchDestination.INHERIT_RECEIVE_SIM },
+                                    label = { Text("عام", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                                FilterChip(
+                                    selected = newBotSmsSubId == -1,
+                                    onClick = { newBotSmsSubId = -1 },
+                                    label = { Text("الكل", style = MaterialTheme.typography.labelSmall) },
+                                    modifier = Modifier.heightIn(min = 48.dp)
+                                )
+                                state.activeSims.forEach { sim ->
+                                    FilterChip(
+                                        selected = newBotSmsSubId == sim.subscriptionId,
+                                        onClick = { newBotSmsSubId = sim.subscriptionId },
+                                        label = { Text("شريحة ${sim.slotIndex}", style = MaterialTheme.typography.labelSmall) },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
@@ -352,22 +496,33 @@ internal fun CompactDestinationsCard(
                             DestinationCommand.AddTelegram(
                                 name = newBotName,
                                 botToken = newBotToken,
-                                chatId = newBotChat
+                                chatId = newBotChat,
+                                acceptSms = newBotAcceptSms,
+                                smsSectionFilter = newBotSmsFilter,
+                                smsReceiveSubId = newBotSmsSubId,
+                                acceptNotifications = newBotAcceptNotif,
+                                notificationPackageFilter = newBotNotifPackages,
+                                notificationPatternFilter = newBotNotifPattern
                             )
                         )
-                        newBotToken = ""
+                        resetAddBotForm()
                         showAddBot = false
                     },
-                    modifier = Modifier.testTag("confirm_add_bot_button")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_add_bot_button")
                 ) {
                     Text(stringResource(R.string.action_add), color = EmeraldBright)
                 }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    newBotToken = ""
-                    showAddBot = false
-                }) {
+                TextButton(
+                    onClick = {
+                        resetAddBotForm()
+                        showAddBot = false
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(stringResource(R.string.action_cancel), color = TextSecondary)
                 }
             }
@@ -378,32 +533,54 @@ internal fun CompactDestinationsCard(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
         border = BorderStroke(
             1.dp,
-            if (destinations.any { it.enabled && it.isComplete }) EmeraldPrimary.copy(alpha = 0.5f) else ObsidianBorder
+            if (destinations.any { it.enabled && it.isComplete }) EmeraldPrimary.copy(alpha = 0.4f) else ObsidianBorder
         ),
         shape = RoundedCornerShape(10.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
-                Text(stringResource(R.string.settings_destinations_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.AutoMirrored.Filled.Send, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Text(
+                        stringResource(R.string.settings_destinations_title),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                }
+                val tgCount = destinations.count { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+                if (tgCount > 0) {
+                    Surface(
+                        color = EmeraldContainer,
+                        shape = RoundedCornerShape(6.dp)
+                    ) {
+                        Text(
+                            text = "$tgCount بوت",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = EmeraldBright,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
             }
 
-            Text(
-                text = if (destinations.isEmpty()) {
-                    stringResource(R.string.settings_destinations_empty)
-                } else {
-                    stringResource(R.string.settings_destinations_hint)
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary
-            )
+            if (destinations.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_destinations_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
 
             // Where the messages go is the setting that matters most, so it locks with the rest and
             // says so, and names the door that still works.
             if (state.settingsFrozen && !state.adminSessionActive) {
                 Text(
-                    text = "الوجهات مقفولة. تغييرها بيتعمل بتوكين الأدمن من شاشة القفل.",
+                    text = "الوجهات مقفولة. تغييرها بتوكين الأدمن.",
                     style = MaterialTheme.typography.bodySmall,
                     color = AmberAccent,
                     modifier = Modifier.testTag("destinations_locked_hint")
@@ -2117,12 +2294,22 @@ fun DestinationRow(
         )
     }
 
-    // The label, the badge and the controls get their own lines: with all of them on one row the
-    // badge wrapped to three lines and the chat id was cut into pieces.
-    Column(
+    // Crisp compact tile on the light surface so multiple bots stay visually distinct.
+    Surface(
+        color = ObsidianBg,
+        border = BorderStroke(
+            1.dp,
+            if (destination.enabled && destination.isComplete) EmeraldPrimary.copy(alpha = 0.35f) else ObsidianBorder
+        ),
+        shape = RoundedCornerShape(8.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("destination_row_${destination.id}")
+    ) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -2173,7 +2360,9 @@ fun DestinationRow(
             )
             TextButton(
                 onClick = { onCommand(DestinationCommand.Remove(destination.id)) },
-                modifier = Modifier.testTag("destination_remove_${destination.id}")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("destination_remove_${destination.id}")
             ) {
                 Text(
                     stringResource(R.string.action_delete),
@@ -2227,6 +2416,7 @@ fun DestinationRow(
                 }
             }
         }
+    }
     }
 }
 

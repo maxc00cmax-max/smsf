@@ -53,7 +53,7 @@ object OfflineToken {
     /** Issuing side. Only the signing tool and the tests call this. */
     fun encode(claims: Claims, privateKey: PrivateKey): String {
         val payload = JSONObject()
-            .put("v", 1)
+            .put("v", SUPPORTED_VERSION)
             .put("kind", claims.kind)
             .put("deviceId", claims.deviceId)
             .put("issuedAtMs", claims.issuedAtMs)
@@ -101,6 +101,7 @@ object OfflineToken {
 
     private fun claimsOf(payload: ByteArray): Claims? = runCatching {
         val json = JSONObject(String(payload, Charsets.UTF_8))
+        if (json.optInt("v", 0) != SUPPORTED_VERSION) return null
         Claims(
             kind = json.getString("kind"),
             deviceId = json.getString("deviceId"),
@@ -118,16 +119,22 @@ object OfflineToken {
         expectedDeviceId: String?
     ): Verification.Rejected? = when {
         claims.kind != expectedKind -> Verification.Rejected(REASON_WRONG_KIND)
+        claims.kind == KIND_USER && claims.deviceId.isBlank() ->
+            Verification.Rejected(REASON_WRONG_DEVICE)
         expectedDeviceId != null && claims.deviceId != expectedDeviceId ->
             Verification.Rejected(REASON_WRONG_DEVICE)
 
+        claims.issuedAtMs <= 0L -> Verification.Rejected(REASON_BAD_ISSUE_DATE)
+        claims.issuedAtMs > nowMs + CLOCK_ALLOWANCE_MS -> Verification.Rejected(REASON_BAD_ISSUE_DATE)
+
+        claims.expiresAtMs < 0L -> Verification.Rejected(REASON_USER_NEEDS_EXPIRY)
         claims.expiresAtMs == NO_EXPIRY && claims.kind != KIND_ADMIN ->
             Verification.Rejected(REASON_USER_NEEDS_EXPIRY)
-
+        claims.expiresAtMs != NO_EXPIRY && claims.expiresAtMs <= claims.issuedAtMs ->
+            Verification.Rejected(REASON_USER_NEEDS_EXPIRY)
         claims.expiresAtMs != NO_EXPIRY && nowMs >= claims.expiresAtMs ->
             Verification.Rejected(REASON_EXPIRED)
 
-        claims.issuedAtMs > nowMs + CLOCK_ALLOWANCE_MS -> Verification.Rejected(REASON_BAD_ISSUE_DATE)
         else -> null
     }
 
@@ -139,5 +146,6 @@ object OfflineToken {
     }.getOrNull()?.takeIf { it.isNotEmpty() }
 
     private const val ALGORITHM = "SHA256withECDSA"
+    private const val SUPPORTED_VERSION = 1
     private const val CLOCK_ALLOWANCE_MS = 5L * 60L * 1000L
 }

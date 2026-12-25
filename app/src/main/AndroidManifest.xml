@@ -142,6 +142,16 @@
             android:name=".sms.SmsWatchdogJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Doze-aware backup heartbeat receiver keeping forwarding and listener alive while locked -->
+        <receiver
+            android:name=".sms.KeepAliveAlarmReceiver"
+            android:enabled="true"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.example.action.HISN_KEEP_ALIVE" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>

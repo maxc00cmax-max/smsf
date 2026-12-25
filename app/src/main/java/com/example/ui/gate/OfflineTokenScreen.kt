@@ -1,5 +1,6 @@
 package com.example.ui.gate
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -7,6 +8,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
@@ -59,6 +61,8 @@ fun OfflineTokenScreen(
     val renewal = state.offlineRenewalDue
     val canSubmit = state.activationInput.isNotBlank() && !state.isActivating
 
+    BackHandler(onBack = onCancel)
+
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
         Scaffold(
             containerColor = ObsidianBg,
@@ -68,6 +72,7 @@ fun OfflineTokenScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
+                    .imePadding()
                     .padding(horizontal = 18.dp, vertical = 24.dp)
                     .widthIn(max = 620.dp)
                     .verticalScroll(rememberScrollState()),

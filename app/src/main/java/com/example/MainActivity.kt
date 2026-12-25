@@ -35,8 +35,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         lastResumeSyncElapsedMs = SystemClock.elapsedRealtime()
         enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         setContent {
             HisnSmsTheme {
@@ -64,7 +64,8 @@ class MainActivity : ComponentActivity() {
                         state = uiState,
                         onInputChange = viewModel::updateActivationInput,
                         onSubmit = viewModel::submitActivation,
-                        onSaveBackendUrl = viewModel::saveCloudBackendUrl
+                        onSaveBackendUrl = viewModel::saveCloudBackendUrl,
+                        onCancelOfflineRecovery = viewModel::cancelOfflineAdminRecovery
                     )
 
                     AppScreen.ADMIN_LOGIN -> AdminLoginScreen(

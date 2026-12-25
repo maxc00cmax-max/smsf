@@ -30,6 +30,14 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                     ACTION_QUICKBOOT_POWERON,
                     ACTION_HTC_QUICKBOOT,
                     Intent.ACTION_MY_PACKAGE_REPLACED -> {
+                        val expiryMessage = com.example.data.OfflineExpiryEnforcer(
+                            edition = com.example.security.OfflineEditionStore(app.vault),
+                            currentConfig = { repo.getForwardingConfig() },
+                            saveConfig = { repo.saveForwardingConfig(it, com.example.data.SaveOrigin.INTERNAL) }
+                        ).enforce()
+                        if (expiryMessage != null) {
+                            runCatching { AppHealthReporter.notifyAllEnabledBots(context, expiryMessage) }
+                        }
                         val license = repo.evaluateActiveLicense()
                         val audit = repo.runSecurityAudit()
                         val config = repo.getForwardingConfig()
@@ -41,6 +49,10 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                             )
                         ) {
                             SmsWatchdogJobService.schedule(context)
+                            KeepAliveAlarmReceiver.schedule(context)
+                            if (config.notificationForwardingEnabled) {
+                                NotificationRelayService.rebindIfNeeded(context)
+                            }
                             SmsForwardService.startOrKick(context)
                         }
                     }
