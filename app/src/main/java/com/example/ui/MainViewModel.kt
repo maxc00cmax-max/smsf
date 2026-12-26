@@ -32,6 +32,7 @@ import com.example.data.SectionMatchMode
 import com.example.data.SettingsFreezePolicy
 import com.example.data.SettingsLockStore
 import com.example.data.SmsDispatchEntity
+import com.example.data.TestRows
 import com.example.data.VaultBotStateStore
 import com.example.data.channel.DispatchChannelNames
 import com.example.data.channel.TelegramDirectConnector
@@ -1555,84 +1556,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val now = System.currentTimeMillis()
                 val vpnActive = VpnDetector.isActive(app)
                 val client = TelegramChannel.clientFor(vpnActive)
-                val rowIds = HashMap<String, Long>(bots.size)
-                val outcomes = TelegramDestinationDispatch.testBotsDirectly(bots) { destination, credentials ->
-                    val idx = rowIds.size
+                var testIndex = 0
+                val outcomes = TelegramDestinationDispatch.testBotsDirectly(
+                    TelegramDestinationDispatch.onePerChat(bots)
+                ) { destination, credentials ->
+                    val index = testIndex++
+                    // No row is written: the queue's numbers are the capture order of real messages,
+                    // and a test must not take one or show up in any count or in the failures list.
                     val entity = SmsDispatchEntity(
+                        id = 0L,
                         originalSender = "اختبار تليجرام",
-                        matchedSection = "اختبار",
+                        matchedSection = TestRows.TELEGRAM,
                         messageBody = "رسالة تجريبية من حصن الرسائل (${destination.displayLabel()}). القناة تعمل بنجاح.",
                         targetPhone = "",
                         subscriptionId = -1,
-                        dedupeHash = "TG_TEST_${now}_$idx",
+                        dedupeHash = "TG_TEST_${now}_$index",
                         destinationId = destination.id,
                         destinationLabel = destination.displayLabel(),
                         channel = DispatchChannelNames.TELEGRAM,
                         status = DispatchStatus.SENDING,
-                        createdAtMs = now + idx,
-                        updatedAtMs = now + idx
+                        createdAtMs = now,
+                        updatedAtMs = now
                     )
-                    val id = dispatchDao.insert(entity)
-                    rowIds[destination.id] = id
-                    val result = TelegramChannel(credentials, client).send(entity.copy(id = id))
+                    val result = TelegramChannel(credentials, client).send(entity)
                     val doneAt = System.currentTimeMillis()
-                    when (result) {
-                        is ChannelSendResult.Accepted -> {
-                            BotPoolCoordinator.shared.recordSuccess(destination.id, doneAt)
-                            dispatchDao.updateStatus(id, DispatchStatus.DELIVERED, null, doneAt)
-                        }
-                        is ChannelSendResult.Retry -> {
-                            if (result.reason == "rate_limited") {
-                                BotPoolCoordinator.shared.recordRateLimit(destination.id, result.delayMs, doneAt)
-                            } else {
-                                BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
-                            }
-                            dispatchDao.updateStatus(
-                                id,
-                                DispatchStatus.FAILED,
-                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
-                                doneAt
-                            )
-                        }
-                        is ChannelSendResult.CredentialInvalid -> {
-                            BotPoolCoordinator.shared.recordPermanentFailure(destination.id, result.reason, doneAt)
-                            dispatchDao.updateStatus(
-                                id,
-                                DispatchStatus.FAILED,
-                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
-                                doneAt
-                            )
-                        }
-                        is ChannelSendResult.Unconfirmed -> {
-                            BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
-                            dispatchDao.updateStatus(
-                                id,
-                                DispatchStatus.FAILED,
-                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
-                                doneAt
-                            )
-                        }
-                        is ChannelSendResult.Deferred -> {
-                            BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
-                            dispatchDao.updateStatus(
-                                id,
-                                DispatchStatus.FAILED,
-                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
-                                doneAt
-                            )
-                        }
-                        is ChannelSendResult.Rejected -> {
-                            if (result.reason == "chat_not_found" || result.reason == "chat_migrated") {
-                                BotPoolCoordinator.shared.recordPermanentFailure(destination.id, result.reason, doneAt)
-                            }
-                            dispatchDao.updateStatus(
-                                id,
-                                DispatchStatus.FAILED,
-                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
-                                doneAt
-                            )
-                        }
-                    }
+                    TelegramDestinationDispatch.recordTestOutcome(destination, result, doneAt)
+                    com.example.sms.OperationalEventLog.record(
+                        app,
+                        if (result is ChannelSendResult.Accepted) {
+                            com.example.sms.OperationalEventLog.Kind.INFO
+                        } else {
+                            com.example.sms.OperationalEventLog.Kind.FAILURE
+                        },
+                        "اختبار بوت",
+                        destination.displayLabel(),
+                        SmsDispatcher.reasonArabic(
+                            DispatchChannelNames.TELEGRAM,
+                            TelegramDestinationDispatch.reasonOf(result)
+                        )
+                    )
                     result
                 }
 

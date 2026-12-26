@@ -17,7 +17,7 @@ android {
     applicationId = "com.aistudio.hisnsms.v8k4m2"
     minSdk = 24
     targetSdk = 34
-    versionCode = 37
+    versionCode = 38
     versionName = "1.1-offline"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

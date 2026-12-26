@@ -12,10 +12,16 @@ import kotlinx.coroutines.flow.Flow
 @Suppress("TooManyFunctions", "ComplexInterface")
 @Dao
 interface SmsDispatchDao {
-    @Query("SELECT * FROM sms_dispatches ORDER BY createdAtMs DESC LIMIT 100")
+    @Query(
+        "SELECT * FROM sms_dispatches WHERE " + TestRows.REAL_ROWS +
+            " ORDER BY createdAtMs DESC LIMIT 100"
+    )
     fun observeRecentDispatches(): Flow<List<SmsDispatchEntity>>
 
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
+    @Query(
+        "SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') AND " +
+            TestRows.REAL_ROWS
+    )
     suspend fun countQueued(): Int
 
     /** The row that has been waiting longest, so a stuck queue can say why and for how long. */
@@ -37,14 +43,21 @@ interface SmsDispatchDao {
     )
     suspend fun dropQueued(ids: List<Long>, reason: String, nowMs: Long): Int
 
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
+    @Query(
+        "SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED') AND " + TestRows.REAL_ROWS
+    )
     fun observeSuccessCount(): Flow<Int>
 
     /** How many messages have actually gone out, read once, for the settings latch. */
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED')")
+    @Query(
+        "SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED') AND " + TestRows.REAL_ROWS
+    )
     suspend fun countDeliveredNow(): Int
 
-    @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
+    @Query(
+        "SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'SENDING', 'RETRY_SCHEDULED', 'DEFERRED') AND " +
+            TestRows.REAL_ROWS
+    )
     fun observePendingCount(): Flow<Int>
 
     @Query(
@@ -68,7 +81,10 @@ interface SmsDispatchDao {
     suspend fun getById(id: Long): SmsDispatchEntity?
 
     /** Rows held by a reason, so the event that clears that reason can release them. */
-    @Query("SELECT * FROM sms_dispatches WHERE status = 'FAILED' ORDER BY createdAtMs ASC LIMIT 200")
+    @Query(
+        "SELECT * FROM sms_dispatches WHERE status = 'FAILED' AND " + TestRows.REAL_ROWS +
+            " ORDER BY createdAtMs ASC LIMIT 200"
+    )
     suspend fun heldRows(): List<SmsDispatchEntity>
 
     /**

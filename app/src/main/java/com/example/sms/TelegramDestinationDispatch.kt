@@ -195,6 +195,49 @@ internal object TelegramDestinationDispatch {
         return if (representative.id in ids) ids else ids + representative.id
     }
 
+    /**
+     * One bot per chat, so "test all" sends one message per chat rather than one per bot.
+     *
+     * Bots that share a chatId share the same conversation: testing each of them would put the same
+     * test line in that conversation once per bot.
+     */
+    fun onePerChat(bots: List<DispatchDestination>): List<DispatchDestination> =
+        bots.distinctBy { it.telegramCredentials()?.chatId ?: it.id }
+
+    /** The raw reason behind a failed send, for logging and for the sentence she reads. */
+    fun reasonOf(result: ChannelSendResult): String = when (result) {
+        is ChannelSendResult.Accepted -> ""
+        is ChannelSendResult.Retry -> result.reason
+        is ChannelSendResult.CredentialInvalid -> result.reason
+        is ChannelSendResult.Unconfirmed -> result.reason
+        is ChannelSendResult.Deferred -> result.reason
+        is ChannelSendResult.Rejected -> result.reason
+    }
+
+    /**
+     * Records what a test proved, and never more than that.
+     *
+     * A test must not mark a bot permanently unusable: a 403 or a chat lookup can fail for a minute
+     * and be fine after it, and a single bot marked dead would stop real sending with nothing on
+     * screen to explain it. Only a real send decides permanence.
+     */
+    fun recordTestOutcome(bot: DispatchDestination, result: ChannelSendResult, nowMs: Long) {
+        when (result) {
+            is ChannelSendResult.Accepted -> BotPoolCoordinator.shared.recordSuccess(bot.id, nowMs)
+            is ChannelSendResult.Retry ->
+                if (result.reason == "rate_limited") {
+                    BotPoolCoordinator.shared.recordRateLimit(bot.id, result.delayMs, nowMs)
+                } else {
+                    BotPoolCoordinator.shared.recordTransientFailure(bot.id, result.reason, nowMs)
+                }
+            is ChannelSendResult.CredentialInvalid,
+            is ChannelSendResult.Unconfirmed,
+            is ChannelSendResult.Deferred,
+            is ChannelSendResult.Rejected ->
+                BotPoolCoordinator.shared.recordTransientFailure(bot.id, reasonOf(result), nowMs)
+        }
+    }
+
     data class DirectTestOutcome(
         val bot: DispatchDestination,
         val result: ChannelSendResult
