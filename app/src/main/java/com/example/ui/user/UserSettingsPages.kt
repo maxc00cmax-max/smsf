@@ -698,10 +698,3 @@ private fun EmergencyPlanCard() {
     }
 }
 
-
-/**
- * The alternate road to Telegram, for a network where api.telegram.org itself does not answer.
- *
- * It is a base URL that carries the same Bot API paths. Empty means direct only; a saved value is
- * tried first and the direct host stays as the fallback, so a wrong relay cannot stop sending.
- */

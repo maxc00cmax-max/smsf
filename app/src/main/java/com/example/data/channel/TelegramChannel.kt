@@ -177,9 +177,45 @@ class TelegramChannel(
         /** The shared client. Kept public because tests build their own. */
         fun defaultClient(): OkHttpClient = sharedClient
 
+        /**
+         * The client for one attempt.
+         *
+         * Under her always-on VPN the tunnel adds a hop and commonly drops IPv6, so the budgets
+         * widen and IPv4 is tried first, with the other family kept as the fallback. Outside a VPN
+         * the plain client is used, so nothing changes where the network is clean.
+         */
+        fun clientFor(vpnActive: Boolean): OkHttpClient = if (vpnActive) vpnClient else sharedClient
+
+        private val vpnClient: OkHttpClient by lazy {
+            val budget = IpFamilyPolicy.timeouts(vpnActive = true)
+            // The policy's budget is a floor, never a cut: the tunnel may take longer, so a number
+            // smaller than the plain client's would shorten the wait on the one path that needs it.
+            fun atLeast(policyMs: Long, currentMs: Int): Long = maxOf(policyMs, currentMs.toLong())
+            sharedClient.newBuilder()
+                .dns(IpFamilyPolicy.preferringDns(preferIpv4 = true))
+                .connectTimeout(
+                    atLeast(budget.connectMs, sharedClient.connectTimeoutMillis),
+                    TimeUnit.MILLISECONDS
+                )
+                .readTimeout(
+                    atLeast(budget.readMs, sharedClient.readTimeoutMillis),
+                    TimeUnit.MILLISECONDS
+                )
+                .writeTimeout(
+                    atLeast(budget.writeMs, sharedClient.writeTimeoutMillis),
+                    TimeUnit.MILLISECONDS
+                )
+                .callTimeout(
+                    atLeast(budget.callMs, sharedClient.callTimeoutMillis),
+                    TimeUnit.MILLISECONDS
+                )
+                .build()
+        }
+
         /** Drops pooled keep-alive sockets immediately after a Wi-Fi/cellular/VPN transition. */
         fun evictConnections() {
             runCatching { sharedClient.connectionPool.evictAll() }
+            runCatching { vpnClient.connectionPool.evictAll() }
         }
 
         // One client per process. HTTP/1.1 + short pool keep-alive + retryOnConnectionFailure(true)

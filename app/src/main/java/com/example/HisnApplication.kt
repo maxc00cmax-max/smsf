@@ -22,7 +22,9 @@ class HisnApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        com.example.core.CrashGuard.install(this)
+        // Installed first, and wrapped: if installing the handler ever threw, the app would die at
+        // boot with nothing recorded, which is the one thing the handler exists to prevent.
+        runCatching { com.example.core.CrashGuard.install(this) }
         runCatching { createNotificationChannels() }
         // An install that upgrades keeps its configuration in the vault; this refreshes the plain
         // snapshot the notification listener reads, so an upgrade cannot leave it stale.

@@ -81,6 +81,7 @@ class SmsDispatcher(private val context: Context) {
             var processed = 0
             var attemptedThisPass = 0
             val blockedChannels = mutableSetOf<String>()
+            val passStartedAtMs = System.currentTimeMillis()
 
             while (attemptedThisPass < MAX_PASS_MESSAGES) {
                 val passNow = System.currentTimeMillis()
@@ -124,6 +125,9 @@ class SmsDispatcher(private val context: Context) {
                     if (attemptedThisPass >= MAX_PASS_MESSAGES) break
                 }
                 if (!madeProgress) break
+                // A burst goes out back to back, but one pass yields after its budget: the queue
+                // must never be held for ever by a single trigger, and the next one continues.
+                if (!DrainPass.shouldContinue(processed, System.currentTimeMillis() - passStartedAtMs)) break
             }
             processed
         }
@@ -219,7 +223,10 @@ class SmsDispatcher(private val context: Context) {
                     config = config,
                     pool = BotPoolCoordinator.shared
                 ) { credentials ->
-                    TelegramChannel(credentials).send(item)
+                    TelegramChannel(
+                        credentials,
+                        TelegramChannel.clientFor(com.example.core.VpnDetector.isActive(context))
+                    ).send(item)
                 }
                 emitImmediateBotStatus(item, poolResult)
                 poolResult.finalResult
