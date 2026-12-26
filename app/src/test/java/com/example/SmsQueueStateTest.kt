@@ -27,7 +27,10 @@ class SmsQueueStateTest {
         assertEquals("مُسلّمة", DispatchStatusLabel.arabic(DispatchStatus.DELIVERED))
         assertEquals("إعادة محاولة (2)", DispatchStatusLabel.arabic(DispatchStatus.RETRY_SCHEDULED, retryCount = 2))
         assertEquals("بانتظار عودة الشبكة", DispatchStatusLabel.arabic(DispatchStatus.DEFERRED))
-        assertEquals("تعذر تأكيد الإرسال", DispatchStatusLabel.arabic(DispatchStatus.SENT_UNCONFIRMED))
+        assertEquals(
+            "تعذر تأكيد الإرسال — راجع المحادثة قبل الإعادة",
+            DispatchStatusLabel.arabic(DispatchStatus.SENT_UNCONFIRMED)
+        )
         assertEquals("فشلت", DispatchStatusLabel.arabic(DispatchStatus.FAILED))
     }
 
@@ -48,12 +51,14 @@ class SmsQueueStateTest {
     }
 
     @Test
-    fun onlyFailedAndScheduledRowsOfferARetry() {
+    fun onlyFailedScheduledAndUnconfirmedRowsOfferARetry() {
         assertTrue(DispatchStatusLabel.canRetry(DispatchStatus.FAILED))
         assertTrue(DispatchStatusLabel.canRetry(DispatchStatus.RETRY_SCHEDULED))
         assertFalse(DispatchStatusLabel.canRetry(DispatchStatus.DEFERRED))
         assertFalse(DispatchStatusLabel.canRetry(DispatchStatus.DELIVERED))
-        assertFalse(DispatchStatusLabel.canRetry(DispatchStatus.SENT_UNCONFIRMED))
+        // An unconfirmed send may have arrived. The app must not resend it by itself, but leaving it
+        // with no way forward was the defect: she decides, after checking the chat.
+        assertTrue(DispatchStatusLabel.canRetry(DispatchStatus.SENT_UNCONFIRMED))
     }
 
     @Test

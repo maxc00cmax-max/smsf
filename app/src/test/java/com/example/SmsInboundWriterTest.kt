@@ -40,12 +40,35 @@ class SmsInboundWriterTest {
         override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
         override suspend fun getActionableBatch(nowMs: Long): List<SmsDispatchEntity> = rows.toList()
         override suspend fun getById(id: Long): SmsDispatchEntity? = rows.firstOrNull { it.id == id }
+        override suspend fun heldRows(): List<com.example.data.SmsDispatchEntity> = emptyList()
         override suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int =
             rows.count { it.dedupeHash == hash && it.destinationId == destinationId && it.createdAtMs >= sinceMs }
 
+        override suspend fun countDeliveredSameBody(
+            destinationId: String,
+            body: String,
+            id: Long,
+            sinceMs: Long
+        ): Int = rows.count {
+            it.destinationId == destinationId && it.messageBody == body && it.id != id &&
+                (it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED) &&
+                it.createdAtMs >= sinceMs
+        }
         override suspend fun insert(entity: SmsDispatchEntity): Long {
             rows += entity.copy(id = rows.size + 1L)
             return rows.size.toLong()
+        }
+
+        override suspend fun oldestQueued(limit: Int): List<SmsDispatchEntity> =
+            rows.filter { it.status in setOf(DispatchStatus.PENDING, DispatchStatus.RETRY_SCHEDULED, DispatchStatus.DEFERRED) }
+                .sortedBy { it.createdAtMs }
+                .take(limit)
+
+        override suspend fun claimForSend(id: Long, nowMs: Long): Int {
+            val index = rows.indexOfFirst { it.id == id && it.status == DispatchStatus.PENDING }
+            if (index < 0) return 0
+            rows[index] = rows[index].copy(status = DispatchStatus.SENDING, updatedAtMs = nowMs)
+            return 1
         }
 
         override suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long) = Unit

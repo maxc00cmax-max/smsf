@@ -28,6 +28,7 @@ enum class ReadinessFixTarget {
     OPEN_OEM_AUTOSTART,
     OPEN_DATE_SETTINGS,
     RETRY_DROPPED,
+    RUN_SELF_TEST,
     NONE
 }
 
@@ -53,7 +54,12 @@ data class AppReadinessInput(
     val queuedCount: Int,
     val droppedCount: Int,
     val lastDispatchError: String?,
-    val nowMs: Long
+    val nowMs: Long,
+    /**
+     * What actually happened, as opposed to what is configured. An empty snapshot means nothing has
+     * been proven yet, which the report must never call ready.
+     */
+    val evidence: EvidenceSnapshot = EvidenceSnapshot()
 )
 
 data class AppReadinessReport(
@@ -61,7 +67,12 @@ data class AppReadinessReport(
     val isReadyEndToEnd: Boolean,
     val hasCriticalBlocker: Boolean,
     val issues: List<ReadinessIssue>,
-    val summaryArabic: String
+    val summaryArabic: String,
+    /** True only when capture and delivery both produced recent evidence. */
+    val isProvenEndToEnd: Boolean = false,
+    val captureProof: ProofVerdict = ProofVerdict(ProofState.UNKNOWN, "", ""),
+    val deliveryProof: ProofVerdict = ProofVerdict(ProofState.UNKNOWN, "", ""),
+    val queueProof: ProofVerdict = ProofVerdict(ProofState.UNKNOWN, "", "")
 ) {
     val criticalCount: Int get() = issues.count { it.severity == ReadinessSeverity.CRITICAL }
     val warningCount: Int get() = issues.count { it.severity == ReadinessSeverity.WARNING }
@@ -393,21 +404,110 @@ object AppReadinessEvaluator {
             }
         }
 
+        // 10. Evidence: did the pipeline ever actually run?
+        //
+        // Everything above is a statement about configuration. A phone can satisfy every one of them
+        // and still have captured nothing and delivered nothing, which is exactly how the app used
+        // to show a green card on a phone that was silently doing nothing. These checks are the
+        // answer to "is it working", and they can only pass on a timestamp written by the pipeline.
+        val captureSource = cfg.notificationForwardingEnabled || cfg.smsForwardingEnabled
+        val captureProof = ProofPolicy.capture(input.evidence, input.nowMs)
+        val deliveryProof = ProofPolicy.delivery(input.evidence, input.nowMs)
+        val queueProof = ProofPolicy.queue(input.evidence, input.queuedCount, input.nowMs)
+        val usesTelegramForProof = usesTelegram
+        if (captureSource && cfg.isForwardingEnabled && licenseOk) {
+            if (captureProof.state == ProofState.STALE) {
+                issues += ReadinessIssue(
+                    id = "capture_stale",
+                    titleArabic = "لا يوجد دليل حديث أن الالتقاط يعمل",
+                    detailArabic = captureProof.detailArabic,
+                    severity = ReadinessSeverity.WARNING,
+                    fixLabelArabic = "اختبار الآن",
+                    fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+                )
+            } else if (!captureProof.proven) {
+                issues += ReadinessIssue(
+                    id = "capture_unproven",
+                    titleArabic = "الالتقاط لم يُثبت بعد",
+                    detailArabic = captureProof.detailArabic,
+                    severity = ReadinessSeverity.WARNING,
+                    fixLabelArabic = "اختبار الآن",
+                    fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+                )
+            }
+        }
+        if (usesTelegramForProof && cfg.isForwardingEnabled && licenseOk) {
+            when (deliveryProof.state) {
+                ProofState.FAILED -> issues += ReadinessIssue(
+                    id = "delivery_failed",
+                    titleArabic = "آخر إرسال إلى تليجرام فشل",
+                    detailArabic = deliveryProof.detailArabic,
+                    severity = ReadinessSeverity.CRITICAL,
+                    fixLabelArabic = "اختبار وإصلاح",
+                    fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+                )
+                ProofState.STALE -> issues += ReadinessIssue(
+                    id = "delivery_stale",
+                    titleArabic = "لا يوجد دليل حديث أن الإرسال يعمل",
+                    detailArabic = deliveryProof.detailArabic,
+                    severity = ReadinessSeverity.WARNING,
+                    fixLabelArabic = "اختبار الآن",
+                    fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+                )
+                ProofState.UNKNOWN -> issues += ReadinessIssue(
+                    id = "delivery_unproven",
+                    titleArabic = "لم يصل شيء إلى تليجرام بعد",
+                    detailArabic = deliveryProof.detailArabic,
+                    severity = ReadinessSeverity.WARNING,
+                    fixLabelArabic = "اختبار الآن",
+                    fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+                )
+                ProofState.PROVEN -> Unit
+            }
+        }
+        if (queueProof.state == ProofState.FAILED) {
+            issues += ReadinessIssue(
+                id = "queue_stuck",
+                titleArabic = "الطابور لا يتقدم",
+                detailArabic = queueProof.detailArabic,
+                severity = ReadinessSeverity.CRITICAL,
+                fixLabelArabic = "إصلاح",
+                fixTarget = ReadinessFixTarget.RUN_SELF_TEST
+            )
+        }
+
         val hasCritical = issues.any { it.severity == ReadinessSeverity.CRITICAL }
+        val proven = ProofPolicy.endToEnd(captureProof, deliveryProof) == ProofState.PROVEN
         val rawPercent = if (totalChecks == 0) 100 else (passedChecks * 100) / totalChecks
-        val readinessPercent = if (hasCritical && rawPercent >= 100) 95 else rawPercent
+        // A configuration can be perfect and still unproven. 100% is reserved for a pipeline that
+        // showed evidence, so the number cannot promise more than the app knows.
+        val readinessPercent = when {
+            hasCritical && rawPercent >= 100 -> 95
+            !proven -> minOf(rawPercent, 90)
+            else -> rawPercent
+        }
         val sortedIssues = issues.sortedBy { if (it.severity == ReadinessSeverity.CRITICAL) 0 else 1 }
         val summary = when {
             hasCritical -> "متوقف أو محجوب: ${sortedIssues.first().titleArabic}"
-            sortedIssues.isNotEmpty() -> "يعمل الآن مع ${sortedIssues.size} تنبيه لتحسين الاستقرار"
-            else -> "جاهز 100% — يلتقط ويرسل حتى والشاشة مقفلة برمز"
+            // Unproven comes before "working with warnings": a phone that captured nothing has not
+            // earned the word working, however tidy its settings are.
+            !proven -> buildString {
+                append("لا يوجد دليل أن الرسائل تصل بعد — شغّل الاختبار الشامل")
+                if (sortedIssues.isNotEmpty()) append(" (${sortedIssues.size} تنبيه)")
+            }
+            sortedIssues.isNotEmpty() -> "يعمل ومُثبت مع ${sortedIssues.size} تنبيه لتحسين الاستقرار"
+            else -> "جاهز ومُثبت — آخر إرسال ناجح ${deliveryProof.ageLabelArabic.ifBlank { "مؤخراً" }}"
         }
         return AppReadinessReport(
             readinessPercent = readinessPercent,
-            isReadyEndToEnd = !hasCritical && sortedIssues.isEmpty(),
+            isReadyEndToEnd = !hasCritical && sortedIssues.isEmpty() && proven,
             hasCriticalBlocker = hasCritical,
             issues = sortedIssues,
-            summaryArabic = summary
+            summaryArabic = summary,
+            isProvenEndToEnd = proven,
+            captureProof = captureProof,
+            deliveryProof = deliveryProof,
+            queueProof = queueProof
         )
     }
 }

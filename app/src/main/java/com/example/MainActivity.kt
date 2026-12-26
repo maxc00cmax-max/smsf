@@ -34,6 +34,10 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         lastResumeSyncElapsedMs = SystemClock.elapsedRealtime()
+        // Tapping the failure alert opens the rows that failed, with their reasons.
+        if (intent?.getBooleanExtra(com.example.sms.FailureAlertNotifier.EXTRA_OPEN_FAILURES, false) == true) {
+            viewModel.requestFailuresScreen()
+        }
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -113,6 +117,9 @@ class MainActivity : ComponentActivity() {
                         onTestTelegram = viewModel::testTelegramChannelNow,
                         onSendHealthReportToBots = viewModel::sendHealthReportToBotsNow,
                         onRunFullDiagnostic = viewModel::runFullDiagnosticAndRecover,
+                        onRunSelfTest = viewModel::runSelfTest,
+                        onFailuresShown = viewModel::failuresScreenShown,
+                        onResendUndelivered = viewModel::resendUndeliveredInOrder,
                         onToggleForwarding = viewModel::toggleForwardingService,
                         onRunLiveSimTest = viewModel::runLiveSimTest,
                         onDismissUrgentAlert = viewModel::dismissUrgentAlert,

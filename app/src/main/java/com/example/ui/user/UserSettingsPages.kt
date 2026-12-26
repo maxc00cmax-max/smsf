@@ -39,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -484,6 +485,9 @@ fun UserSettingsSubPageScreen(
                         item(key = "maintenance_cleanup_page") {
                             MaintenanceCleanupCard()
                         }
+                        item(key = "emergency_plan_page") {
+                            EmergencyPlanCard()
+                        }
                         if (BuildConfig.LICENSE_GATE_ENABLED) {
                             item(key = "end_session_page") {
                                 CompactEndSessionCard(onEndSession = onEndSession)
@@ -532,7 +536,10 @@ private fun MaintenanceCleanupCard() {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("تنظيف الملفات المؤقتة", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             Text(
-                text = "يمسح ملفات الكاش المؤقتة فقط لتخفيف المساحة. لا يمس قاعدة البيانات أو الإعدادات أو السجل.",
+                text = com.example.core.StorageFootprint.read(
+                    context,
+                    rows = 0L
+                ).arabic + " — مفيش أي رسالة بتتمسح.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
@@ -579,3 +586,122 @@ private fun MaintenanceCleanupCard() {
         }
     }
 }
+
+
+/**
+ * The emergency screen: what the app does after a failure, what stopped, and how to bring it back.
+ *
+ * She asked for the plan to be visible in the app rather than promised in a message, so the same
+ * [RecoveryPlan] the code follows is rendered here, next to the live state of every feature the fault
+ * guard can stop.
+ */
+@Composable
+private fun EmergencyPlanCard() {
+    val context = LocalContext.current
+    var disabled by remember { mutableStateOf(com.example.core.FaultGuard.disabled(context)) }
+    var lastCrash by remember { mutableStateOf(com.example.core.CrashGuard.lastCrash(context)) }
+    var showPlan by remember { mutableStateOf(false) }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("emergency_plan_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("خطة الطوارئ", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Text(
+                text = if (disabled.isEmpty()) {
+                    "كل الأجزاء شغالة دلوقتي. مفيش جزء متوقف."
+                } else {
+                    "أجزاء متوقفة مؤقتاً: " + disabled.joinToString("، ") {
+                        com.example.core.FaultGuard.Feature.arabic(it.feature)
+                    }
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = if (disabled.isEmpty()) EmeraldBright else AmberAccent,
+                modifier = Modifier.testTag("emergency_state_text")
+            )
+            disabled.forEach { item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = com.example.core.FaultGuard.Feature.arabic(item.feature) + ": " +
+                            item.reason.ifBlank { "بدون تفصيل" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            com.example.core.FaultGuard.reEnable(context, item.feature, notify = false)
+                            disabled = com.example.core.FaultGuard.disabled(context)
+                        },
+                        modifier = Modifier.testTag("emergency_reenable_${item.feature}")
+                    ) {
+                        Text("رجّعها", color = EmeraldBright)
+                    }
+                }
+            }
+            Text(
+                text = com.example.core.BotHealth.arabic(context),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.testTag("emergency_bot_health_text")
+            )
+            val crash = lastCrash
+            Text(
+                text = if (crash == null) {
+                    "مفيش وقوع مسجل للتطبيق."
+                } else {
+                    "آخر وقوع: " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.US)
+                        .format(java.util.Date(crash.atMs)) + " — " + crash.text
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.testTag("emergency_last_crash_text")
+            )
+            if (crash != null && crash.detail.isNotBlank()) {
+                Text(
+                    text = crash.detail,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.testTag("emergency_last_crash_detail")
+                )
+            }
+            TextButton(
+                onClick = {
+                    showPlan = !showPlan
+                    disabled = com.example.core.FaultGuard.disabled(context)
+                    lastCrash = com.example.core.CrashGuard.lastCrash(context)
+                },
+                modifier = Modifier.testTag("emergency_plan_toggle")
+            ) {
+                Text(
+                    if (showPlan) "اخفاء الخطوات" else "اعرض الخطوات (٧ خطوات)",
+                    color = EmeraldBright
+                )
+            }
+            if (showPlan) {
+                com.example.core.RecoveryPlan.steps.forEach { step ->
+                    Column(modifier = Modifier.testTag("emergency_step")) {
+                        Text(step.title, style = MaterialTheme.typography.labelLarge, color = TextPrimary)
+                        Text(step.detail, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+/**
+ * The alternate road to Telegram, for a network where api.telegram.org itself does not answer.
+ *
+ * It is a base URL that carries the same Bot API paths. Empty means direct only; a saved value is
+ * tried first and the direct host stays as the fallback, so a wrong relay cannot stop sending.
+ */

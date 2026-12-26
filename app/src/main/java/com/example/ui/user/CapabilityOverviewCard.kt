@@ -104,7 +104,7 @@ private fun CapabilityRow(
                 text = statusText(state),
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor(state),
-                maxLines = 2
+                maxLines = 3
             )
         }
         if (state.needsAttention && onFix != null) {
@@ -139,15 +139,30 @@ private fun arabicLabel(capability: Capability): String = when (capability) {
 }
 
 @Composable
-private fun statusText(state: CapabilityState): String = when {
-    !state.enabled -> stringResource(R.string.capability_state_off)
-    state.ready -> stringResource(R.string.capability_state_ready)
-    else -> state.blockingReason ?: stringResource(R.string.capability_state_unknown)
+private fun statusText(state: CapabilityState): String {
+    val detail = state.proofDetailArabic.orEmpty()
+    return when (state.display) {
+        CapabilityDisplay.OFF -> stringResource(R.string.capability_state_off)
+        CapabilityDisplay.BLOCKED -> state.blockingReason
+            ?: state.proofDetailArabic
+            ?: stringResource(R.string.capability_state_unknown)
+        CapabilityDisplay.PROVEN -> join(
+            stringResource(R.string.capability_state_proven),
+            detail
+        )
+        CapabilityDisplay.UNPROVEN -> join(
+            stringResource(R.string.capability_state_unproven),
+            detail
+        )
+    }
 }
 
+private fun join(head: String, detail: String): String =
+    if (detail.isBlank()) head else "$head • $detail"
+
 @Composable
-private fun statusColor(state: CapabilityState) = when {
-    !state.enabled -> TextMuted
-    state.ready -> EmeraldBright
-    else -> AmberAccent
+private fun statusColor(state: CapabilityState) = when (state.display) {
+    CapabilityDisplay.OFF -> TextMuted
+    CapabilityDisplay.PROVEN -> EmeraldBright
+    CapabilityDisplay.BLOCKED, CapabilityDisplay.UNPROVEN -> AmberAccent
 }

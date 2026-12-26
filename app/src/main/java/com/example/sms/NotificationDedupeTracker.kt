@@ -111,7 +111,7 @@ object NotificationDedupeTracker {
         val previousKey = byKey[notificationKey]
         if (previousKey != null && previousKey.contentHash == contentHash) {
             val age = nowMs - previousKey.recordedAtMs
-            val sameEvent = whenMs <= 0L || previousKey.whenMs == whenMs
+            val sameEvent = whenMs > 0L && previousKey.whenMs == whenMs
             if (sameEvent && isWithinWindow(age, SAME_KEY_WINDOW_MS)) {
                 return true
             }

@@ -1458,6 +1458,14 @@ internal fun CompactNotificationRuleCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary
                 )
+                Text(
+                    text = stringResource(
+                        R.string.logs_capture_cap_label,
+                        com.example.sms.NotificationCaptureLog.MAX_ENTRIES
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
                 state.captureLog.take(6).forEach { entry ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -2389,6 +2397,15 @@ fun DestinationRow(
                         text = "إعدادات التوجيه",
                         style = MaterialTheme.typography.labelMedium,
                         color = EmeraldBright
+                    )
+                }
+                val routingWarning = com.example.core.DestinationHealth.of(destination, emptySet())
+                if (routingWarning != null) {
+                    Text(
+                        text = routingWarning.arabic,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = AmberAccent,
+                        modifier = Modifier.testTag("destination_warning_${destination.id}")
                     )
                 }
                 TextButton(

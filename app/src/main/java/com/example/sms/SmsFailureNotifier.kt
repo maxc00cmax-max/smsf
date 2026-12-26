@@ -262,8 +262,12 @@ object SmsFailureNotifier {
             code == SmsManager.RESULT_ERROR_LIMIT_EXCEEDED
     }
 
-    fun mapCarrierErrorArabic(code: Int): String {
+    fun mapCarrierErrorArabic(code: Int): String = ReasonText.clean(mapCarrierErrorRaw(code))
+
+    private fun mapCarrierErrorRaw(code: Int): String {
         return when (code) {
+            0 ->
+                "الشبكة ما استلمتش الرسالة (رمز 0) — مفيش إشارة أو الشريحة مش متاحة لحظياً. هتتعاد المحاولة تلقائياً."
             SmsManager.RESULT_ERROR_GENERIC_FAILURE ->
                 "رفضت الشبكة إرسال الرسالة: يرجى التحقق فوراً من وجود رصيد كافٍ أو باقة رسائل نشطة على الشريحة."
             SmsManager.RESULT_ERROR_NO_SERVICE ->

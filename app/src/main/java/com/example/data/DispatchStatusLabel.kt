@@ -16,15 +16,23 @@ object DispatchStatusLabel {
         DispatchStatus.DELIVERED -> "مُسلّمة"
         DispatchStatus.RETRY_SCHEDULED -> "إعادة محاولة ($retryCount)"
         DispatchStatus.DEFERRED -> "بانتظار عودة الشبكة"
-        DispatchStatus.SENT_UNCONFIRMED -> "تعذر تأكيد الإرسال"
+        DispatchStatus.SENT_UNCONFIRMED -> "تعذر تأكيد الإرسال — راجع المحادثة قبل الإعادة"
         DispatchStatus.FAILED -> "فشلت"
         DispatchStatus.DROPPED -> "اتشالت — الطابور كان مليان"
+        DispatchStatus.SUPPRESSED -> "مكرر — نفس الرسالة وصلت خلاص"
         else -> "حالة غير معروفة"
     }
 
     /** Whether the shop can usefully tap retry on this row. */
+    /**
+     * Unconfirmed is included on purpose: the send may have arrived, so the app must not resend it by
+     * itself - but she must have a way forward, and that is her decision to take after checking the
+     * chat, not a dead end.
+     */
     fun canRetry(status: String): Boolean =
-        status == DispatchStatus.FAILED || status == DispatchStatus.RETRY_SCHEDULED
+        status == DispatchStatus.FAILED ||
+            status == DispatchStatus.RETRY_SCHEDULED ||
+            status == DispatchStatus.SENT_UNCONFIRMED
 
     /** True while the message is still on its way, so the log does not call it done. */
     fun isInFlight(status: String): Boolean = when (status) {

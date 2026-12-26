@@ -23,7 +23,9 @@
     <string name="capability_telegram">الإرسال إلى تيليجرام</string>
     <string name="capability_sms_delivery">الإرسال برسالة SMS</string>
     <string name="capability_state_off">متوقف</string>
-    <string name="capability_state_ready">جاهز ويعمل</string>
+    <string name="capability_state_ready">يعمل ومُثبت</string>
+    <string name="capability_state_proven">يعمل ومُثبت</string>
+    <string name="capability_state_unproven">مضبوط — لم يُثبت بعد</string>
     <string name="capability_state_unknown">غير جاهز</string>
     <string name="missed_inbound_title">رسائل وصلت ولم تُحوَّل (%1$d)</string>
     <string name="missed_inbound_body">النص الأصلي موجود في صندوق رسائل الهاتف. راجع السبب ثم أصلحه ليعود التحويل.</string>
@@ -276,10 +278,17 @@
     <string name="settings_inbox_matched">مطابق بالصندوق: %1$d (%2$s)</string>
     <string name="settings_inbox_none">لا توجد رسائل لـ (%1$s).</string>
     <string name="settings_retention_title">الاحتفاظ بنص الرسائل</string>
-    <string name="settings_retention_hint">بعد المدة دي بيتحذف نص الرسالة من السجل، وبيتبقى المرسل والحالة والوقت عشان تراجعي الإرسال.</string>
+    <string name="settings_retention_hint">نصوص الرسائل محفوظة بالكامل ومش بتتمسح. الاختيار ده مش بيطبّق أي حذف.</string>
     <string name="retention_days_1">يوم واحد</string>
     <string name="retention_days_3">٣ أيام</string>
     <string name="retention_days_7">٧ أيام</string>
     <string name="retention_days_30">٣٠ يوماً</string>
     <string name="admin_load_more">تحميل المزيد من التراخيص</string>
+    <string name="status_relay_running_switch_off">الخدمة شغالة — التحويل مقفول بالسويتش</string>
+    <string name="status_relay_on_service_down">التحويل مطلوب — الخدمة واقفة</string>
+    <string name="status_service_stopped_reason">الخدمة مش شغالة في الخلفية دلوقتي — اضغط إصلاح لإعادة تشغيلها.</string>
+    <string name="status_intent_label">نية التشغيل</string>
+    <string name="logs_cap_label">السجل بيعرض آخر %1$d سطر بس</string>
+    <string name="logs_capture_cap_label">آخر %1$d قرار التقاط</string>
+    <string name="history_kept_banner">السجل محفوظ بالكامل — مفيش حاجة اتمسحت</string>
 </resources>

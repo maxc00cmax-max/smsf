@@ -12,7 +12,13 @@ internal enum class AttemptOutcome {
     DEFERRED,
 
     /** Terminal: the message itself cannot be delivered, or the ladder ran out. */
-    FAILED
+    FAILED,
+
+    /** The same event already reached this destination; nothing was sent and nothing is retried. */
+    SUPPRESSED,
+
+    /** Another sender already claimed this row (the inline path and the drain both run). */
+    CLAIMED_ELSEWHERE
 }
 
 /**

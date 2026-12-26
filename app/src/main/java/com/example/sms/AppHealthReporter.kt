@@ -37,14 +37,18 @@ object AppHealthReporter {
         val offlineEdition: Boolean,
         val offlineExpiresAtMs: Long,
         val nowMs: Long,
-        val internetAvailable: Boolean = true
+        val internetAvailable: Boolean = true,
+        /** What the pipeline proved. Null or empty means nothing has been proven yet. */
+        val evidence: EvidenceSnapshot? = null
     )
 
     data class HealthSnapshot(
         val isHealthy: Boolean,
         val issues: List<String>,
         val signature: String,
-        val reportArabic: String
+        val reportArabic: String,
+        /** True only when capture and delivery both produced recent evidence. */
+        val proven: Boolean = false
     )
 
     fun buildSnapshot(input: HealthInput, botLabel: String? = null): HealthSnapshot {
@@ -127,12 +131,24 @@ object AppHealthReporter {
         if (!cfg.isDestinationReady) {
             issues += "لا توجد وجهة إرسال مفعّلة ومكتملة"
         }
+        // A destination that is on but cannot match is the silent dead end she hit: captured, held,
+        // and nothing saying why.
+        com.example.core.DestinationHealth.firstWarning(cfg.destinations, emptySet(), cfg)?.let {
+            issues += it
+        }
         val usesTelegram = cfg.enabledDestinations().any { it.kind == DestinationKind.TELEGRAM && it.isComplete }
         if (usesTelegram && !input.internetAvailable) {
-            issues += "لا يوجد اتصال بالإنترنت لإرسال رسائل تليجرام"
+            // The reading is advisory and never blocks a send: it explains, it does not decide.
+            issues += "الشبكة مش ظاهرة للجهاز — الرسائل هتتحاول ولو ما وصلتش هتفضل محفوظة"
         }
 
         val isHealthy = issues.isEmpty()
+        // Configured correctly is not the same as working. The evidence decides which sentence the
+        // shop gets, so a phone that captured nothing never receives "everything is excellent".
+        val evidence = input.evidence ?: EvidenceSnapshot()
+        val captureProof = ProofPolicy.capture(evidence, input.nowMs)
+        val deliveryProof = ProofPolicy.delivery(evidence, input.nowMs)
+        val proven = ProofPolicy.endToEnd(captureProof, deliveryProof) == ProofState.PROVEN
         val signature = if (isHealthy) {
             "OK"
         } else {
@@ -140,10 +156,10 @@ object AppHealthReporter {
         }
 
         val header = buildString {
-            if (isHealthy) {
-                append("✅ حالة التطبيق: يعمل بشكل ممتاز ولا توجد أخطاء")
-            } else {
-                append("⚠️ حالة التطبيق: توجد ملاحظات/أخطاء (${issues.size})")
+            when {
+                !isHealthy -> append("⚠️ حالة التطبيق: توجد ملاحظات/أخطاء (${issues.size})")
+                proven -> append("✅ حالة التطبيق: يعمل ومُثبت — آخر إرسال ناجح ${deliveryProof.ageLabelArabic}")
+                else -> append("⚠️ حالة التطبيق: الإعدادات سليمة لكن لا يوجد دليل إرسال بعد")
             }
             if (!botLabel.isNullOrBlank()) {
                 append("\n🤖 البوت: $botLabel")
@@ -155,6 +171,28 @@ object AppHealthReporter {
             append("\n• التحويل: ")
             append(if (cfg.isForwardingEnabled) "مفعّل" else "متوقف")
             append("\n• الرسائل بالانتظار: ${input.queuedCount}")
+            append("\n• آخر إشعار تم التقاطه: ")
+            append(
+                if (evidence.captureQueuedAtMs > 0L) {
+                    evidence.captureLabel.ifBlank { evidence.capturePackage } + " " +
+                        ProofPolicy.ageArabic(input.nowMs - evidence.captureQueuedAtMs)
+                } else {
+                    "لم يُثبت بعد"
+                }
+            )
+            append("\n• آخر إرسال ناجح: ")
+            append(
+                if (evidence.sendSuccessAtMs > 0L) {
+                    evidence.sendSuccessTarget.ifBlank { evidence.sendSuccessChannel } + " " +
+                        ProofPolicy.ageArabic(input.nowMs - evidence.sendSuccessAtMs)
+                } else {
+                    "لم يُثبت بعد"
+                }
+            )
+            if (evidence.sendFailureAtMs > evidence.sendSuccessAtMs) {
+                append("\n• آخر فشل: ")
+                append(evidence.sendFailureArabic.ifBlank { evidence.sendFailureCode })
+            }
             if (input.droppedCount > 0) {
                 append(" • غير مسلّمة: ${input.droppedCount}")
             }
@@ -182,7 +220,8 @@ object AppHealthReporter {
             isHealthy = isHealthy,
             issues = issues,
             signature = signature,
-            reportArabic = details
+            reportArabic = details,
+            proven = proven
         )
     }
 
@@ -239,7 +278,8 @@ object AppHealthReporter {
                 offlineEdition = edition.isOfflineEdition(),
                 offlineExpiresAtMs = edition.expiresAtMs(),
                 nowMs = System.currentTimeMillis(),
-                internetAvailable = BackgroundImmunityHelper.hasActiveInternet(app)
+                internetAvailable = com.example.core.NetworkTruth.read(app).connected,
+                evidence = EvidenceLedger.snapshot(app)
             )
         )
     }
@@ -316,10 +356,12 @@ object AppHealthReporter {
             return@withContext false
         }
 
-        val prefix = if (snapshot.isHealthy && previousSig.startsWith("ERR:")) {
-            "✅ تم حل المشكلة وعاد التطبيق للعمل طبيعياً:\n\n"
-        } else {
-            ""
+        val prefix = when {
+            snapshot.isHealthy && snapshot.proven && previousSig.startsWith("ERR:") ->
+                "✅ تم حل المشكلة وعاد التطبيق للعمل طبيعياً:\n\n"
+            snapshot.isHealthy && previousSig.startsWith("ERR:") ->
+                "✅ تم حل المشكلة المسجلة. شغّل الاختبار الشامل للتأكد أن الرسائل تصل:\n\n"
+            else -> ""
         }
         val text = prefix + snapshot.reportArabic
         var sentAny = false

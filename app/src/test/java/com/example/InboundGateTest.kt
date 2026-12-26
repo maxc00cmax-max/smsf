@@ -41,7 +41,9 @@ class InboundGateTest {
 
     @Test
     fun ignoresInboundWhenTheShopIsNotForwarding() {
-        assertEquals(InboundOutcome.IGNORE, decide(forwardingEnabled = false).outcome)
+        // She chose capture-while-off: with the SMS source on, the message is kept in order and sent
+        // when forwarding comes back. The SMS source switch itself still stops capture.
+        assertEquals(InboundOutcome.HELD, decide(forwardingEnabled = false).outcome)
         assertEquals(InboundOutcome.IGNORE, decide(smsForwardingEnabled = false).outcome)
     }
 
@@ -70,7 +72,8 @@ class InboundGateTest {
     fun aDeliberatelyOffShopIsNeverToldAboutEveryMessage() {
         // Forwarding off wins over every other reason: the shop is not waiting for anything, so
         // recording senders here would be surveillance, not help.
-        assertEquals(InboundOutcome.IGNORE, decide(forwardingEnabled = false, licenseActive = false).outcome)
+        // Off is off for capture of *missed* records, but the message itself is still kept, not dropped.
+        assertEquals(InboundOutcome.HELD, decide(forwardingEnabled = false, licenseActive = false).outcome)
         assertEquals(InboundOutcome.IGNORE, decide(smsForwardingEnabled = false, criticalThreat = true).outcome)
     }
 

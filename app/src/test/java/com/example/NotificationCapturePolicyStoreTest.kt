@@ -35,6 +35,20 @@ class NotificationCapturePolicyStoreTest {
     }
 
     @Test
+    fun switchingTheSourceOffClosesTheSnapshotTheListenerReads() {
+        // The capability switch writes through the same save, so the listener must see the change on
+        // its very next notification without the service being killed and rebound.
+        NotificationCapturePolicy.save(context, enabled = true, packages = setOf("com.bank.app"))
+        assertTrue(NotificationCapturePolicy.load(context).allows("com.bank.app"))
+
+        NotificationCapturePolicy.save(context, enabled = false, packages = setOf("com.bank.app"))
+        assertFalse(NotificationCapturePolicy.load(context).allows("com.bank.app"))
+
+        NotificationCapturePolicy.save(context, enabled = true, packages = setOf("com.bank.app"))
+        assertTrue(NotificationCapturePolicy.load(context).allows("com.bank.app"))
+    }
+
+    @Test
     fun captureAllSurvivesTheRoundTripAndKeepsTheList() {
         NotificationCapturePolicy.save(context, enabled = true, packages = setOf("com.bank.app"), captureAll = true)
         val snapshot = NotificationCapturePolicy.load(context)

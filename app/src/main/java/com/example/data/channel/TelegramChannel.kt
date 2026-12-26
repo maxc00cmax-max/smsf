@@ -191,6 +191,7 @@ class TelegramChannel(
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(60, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)
+                .callTimeout(75, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(false)
                 .followSslRedirects(false)

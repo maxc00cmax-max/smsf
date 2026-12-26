@@ -43,23 +43,34 @@ class SmsChannel(
             ?: return ChannelSendResult.Rejected("sim_unavailable")
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
 
-        val bodyToSend = when {
+        val typeLine = ForwardedText.typeLine(
+            isSms = item.subscriptionId >= 0,
+            smsBox = item.originalSender,
+            appName = item.matchedSection
+        )
+        val content = when {
             isSimTest -> item.messageBody
             includeSenderHeader -> {
                 val sectionLabel = item.matchedSection.ifBlank { "SMS" }
-                ForwardedText.append(
-                    context.getString(
-                        R.string.forwarded_prefix_section,
-                        sectionLabel,
-                        item.originalSender.ifBlank { "غير معروف" },
-                        item.messageBody
-                    ),
-                    item.id,
-                    item.createdAtMs
+                context.getString(
+                    R.string.forwarded_prefix_section,
+                    sectionLabel,
+                    item.originalSender.ifBlank { "غير معروف" },
+                    item.messageBody
                 )
             }
-            else -> ForwardedText.append(item.messageBody, item.id, item.createdAtMs)
+            else -> item.messageBody
         }
+        val delayed = item.retryCount > 0 || !item.errorReason.isNullOrBlank()
+        val bodyToSend = ForwardedText.withSeparator(
+            if (isSimTest) {
+                content
+            } else {
+                // The header carries the marker and the capture number; the type line stays first
+                // inside it, so the shape of the message is unchanged.
+                ForwardedText.append("$typeLine\n$content", item.id, item.createdAtMs, delayed = delayed)
+            }
+        )
 
         return try {
             val parts = smsManager.divideMessage(bodyToSend)

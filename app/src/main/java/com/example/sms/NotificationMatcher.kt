@@ -1,5 +1,6 @@
 package com.example.sms
 
+import com.example.core.IcuRegex
 import com.example.data.NotificationCaptureRule
 import com.example.data.NotificationFormatMode
 import java.util.regex.PatternSyntaxException
@@ -33,6 +34,11 @@ object NotificationMatcher {
         if (mode == NotificationFormatMode.REGEX_PATTERN) {
             if (hasUnsafeRegexConstructs(trimmed)) {
                 return "صيغة Regex معقدة جداً — بسّط التكرار"
+            }
+            // Android's engine refuses a bare brace and the JVM accepts it; the check keeps the
+            // verdict the same on both, so what the settings screen accepts is what the phone runs.
+            if (!IcuRegex.isIcuSafe(trimmed)) {
+                return "صيغة Regex غير صحيحة"
             }
             return try {
                 Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
@@ -122,6 +128,7 @@ object NotificationMatcher {
             NotificationFormatMode.REGEX_PATTERN -> {
                 val trimmed = pattern.trim()
                 if (trimmed.isEmpty() || hasUnsafeRegexConstructs(trimmed)) return false
+                if (!IcuRegex.isIcuSafe(trimmed)) return false
                 runCatching {
                     Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
                         .containsMatchIn(combined)

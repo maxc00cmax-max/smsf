@@ -316,7 +316,7 @@ class SecurityRepository(
      * @return false when the settings are frozen and nothing was written.
      */
     fun saveForwardingConfig(config: ForwardingConfig, origin: SaveOrigin = SaveOrigin.USER): Boolean {
-        if (origin == SaveOrigin.USER && SettingsLockStore(vault).locked()) return false
+        if (SettingsFreezePolicy.refuses(origin, SettingsLockStore(vault).locked())) return false
         vault.putBoolean(KEY_CFG_SMS_ENABLED, config.smsForwardingEnabled)
         vault.putString(KEY_CFG_SECTION, config.sectionName.trim())
         vault.putString(KEY_CFG_MODE, config.matchMode.name)
@@ -348,7 +348,10 @@ class SecurityRepository(
             context = context,
             enabled = config.notificationForwardingEnabled,
             packages = BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()),
-            captureAll = config.notificationCaptureAll,
+            // Capture everything unless she narrowed it: a source that silently skips apps is the
+            // reason a notification never arrived and nothing said why.
+            captureAll = config.notificationCaptureAll ||
+                BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()).isEmpty(),
             captureOngoing = config.notificationCaptureOngoing
         )
         return true
@@ -480,7 +483,7 @@ class SecurityRepository(
         private const val KEY_ADMIN_SESSION_EXPIRES = "adm_session_expires"
         private const val KEY_CLOUD_BACKEND_URL = "cfg_cloud_backend_url"
 
-        private val IPV4_REGEX = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+        private val IPV4_REGEX = Regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$")
         private val BLOCKED_SUFFIXES = listOf(".local", ".localhost", ".internal", ".arpa", ".lan", ".home", ".corp", ".localdomain")
 
         // Each rejected host shape returns early on purpose; collapsing them would hide which

@@ -1,5 +1,6 @@
 package com.example.sms
 
+import com.example.core.TextCut
 import android.content.Context
 import android.provider.Telephony
 import com.example.data.SectionMatchMode
@@ -83,13 +84,13 @@ object SmsInboxAnalyzer {
                                 address = address,
                                 count = 0,
                                 latestTs = date,
-                                latestBody = body.take(80)
+                                latestBody = TextCut.at(body, 80)
                             )
                         }
                         stat.count++
                         if (date > stat.latestTs) {
                             stat.latestTs = date
-                            stat.latestBody = body.take(80)
+                            stat.latestBody = TextCut.at(body, 80)
                         }
                     }
 
@@ -101,7 +102,7 @@ object SmsInboxAnalyzer {
                             }
                             if (latestTs == null || date > latestTs!!) {
                                 latestTs = date
-                                latestPreview = body.take(100)
+                                latestPreview = TextCut.at(body, 100)
                             }
                         }
                     }

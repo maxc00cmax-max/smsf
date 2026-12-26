@@ -28,6 +28,12 @@ object DispatchStatus {
      * until the phone dies: the oldest goes first, the row stays visible, and the count is honest.
      */
     const val DROPPED = "DROPPED"
+
+    /**
+     * The same event already went to this destination. Not a failure and not a retry: the twin row
+     * was delivered, so sending this one would put the same message in front of her twice.
+     */
+    const val SUPPRESSED = "SUPPRESSED"
 }
 
 @Entity(

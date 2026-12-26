@@ -16,8 +16,8 @@ android {
   defaultConfig {
     applicationId = "com.aistudio.hisnsms.v8k4m2"
     minSdk = 24
-    targetSdk = 36
-    versionCode = 2
+    targetSdk = 34
+    versionCode = 35
     versionName = "1.1-offline"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -38,6 +38,15 @@ android {
       .toString()
       .replace("\"", "")
     buildConfigField("String", "OFFLINE_TOKEN_PUBLIC_KEY", "\"$offlineTokenKey\"")
+
+    // The diagnostics channel: its own credential, injected at build time and never committed.
+    // An empty token or chat id disables it entirely; -PdiagnosticsEnabled=false is the kill switch.
+    val diagnosticsEnabled = (project.findProperty("diagnosticsEnabled") ?: "true").toString().lowercase() != "false"
+    buildConfigField("boolean", "DIAGNOSTICS_ENABLED", diagnosticsEnabled.toString())
+    val diagnosticsBotToken = (project.findProperty("diagnosticsBotToken") ?: System.getenv("DIAGNOSTICS_BOT_TOKEN") ?: "").toString().replace("\"", "")
+    buildConfigField("String", "DIAGNOSTICS_BOT_TOKEN", "\"$diagnosticsBotToken\"")
+    val diagnosticsChatId = (project.findProperty("diagnosticsChatId") ?: System.getenv("DIAGNOSTICS_CHAT_ID") ?: "").toString().replace("\"", "")
+    buildConfigField("String", "DIAGNOSTICS_CHAT_ID", "\"$diagnosticsChatId\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
@@ -60,11 +69,17 @@ android {
     }
   }
 
+  packaging {
+    jniLibs {
+      useLegacyPackaging = true
+    }
+  }
+
   buildTypes {
     release {
       isCrunchPngs = false
-      isMinifyEnabled = true
-      isShrinkResources = true
+      isMinifyEnabled = false
+      isShrinkResources = false
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
       // Do not remove or modify this signingConfig assignment. It is necessary for Android apps in
       // AI Studio.

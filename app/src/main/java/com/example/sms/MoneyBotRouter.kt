@@ -72,6 +72,6 @@ object MoneyBotRouter {
     private fun normalize(text: String): String = text.trim()
         .replace("\u200f", "")
         .replace("\u200e", "")
-        .replace(Regex("\\s+"), " ")
+        .replace(com.example.core.TextPatterns.WHITESPACE, " ")
         .lowercase()
 }

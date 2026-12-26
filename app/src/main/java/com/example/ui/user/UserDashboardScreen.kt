@@ -57,6 +57,7 @@ import com.example.data.ChannelSelection
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineLaunchGate
+import com.example.data.DispatchStatusLabel
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.sms.AppReadinessEvaluator
@@ -99,6 +100,9 @@ fun UserDashboardScreen(
     onTestTelegram: () -> Unit,
     onSendHealthReportToBots: () -> Unit = {},
     onRunFullDiagnostic: () -> Unit = onRefreshPermissions,
+    onRunSelfTest: () -> Unit = onRunFullDiagnostic,
+    onFailuresShown: () -> Unit = {},
+    onResendUndelivered: () -> Unit = {},
     onToggleForwarding: (Boolean) -> Unit,
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
@@ -270,8 +274,68 @@ fun UserDashboardScreen(
                             queuedCount = state.queuedCount,
                             droppedCount = state.notDeliveredCount,
                             lastDispatchError = state.lastDispatchError,
-                            nowMs = System.currentTimeMillis()
+                            nowMs = System.currentTimeMillis(),
+                            evidence = state.evidence
                         )
+                    )
+                }
+
+                if (state.openFailuresRequested) {
+                    val failed = dispatches.filter {
+                        it.status == com.example.data.DispatchStatus.FAILED ||
+                            it.status == com.example.data.DispatchStatus.SENT_UNCONFIRMED ||
+                            it.status == com.example.data.DispatchStatus.RETRY_SCHEDULED ||
+                            it.status == com.example.data.DispatchStatus.DEFERRED
+                    }
+                    androidx.compose.material3.AlertDialog(
+                        onDismissRequest = onFailuresShown,
+                        confirmButton = {
+                            Row {
+                                if (failed.isNotEmpty()) {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = {
+                                            onResendUndelivered()
+                                            onFailuresShown()
+                                        },
+                                        modifier = Modifier.testTag("resend_undelivered_button")
+                                    ) {
+                                        Text("ابعت الكل بالترتيب", color = EmeraldBright)
+                                    }
+                                }
+                                androidx.compose.material3.TextButton(onClick = onFailuresShown) {
+                                    Text("تم", color = EmeraldBright)
+                                }
+                            }
+                        },
+                        title = { Text(com.example.sms.FailureAlertNotifier.titleArabic(failed.size)) },
+                        text = {
+                            Column {
+                                if (failed.isEmpty()) {
+                                    Text("مفيش رسائل فاشلة الآن — التنبيه كان عن رسالة اتعالجت.")
+                                } else {
+                                    val groups = com.example.sms.FailureGrouping.group(
+                                        failed.take(40).map {
+                                            it.status to (it.errorReason ?: "بدون سبب مسجل")
+                                        }
+                                    )
+                                    groups.take(10).forEach { group ->
+                                        Text(
+                                            text = com.example.sms.FailureGrouping.line(group),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = CrimsonAlert
+                                        )
+                                    }
+                                    if (failed.any { it.status == com.example.data.DispatchStatus.SENT_UNCONFIRMED }) {
+                                        Text(
+                                            text = "رسالة «تعذر تأكيد الإرسال» قد تكون وصلت — " +
+                                                "راجع المحادثة، ولو مش موجودة اضغط إعادة المحاولة من سجل الرسائل.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     )
                 }
 
@@ -322,13 +386,25 @@ fun UserDashboardScreen(
                             onOpenPage = { activeSettingsPage = it },
                             onRequestPermissions = { perms -> permissionLauncher.launch(perms) },
                             onRequeueNotDelivered = onRequeueNotDelivered,
-                            onRefreshPermissions = onRefreshPermissions
+                            onRefreshPermissions = onRefreshPermissions,
+                            onRunSelfTest = onRunSelfTest
+                        )
+                    }
+
+                    item(key = "evidence_status") {
+                        EvidenceStatusCard(
+                            capture = readinessReport.captureProof,
+                            delivery = readinessReport.deliveryProof,
+                            queue = readinessReport.queueProof,
+                            isRunningSelfTest = state.isRunningSelfTest,
+                            lastReport = state.selfTestReport,
+                            onRunSelfTest = onRunSelfTest
                         )
                     }
 
                     item(key = "capability_overview") {
                         CapabilityOverviewCard(
-                            states = capabilityStates(state, dispatches),
+                            states = capabilityStates(state, dispatches, readinessReport),
                             settingsLocked = state.settingsFrozen && !state.adminSessionActive,
                             onToggle = { capability, enabled ->
                                 val selection = state.forwardingConfig.channelSelection
@@ -481,7 +557,8 @@ fun UserDashboardScreen(
 
 private fun capabilityStates(
     state: MainUiState,
-    dispatches: List<SmsDispatchEntity>
+    dispatches: List<SmsDispatchEntity>,
+    readiness: com.example.sms.AppReadinessReport
 ): List<CapabilityState> {
     val config = state.forwardingConfig
     val permissions = state.permissions
@@ -508,7 +585,9 @@ private fun capabilityStates(
             captureAll = config.notificationCaptureAll,
             accessGranted = permissions.notificationAccessGranted,
             hasScope = config.hasNotificationScope,
-            forwardingEnabled = config.isForwardingEnabled
+            forwardingEnabled = config.isForwardingEnabled,
+            proof = readiness.captureProof.state,
+            proofDetail = readiness.captureProof.detailArabic
         ),
         CapabilityStatusPolicy.smsInbox(
             forwardingEnabled = config.isForwardingEnabled,
@@ -517,7 +596,9 @@ private fun capabilityStates(
             canReceiveSms = permissions.receiveSms,
             ruleVerified = config.smsRuleVerified,
             destinationReady = config.isDestinationReady,
-            hasSmsTarget = config.hasSmsTargetScope
+            hasSmsTarget = config.hasSmsTargetScope,
+            proof = readiness.captureProof.state,
+            proofDetail = readiness.captureProof.detailArabic
         ),
         CapabilityStatusPolicy.telegram(
             forwardingEnabled = config.isForwardingEnabled,
@@ -528,7 +609,9 @@ private fun capabilityStates(
             internetAvailable = state.internetAvailable,
             backgroundDataAllowed = permissions.backgroundDataAllowed,
             serviceRunning = state.serviceRunning,
-            lastTelegramError = lastTelegramError
+            lastTelegramError = lastTelegramError,
+            proof = readiness.deliveryProof.state,
+            proofDetail = readiness.deliveryProof.detailArabic
         ),
         CapabilityStatusPolicy.smsDelivery(
             forwardingEnabled = config.isForwardingEnabled,
@@ -536,7 +619,9 @@ private fun capabilityStates(
             targetVerified = config.targetVerified,
             destinationReady = config.isDestinationReady,
             smsSelected = config.channelSelection.usesSms,
-            smsDestinationEnabled = config.hasActiveSmsDestination
+            smsDestinationEnabled = config.hasActiveSmsDestination,
+            proof = readiness.deliveryProof.state,
+            proofDetail = readiness.deliveryProof.detailArabic
         )
     )
 }

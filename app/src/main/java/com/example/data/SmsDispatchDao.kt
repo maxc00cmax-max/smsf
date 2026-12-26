@@ -18,6 +18,13 @@ interface SmsDispatchDao {
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')")
     suspend fun countQueued(): Int
 
+    /** The row that has been waiting longest, so a stuck queue can say why and for how long. */
+    @Query(
+        "SELECT * FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') " +
+            "ORDER BY createdAtMs ASC, id ASC LIMIT :limit"
+    )
+    suspend fun oldestQueued(limit: Int): List<SmsDispatchEntity>
+
     @Query(
         "SELECT id FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') " +
             "ORDER BY createdAtMs ASC, id ASC LIMIT :limit"
@@ -60,6 +67,10 @@ interface SmsDispatchDao {
     @Query("SELECT * FROM sms_dispatches WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): SmsDispatchEntity?
 
+    /** Rows held by a reason, so the event that clears that reason can release them. */
+    @Query("SELECT * FROM sms_dispatches WHERE status = 'FAILED' ORDER BY createdAtMs ASC LIMIT 200")
+    suspend fun heldRows(): List<SmsDispatchEntity>
+
     /**
      * Dedupe is per destination, not per channel: the same message has to reach every destination
      * once, and a retry has to skip the destinations that already have it.
@@ -67,11 +78,47 @@ interface SmsDispatchDao {
     @Query("SELECT COUNT(*) FROM sms_dispatches WHERE dedupeHash = :hash AND destinationId = :destinationId AND createdAtMs >= :sinceMs")
     suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int
 
+    /**
+     * The send-time guard: has this exact text already reached this destination recently?
+     *
+     * It is keyed on the body rather than on the capture route's identity, because one incoming SMS
+     * can reach the queue through the receiver and through a notification, and those two rows never
+     * share a hash. What they do share is the text that would arrive twice.
+     */
+    @Query(
+        """
+        SELECT COUNT(*) FROM sms_dispatches
+        WHERE destinationId = :destinationId AND messageBody = :body AND id != :id
+          AND status IN ('SENT', 'DELIVERED') AND createdAtMs >= :sinceMs
+        """
+    )
+    suspend fun countDeliveredSameBody(
+        destinationId: String,
+        body: String,
+        id: Long,
+        sinceMs: Long
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SmsDispatchEntity): Long
 
     @Query("UPDATE sms_dispatches SET status = :status, errorReason = :errorReason, updatedAtMs = :nowMs WHERE id = :id")
     suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long)
+
+    /**
+     * Takes one row for one sender, atomically.
+     *
+     * The inline send on capture and the background drain can both reach the same row. Reading the
+     * status and then writing it is a race that sends the same message twice; this single UPDATE is
+     * the claim, and only the caller that gets 1 back may send.
+     */
+    @Query(
+        """
+        UPDATE sms_dispatches SET status = 'SENDING', updatedAtMs = :nowMs
+        WHERE id = :id AND status = 'PENDING'
+        """
+    )
+    suspend fun claimForSend(id: Long, nowMs: Long): Int
 
     @Query(
         """
@@ -115,10 +162,17 @@ interface SmsDispatchDao {
     )
     suspend fun wakeDeferredForNetwork(nowMs: Long): Int
 
+    /**
+     * Puts a failed row back in the queue for a manual retry.
+     *
+     * The reason is kept, not cleared. Clearing it is why a failed message she had just repaired
+     * showed no cause at all: the one line that explained the failure was deleted by the action she
+     * took to fix it.
+     */
     @Query(
         """
-        UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, errorReason = NULL, updatedAtMs = :nowMs
-        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED')
+        UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, updatedAtMs = :nowMs
+        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED', 'SENT_UNCONFIRMED')
         """
     )
     suspend fun resetForManualRetry(id: Long, nowMs: Long)
@@ -153,7 +207,7 @@ interface SmsDispatchDao {
         UPDATE sms_dispatches 
         SET messageBody = :placeholder, updatedAtMs = :nowMs 
         WHERE createdAtMs < :cutoffMs AND messageBody != :placeholder
-          AND status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED')
+          AND status IN ('SENT', 'DELIVERED')
         """
     )
     suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long): Int
@@ -169,7 +223,7 @@ interface SmsDispatchDao {
     @Query(
         """
         DELETE FROM sms_dispatches
-        WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED')
+        WHERE status IN ('SENT', 'DELIVERED', 'SUPPRESSED')
           AND createdAtMs < :cutoffMs
         """
     )
@@ -197,6 +251,6 @@ interface SmsDispatchDao {
     )
     suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long): Int
 
-    @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'FAILED')")
+    @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'SUPPRESSED', 'FAILED')")
     suspend fun clearAll()
 }

@@ -31,4 +31,13 @@ object SettingsFreezePolicy {
 
     /** Whether her own saves are refused right now. */
     fun frozen(offlineFrozen: Boolean, gatedLatched: Boolean): Boolean = offlineFrozen || gatedLatched
+
+    /**
+     * Whether a write from this origin is refused while the settings are frozen.
+     *
+     * Only configuration writes are refused. An on/off control is how the person holding the phone
+     * stops the app, and a safety control that a lock can disable is worse than no lock at all.
+     */
+    fun refuses(origin: SaveOrigin, frozen: Boolean): Boolean =
+        frozen && origin == SaveOrigin.USER
 }

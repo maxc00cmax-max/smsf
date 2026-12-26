@@ -53,6 +53,9 @@ import com.example.security.TokenInspection
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.CaptureDecision
 import com.example.sms.CapturedNotificationPreview
+import com.example.sms.DiagnosticsReporter
+import com.example.sms.EvidenceLedger
+import com.example.sms.EvidenceSnapshot
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.LedgerWriteHealth
@@ -65,6 +68,9 @@ import com.example.sms.PermissionsHelper
 import com.example.sms.PermissionsSnapshot
 import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SectionAnalysisResult
+import com.example.sms.ServiceRunPolicy
+import com.example.sms.SelfTestReport
+import com.example.sms.SelfTestRunner
 import com.example.sms.SettingsAnalyzer
 import com.example.sms.SettingsChangeDiagnostic
 import com.example.sms.SimSlotHelper
@@ -212,7 +218,13 @@ data class MainUiState(
     val internetAvailable: Boolean = true,
     val queuedCount: Int = 0,
     val lastDispatchError: String? = null,
-    val isRunningDiagnostic: Boolean = false
+    val isRunningDiagnostic: Boolean = false,
+    /** What the pipeline proved it did, as opposed to what the settings declare. */
+    val evidence: EvidenceSnapshot = EvidenceSnapshot(),
+    val selfTestReport: SelfTestReport? = null,
+    val isRunningSelfTest: Boolean = false,
+    /** Set when she tapped the failure alert, so the dashboard opens on the failed rows. */
+    val openFailuresRequested: Boolean = false
 )
 
 // Known monolith: settings, license and channel state all live here. Splitting it is a
@@ -411,7 +423,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                 val queuedNow = dispatchDao.countQueued()
                 val lastErr = recentDispatches.value.firstOrNull { !it.errorReason.isNullOrBlank() }?.errorReason
-                val hasInternet = BackgroundImmunityHelper.hasActiveInternet(app)
+                val hasInternet = com.example.core.NetworkTruth.read(app).connected
                 if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && cfg.isForwardingEnabled) {
                     SmsWatchdogJobService.schedule(app)
                     com.example.sms.KeepAliveAlarmReceiver.schedule(app)
@@ -477,7 +489,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     licenseHeartbeat = bundle.heartbeat,
                     internetAvailable = hasInternet,
                     queuedCount = queuedNow,
-                    lastDispatchError = lastErr
+                    lastDispatchError = lastErr,
+                    evidence = runCatching { EvidenceLedger.snapshot(app) }
+                        .getOrDefault(EvidenceSnapshot())
                 )
             }
             if (bundle.cooldown > 0L) {
@@ -1144,6 +1158,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     verifiedSectionMatchesCount = matchCount,
                     smsRuleVerified = verified
                 )
+                // The switch is hers, not the app's. It used to be turned off here whenever the config
+                // did not look ready, so a save she made with forwarding on came back off - the switch
+                // that "reverted by itself". What the app owes her instead is the reason nothing can
+                // send, not a silent change to her setting.
                 val updated = updatedBase
                 val saved = securityRepo.saveForwardingConfig(updated)
                 val finalDiag = if (!saved) {
@@ -1196,6 +1214,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     notificationPattern = draft.pattern.trim(),
                     notificationRuleVerified = verified
                 )
+                // The switch is hers, not the app's. It used to be turned off here whenever the config
+                // did not look ready, so a save she made with forwarding on came back off - the switch
+                // that "reverted by itself". What the app owes her instead is the reason nothing can
+                // send, not a silent change to her setting.
                 val updated = updatedBase
                 val saved = securityRepo.saveForwardingConfig(updated)
                 val finalDiag = if (!saved) {
@@ -1252,6 +1274,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     permissions = curPerms,
                     activeSims = curSims
                 )
+                // Same rule here: a verification step does not get to switch her forwarding off.
                 val verifiedConfig = candidate.copy(targetVerified = verified)
                 val saved = securityRepo.saveForwardingConfig(verifiedConfig)
                 val finalDiag = if (!saved) {
@@ -1308,8 +1331,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (enable && (!curCfg.isForwardingEnabled || securityRepo.inboxWatermarkMs() <= 0L)) {
                         com.example.sms.SmsInboxCatchUp.anchorToLatestInboxRow(app, securityRepo, System.currentTimeMillis())
                     }
+                    if (enable) {
+                        // Switching forwarding on is the event that releases everything held behind it.
+                        runCatching {
+                            com.example.sms.SmsDispatcher(app).releaseBlocked(
+                                com.example.core.BlockedReasonRelease.Event.FORWARDING_ON
+                            )
+                        }
+                    }
                     val updated = curCfg.copy(isForwardingEnabled = enable)
-                    val saved = securityRepo.saveForwardingConfig(updated)
+                    // An on/off control, not a configuration change: it must work on a phone whose
+                    // settings are frozen, or the app cannot be stopped at all.
+                    val saved = securityRepo.saveForwardingConfig(updated, SaveOrigin.CONTROL)
                     ToggleResult(
                         persisted = securityRepo.getForwardingConfig(),
                         perms = curPerms,
@@ -1769,8 +1802,52 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Rebinds notification listener, restarts background service/watchdog, catches up SMS, and drains queue. */
+    /**
+     * The end-to-end test: a real notification through the listener, a real message through the bot,
+     * and each stage's own result. Nothing here trusts a settings read.
+     */
+    fun runSelfTest() {
+        if (_uiState.value.isRunningSelfTest) return
+        _uiState.update {
+            it.copy(
+                isRunningSelfTest = true,
+                statusBannerMessage = "جاري الاختبار الشامل: التقاط حقيقي وإرسال حقيقي..."
+            )
+        }
+        viewModelScope.launch {
+            val report = withContext(Dispatchers.IO) {
+                runCatching { SelfTestRunner(app).run() }.getOrNull()
+            }
+            // A failed stage is exactly the event the diagnostics channel exists for: it names the
+            // stage, never the message content.
+            if (report != null && !report.allPassed) {
+                DiagnosticsReporter.report(
+                    "self_test",
+                    IllegalStateException(report.diagnosticsText())
+                )
+            }
+            refreshSystemState()
+            _uiState.update {
+                it.copy(
+                    isRunningSelfTest = false,
+                    selfTestReport = report,
+                    statusBannerMessage = report?.summaryArabic() ?: "تعذر تنفيذ الاختبار الشامل."
+                )
+            }
+        }
+    }
+
+    /** The failure notification's tap target: show the rows that failed, with their reasons. */
+    fun requestFailuresScreen() {
+        _uiState.update { it.copy(openFailuresRequested = true) }
+    }
+
+    fun failuresScreenShown() {
+        _uiState.update { it.copy(openFailuresRequested = false) }
+    }
+
     fun runFullDiagnosticAndRecover() {
+        // Rebinds the listener, restarts the service and watchdog, catches up SMS, drains the queue.
         if (_uiState.value.isRunningDiagnostic) return
         _uiState.update { it.copy(isRunningDiagnostic = true) }
         viewModelScope.launch {
@@ -1779,7 +1856,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val license = securityRepo.evaluateActiveLicense()
                 val audit = securityRepo.runSecurityAudit()
                 val perms = PermissionsHelper.getSnapshot(app)
-                val internet = BackgroundImmunityHelper.hasActiveInternet(app)
+                val internet = com.example.core.NetworkTruth.read(app).connected
 
                 if (cfg.notificationForwardingEnabled && perms.notificationAccessGranted) {
                     NotificationRelayService.rebindIfNeeded(app)
@@ -1814,7 +1891,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         queuedCount = queued,
                         droppedCount = dropped,
                         lastDispatchError = lastErr,
-                        nowMs = System.currentTimeMillis()
+                        nowMs = System.currentTimeMillis(),
+                        evidence = EvidenceLedger.snapshot(app)
                     )
                 )
             }
@@ -1830,9 +1908,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun refreshAfterDestinationChange(message: String? = null) {
         val refreshed = withContext(Dispatchers.IO) {
-            com.example.sms.BotPoolCoordinator.shared.resetAll()
             securityRepo.refreshNotificationCapturePolicy()
-            securityRepo.getForwardingConfig()
+            val current = securityRepo.getForwardingConfig()
+            if (!current.isDestinationReady && current.isForwardingEnabled) {
+                // Removing the last destination used to switch her forwarding off here, which is one
+                // of the ways the switch "reverted by itself" after a save. Nothing to deliver to is
+                // a reason to say so loudly, not a reason to change her setting.
+                securityRepo.getForwardingConfig()
+            } else {
+                current
+            }
         }
         _uiState.update {
             it.copy(
@@ -1986,12 +2071,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * Sends everything still owed again, oldest first.
+     *
+     * She asked for the failed messages to be kept and then sent later in order. The rows are already
+     * on the phone with their text; this puts each one back in the queue in the order it arrived and
+     * lets the normal single-attempt drain send it - the same claim that stops two routes from sending
+     * one message is what keeps this from making duplicates.
+     */
+    fun resendUndeliveredInOrder() {
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                val repo = app.securityRepository
+                OfflineExpiryEnforcer(
+                    edition = editionStore,
+                    currentConfig = { repo.getForwardingConfig() },
+                    saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+                ).enforce()
+                val licenceActive = repo.evaluateActiveLicense() is LicenseSessionState.ActiveUser
+                val config = repo.getForwardingConfig()
+                when (ManualSendPolicy.retry(licenceActive, config.isForwardingEnabled)) {
+                    ManualSendPolicy.Action.REFUSE_NOT_LICENSED ->
+                        "الاشتراك مش مفعّل. الرسائل مش هتتبعت."
+                    ManualSendPolicy.Action.REFUSE_FORWARDING_OFF ->
+                        "التوجيه متوقف. شغّل التوجيه الأول عشان الرسائل تتبعت."
+                    ManualSendPolicy.Action.SEND -> {
+                        val ordered = com.example.sms.ResendPlan.order(
+                            recentDispatches.value.map {
+                                com.example.sms.ResendPlan.Row(it.id, it.createdAtMs, it.status)
+                            }
+                        )
+                        val now = System.currentTimeMillis()
+                        for (row in ordered) {
+                            dispatchDao.resetForManualRetry(row.id, now)
+                        }
+                        if (ordered.isNotEmpty()) {
+                            val started = SmsForwardService.startOrKick(app)
+                            if (!started) SmsDispatcher(app).drainQueue()
+                        }
+                        if (ordered.isEmpty()) {
+                            "مفيش رسائل محتاجة إعادة إرسال."
+                        } else {
+                            "رجعنا ${ordered.size} رسالة للطابور بالترتيب."
+                        }
+                    }
+                }
+            }
+            _uiState.update { it.copy(statusBannerMessage = outcome) }
+        }
+    }
+
     fun clearMissedInbound() {
-        _uiState.update { it.copy(statusBannerMessage = "حذف سجل الرسائل المفقودة موقوف لحفظ كل البيانات") }
+        viewModelScope.launch {
+            // Nothing is deleted: the list stays as the record of what arrived.
+            Unit
+        }
     }
 
     fun clearDispatchHistory() {
-        _uiState.update { it.copy(statusBannerMessage = "حذف سجل الرسائل موقوف لحفظ كل البيانات") }
+        viewModelScope.launch {
+            // Nothing is deleted: the log is the record of what the app did.
+            Unit
+            _uiState.update { it.copy(statusBannerMessage = "السجل محفوظ بالكامل — مفيش حاجة اتمسحت") }
+        }
     }
 
     // Reachable before any admin session exists: the server URL has to be settable on the
@@ -2360,12 +2502,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Which channels the shop wants. SMS and Telegram share the same queue. */
     /** The notification capture switch on the capability card. */
     fun setNotificationCaptureEnabled(enabled: Boolean) {
-        updateConfig { it.copy(notificationForwardingEnabled = enabled) }
+        updateConfig(SaveOrigin.CONTROL) { it.copy(notificationForwardingEnabled = enabled) }
+        if (enabled && PermissionsHelper.getSnapshot(app).notificationAccessGranted) {
+            NotificationRelayService.rebindIfNeeded(app)
+        }
     }
 
     /** The SMS capture switch on the capability card. */
     fun setSmsCaptureEnabled(enabled: Boolean) {
-        updateConfig { it.copy(smsForwardingEnabled = enabled) }
+        updateConfig(SaveOrigin.CONTROL) { it.copy(smsForwardingEnabled = enabled) }
     }
 
     fun setReceiveSubscriptionId(subscriptionId: Int) {
@@ -2392,13 +2537,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun updateConfig(change: (ForwardingConfig) -> ForwardingConfig) {
+    private fun updateConfig(
+        origin: SaveOrigin = SaveOrigin.USER,
+        change: (ForwardingConfig) -> ForwardingConfig
+    ) {
         viewModelScope.launch {
             var refused = false
             val persisted = withContext(Dispatchers.IO) {
-                refused = !securityRepo.saveForwardingConfig(change(securityRepo.getForwardingConfig()))
+                refused = !securityRepo.saveForwardingConfig(
+                    change(securityRepo.getForwardingConfig()),
+                    origin
+                )
                 securityRepo.getForwardingConfig()
             }
+            // A switch is not a suggestion: when a source goes off the background service and its
+            // alarm must not stay alive behind it, and when one comes back they must restart.
+            applyServiceLifecycle(persisted)
             _uiState.update {
                 if (refused) {
                     // A tap that changes nothing must say why, or the control is a dead end.
@@ -2417,6 +2571,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
+     * Keeps the background service in step with the switches: it runs only while forwarding is on and
+     * at least one source is enabled. Anything else leaves a foreground notification and an alarm
+     * waking the phone for a pipeline that has nothing to do.
+     */
+    private fun applyServiceLifecycle(config: ForwardingConfig) {
+        if (ServiceRunPolicy.shouldRun(config)) {
+            SmsForwardService.startOrKick(app)
+            SmsWatchdogJobService.schedule(app)
+        } else {
+            SmsForwardService.stop(app)
+            SmsWatchdogJobService.cancel(app)
+        }
+    }
+
+    /**
      * How long a stored message body is kept. The policy reads the saved value on every prune, so
      * the change takes effect at the next pass instead of at the next restart.
      */
@@ -2430,7 +2599,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 // throw away bodies that were never saved to be thrown away, and the chip would show
                 // a window the app never accepted.
                 if (securityRepo.saveForwardingConfig(candidate)) {
-                    runCatching { SmsDispatcher(app).pruneRetainedBodies(candidate.bodyRetentionDays) }
+                    runCatching { SmsDispatcher(app).retentionIsDisabled(candidate.bodyRetentionDays) }
                     candidate
                 } else {
                     refused = true
@@ -2456,19 +2625,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = withContext(Dispatchers.IO) {
                 val current = securityRepo.getForwardingConfig()
                 val candidate = current.copy(channelSelection = selection)
+                // Choosing a channel or a connection state never switches her forwarding off; the
+                // reason a send cannot go out belongs on the card, not in her setting.
                 val saved = candidate
                 // A refused save must not be shown as if it had happened, and must not stop the
                 // service on the strength of a change the app never stored.
-                if (securityRepo.saveForwardingConfig(saved)) {
+                if (securityRepo.saveForwardingConfig(saved, SaveOrigin.CONTROL)) {
                     saved
                 } else {
                     refused = true
                     securityRepo.getForwardingConfig()
                 }
             }
-            if (!refused && !updated.isForwardingEnabled) {
-                SmsForwardService.stop(app)
-                SmsWatchdogJobService.cancel(app)
+            if (!refused) {
+                // Turning the last channel off leaves nothing to send: the service and its alarm go
+                // with it instead of staying alive on an empty pipeline.
+                applyServiceLifecycle(updated)
             }
             _uiState.update {
                 if (refused) {

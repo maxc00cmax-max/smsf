@@ -21,7 +21,7 @@ object SectionMatcher {
             }
         }
         return unified.trim()
-            .replace(Regex("\\s+"), " ")
+            .replace(com.example.core.TextPatterns.WHITESPACE, " ")
             .lowercase(Locale.ROOT)
     }
 

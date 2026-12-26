@@ -10,6 +10,7 @@ import com.example.sms.AppReadinessEvaluator
 import com.example.sms.AppReadinessInput
 import com.example.sms.CaptureDecision
 import com.example.sms.CaptureOutcome
+import com.example.sms.EvidenceSnapshot
 import com.example.sms.PermissionsSnapshot
 import com.example.sms.ReadinessFixTarget
 import org.junit.Assert.assertEquals
@@ -65,7 +66,9 @@ class AppReadinessEvaluatorTest {
         audit: SecurityAuditReport? = null,
         droppedCount: Int = 0,
         lastError: String? = null,
-        nowMs: Long = 10_000_000_000L
+        nowMs: Long = 10_000_000_000L,
+        queuedCount: Int = 0,
+        evidence: EvidenceSnapshot = provenEvidence(nowMs)
     ) = AppReadinessInput(
         config = config,
         permissions = perms,
@@ -76,10 +79,30 @@ class AppReadinessEvaluatorTest {
         offlineEdition = offlineEdition,
         offlineExpiresAtMs = offlineExpiresAtMs,
         securityAudit = audit,
-        queuedCount = 0,
+        queuedCount = queuedCount,
         droppedCount = droppedCount,
         lastDispatchError = lastError,
-        nowMs = nowMs
+        nowMs = nowMs,
+        evidence = evidence
+    )
+
+    /**
+     * A pipeline that really ran: a notification captured a minute ago and a message Telegram
+     * accepted thirty seconds ago. Only this shape may be reported as ready.
+     */
+    private fun provenEvidence(nowMs: Long) = EvidenceSnapshot(
+        listenerConnectedAtMs = nowMs - 600_000L,
+        listenerCallbackAtMs = nowMs - 120_000L,
+        captureAllowedAtMs = nowMs - 90_000L,
+        captureQueuedAtMs = nowMs - 90_000L,
+        capturePackage = "com.bank.app",
+        captureLabel = "البنك",
+        sendAttemptAtMs = nowMs - 30_000L,
+        sendSuccessAtMs = nowMs - 30_000L,
+        sendSuccessChannel = "TELEGRAM",
+        sendSuccessTarget = "بوت",
+        drainAtMs = nowMs - 30_000L,
+        drainProgressAtMs = nowMs - 30_000L
     )
 
     @Test
@@ -89,6 +112,50 @@ class AppReadinessEvaluatorTest {
         assertTrue(report.isReadyEndToEnd)
         assertFalse(report.hasCriticalBlocker)
         assertTrue(report.issues.isEmpty())
+    }
+
+    @Test
+    fun aPerfectConfigurationWithNoEvidenceIsNeverReportedAsReady() {
+        // This is the defect she reported: every setting right, nothing captured, nothing delivered,
+        // and the screen still said ready. The report must say unproven instead.
+        val report = AppReadinessEvaluator.evaluate(healthyInput(evidence = EvidenceSnapshot()))
+        assertFalse(report.isReadyEndToEnd)
+        assertFalse(report.isProvenEndToEnd)
+        assertTrue(report.readinessPercent < 100)
+        assertTrue(report.issues.any { it.id == "capture_unproven" })
+        assertTrue(report.issues.any { it.id == "delivery_unproven" })
+        assertTrue(report.summaryArabic.contains("لا يوجد دليل"))
+        assertEquals(
+            ReadinessFixTarget.RUN_SELF_TEST,
+            report.issues.first { it.id == "delivery_unproven" }.fixTarget
+        )
+    }
+
+    @Test
+    fun aFailedLastDeliveryIsACriticalBlockerThatPointsAtTheSelfTest() {
+        val evidence = provenEvidence(10_000_000_000L).copy(
+            sendFailureAtMs = 9_999_990_000L,
+            sendFailureCode = "bot_blocked",
+            sendFailureArabic = "البوت محظور من المحادثة، أرسل Start للبوت من جديد"
+        )
+        val report = AppReadinessEvaluator.evaluate(healthyInput(evidence = evidence))
+        assertTrue(report.hasCriticalBlocker)
+        val issue = report.issues.first { it.id == "delivery_failed" }
+        assertEquals(ReadinessFixTarget.RUN_SELF_TEST, issue.fixTarget)
+        assertTrue(issue.detailArabic.contains("Start"))
+    }
+
+    @Test
+    fun aQueueThatNeverMovesIsACriticalBlocker() {
+        val evidence = provenEvidence(10_000_000_000L).copy(
+            drainProgressAtMs = 0L,
+            drainAtMs = 10_000_000_000L
+        )
+        val report = AppReadinessEvaluator.evaluate(
+            healthyInput(queuedCount = 3, evidence = evidence)
+        )
+        assertTrue(report.hasCriticalBlocker)
+        assertTrue(report.issues.any { it.id == "queue_stuck" })
     }
 
     @Test
@@ -190,7 +257,9 @@ class AppReadinessEvaluatorTest {
         assertFalse(snap.isHealthy)
         assertTrue(snap.issues.any { it.contains("قاعدة SMS غير مختبرة") })
         assertTrue(snap.issues.any { it.contains("قاعدة الإشعارات غير مختبرة") })
-        assertTrue(snap.issues.any { it.contains("الإنترنت") })
+        // The network line is advisory now: it explains, it never claims a send failed, and it never
+        // holds the queue. The wording says the messages will still be attempted.
+        assertTrue(snap.issues.any { it.contains("الرسائل هتتحاول") })
     }
 
     @Test

@@ -284,7 +284,7 @@ class SmsForwardService : Service() {
         if (!PermissionsHelper.hasSmsReadPermission(this)) return
         val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
             override fun onChange(selfChange: Boolean) {
-                onChange(selfChange, null)
+                FrameworkCallbackGuard.guard { onChange(selfChange, null) }
             }
 
             override fun onChange(selfChange: Boolean, uri: Uri?) {
@@ -656,15 +656,19 @@ class SmsForwardService : Service() {
     }
 
     override fun onDestroy() {
-        _isRunning.value = false
-        unregisterSmsInboxObserver()
-        unregisterNetworkCallback()
-        smsObserverJob?.cancel()
-        networkWakeJob?.cancel()
-        retryLoopJob?.cancel()
-        moneyBotJob?.cancel()
-        moneyBotScope.cancel()
-        serviceScope.cancel()
+        // Teardown is system-dispatched too: one failing unregister must not skip the rest of the
+        // cleanup, and must not stop super.onDestroy() from running.
+        FrameworkCallbackGuard.guard {
+            _isRunning.value = false
+            unregisterSmsInboxObserver()
+            unregisterNetworkCallback()
+            smsObserverJob?.cancel()
+            networkWakeJob?.cancel()
+            retryLoopJob?.cancel()
+            moneyBotJob?.cancel()
+            moneyBotScope.cancel()
+            serviceScope.cancel()
+        }
         super.onDestroy()
     }
 

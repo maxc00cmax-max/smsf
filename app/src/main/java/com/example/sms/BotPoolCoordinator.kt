@@ -1,5 +1,6 @@
 package com.example.sms
 
+import com.example.core.IcuRegex
 import com.example.data.DispatchDestination
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
@@ -172,9 +173,12 @@ class BotPoolCoordinator {
         /** Process-wide shared pool so retries, restarts, and manual saves share the same health state. */
         val shared: BotPoolCoordinator = BotPoolCoordinator()
 
-        internal val RAW_INPUT_DUMP_REGEX = Regex("Input\\([^)]*\\)")
-        internal val TEMPLATE_PLACEHOLDER_REGEX = Regex("\\{\\{[^\\}]*\\}\\}")
-        internal val STRAY_BRACES_REGEX = Regex("\\{\\{|\\}\\}")
+        // Compiled through IcuRegex: the phone's engine rejects a bare brace and the JDK accepts
+        // it, so the guard lives in the compile instead of in a comment asking the next person to
+        // remember. A safe pattern passes through unchanged.
+        internal val RAW_INPUT_DUMP_REGEX = IcuRegex.compile("Input\\([^)]*\\)")
+        internal val TEMPLATE_PLACEHOLDER_REGEX = IcuRegex.compile("\\{\\{[^\\}]*\\}\\}")
+        internal val STRAY_BRACES_REGEX = IcuRegex.compile("\\{\\{|\\}\\}")
 
         /**
          * Strips raw object dumps (`Input(...)`), unresolved `{{...}}` placeholders, and stack

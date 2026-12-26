@@ -64,7 +64,7 @@ object NotificationGroupTracker {
     }
 
     private fun normalize(raw: String): String =
-        raw.replace(Regex("\\s+"), " ").trim().lowercase(Locale.ROOT)
+        raw.replace(com.example.core.TextPatterns.WHITESPACE, " ").trim().lowercase(Locale.ROOT)
 
     private fun pruneStale(nowMs: Long) {
         val iterator = lastChildAtMs.entries.iterator()

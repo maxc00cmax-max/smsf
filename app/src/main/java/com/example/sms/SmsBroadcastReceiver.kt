@@ -19,7 +19,13 @@ import kotlinx.coroutines.launch
 class SmsBroadcastReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION) return
+        // The head reads a system intent; a throw here is dispatched by the system and ends the
+        // process, which in this app also means the SMS that arrived is lost.
+        FrameworkCallbackGuard.guard { handleBroadcast(context, intent) }
+    }
+
+    private fun handleBroadcast(context: Context, intent: Intent) {
+        if (!SmsIntentPolicy.isInboundSms(intent.action)) return
 
         val messages = Telephony.Sms.Intents.getMessagesFromIntent(intent)
         if (messages.isNullOrEmpty()) return
@@ -42,8 +48,9 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 handleInbound(context, intent, grouped)
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Keep receiver resilient
+            } catch (t: Throwable) {
+                // Keep receiver resilient, and report it on the diagnostics channel.
+                DiagnosticsReporter.report("sms_receiver", t)
             } finally {
                 pendingResult.finish()
             }
@@ -103,6 +110,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 nowMs = now
             )
             InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now, subIdFromIntent)
+            // Captured and kept, not sent: the queue drains when she switches forwarding on.
+            InboundOutcome.HELD -> captureFromInbox(context, app, config, now, subIdFromIntent)
         }
     }
 
@@ -115,13 +124,15 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
     ) {
         // Some default SMS apps (especially when open in foreground) commit to the provider after
         // SMS_RECEIVED is delivered. Re-read progressively without writing a second identity.
+        val insertedIds = mutableListOf<Long>()
         var written = SmsInboxCatchUp.run(
             context = context,
             securityRepo = app.securityRepository,
             config = config,
             database = app.database,
             nowMs = now,
-            hintSubId = hintSubId
+            hintSubId = hintSubId,
+            insertedIds = insertedIds
         )
         for (waitMs in PROVIDER_RECHECK_DELAYS_MS) {
             if (written > 0) break
@@ -132,15 +143,20 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 config = config,
                 database = app.database,
                 nowMs = System.currentTimeMillis(),
-                hintSubId = hintSubId
+                hintSubId = hintSubId,
+                insertedIds = insertedIds
             )
         }
         SmsWatchdogJobService.schedule(context)
         // The screen comes on for a captured message, after it is written and never before.
         if (written > 0) ScreenWake.wake(context)
-        val startedFgs = SmsForwardService.startOrKick(context)
-        if (!startedFgs && written > 0) {
-            SmsDispatcher(context).drainQueue()
+        // Send each new row now, in this same flow, one after another. Starting the service is for
+        // staying alive afterwards; it is not a delivery mechanism, and treating it as one is what
+        // made messages arrive in a clump. deliverNow does not queue behind a backlog.
+        SmsForwardService.startOrKick(context)
+        if (insertedIds.isNotEmpty()) {
+            val dispatcher = SmsDispatcher(context)
+            for (id in insertedIds) runCatching { dispatcher.sendSingleDispatchNow(id) }
         }
     }
 

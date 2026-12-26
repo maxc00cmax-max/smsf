@@ -65,6 +65,7 @@ fun ReadinessDiagnosticCard(
     onRequestPermissions: (Array<String>) -> Unit,
     onRequeueNotDelivered: () -> Unit,
     onRefreshPermissions: () -> Unit,
+    onRunSelfTest: () -> Unit = onRunFullDiagnostic,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -243,6 +244,7 @@ fun ReadinessDiagnosticCard(
                                             PermissionsHelper.buildDateSettingsIntent()
                                         )
                                     ReadinessFixTarget.RETRY_DROPPED -> onRequeueNotDelivered()
+                                    ReadinessFixTarget.RUN_SELF_TEST -> onRunSelfTest()
                                     ReadinessFixTarget.NONE -> onRefreshPermissions()
                                 }
                             },

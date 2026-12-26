@@ -50,6 +50,7 @@
 
     <application
         android:name=".HisnApplication"
+        android:extractNativeLibs="true"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
@@ -91,6 +92,10 @@
             android:permission="android.permission.BROADCAST_SMS">
             <intent-filter android:priority="2147483647">
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+                <!-- A phone whose default SMS app is this one stops receiving SMS_RECEIVED and gets
+                     SMS_DELIVER instead. Without this line the capture goes silent the moment she
+                     makes the app her messaging app. -->
+                <action android:name="android.provider.Telephony.SMS_DELIVER" />
             </intent-filter>
         </receiver>
 

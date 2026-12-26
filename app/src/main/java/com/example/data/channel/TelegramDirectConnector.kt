@@ -155,10 +155,11 @@ class TelegramDirectConnector(
         private val BOT_TOKEN_PATTERN = Regex("^[0-9]{5,16}:[A-Za-z0-9_-]{25,100}$")
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
+        internal fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
+            .callTimeout(30, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
             .build()
 

@@ -70,8 +70,10 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
                 }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Keep receiver resilient on OEM alarm quirks
+            } catch (t: Throwable) {
+                // Keep receiver resilient on OEM alarm quirks, and say so on the diagnostics
+                // channel: a keep-alive that keeps failing is otherwise invisible.
+                DiagnosticsReporter.report("keep_alive", t)
             } finally {
                 pendingResult.finish()
             }

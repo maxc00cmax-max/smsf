@@ -59,7 +59,9 @@ object SmsInboxCatchUp {
         config: ForwardingConfig,
         database: AppDatabase,
         nowMs: Long = System.currentTimeMillis(),
-        hintSubId: Int = -1
+        hintSubId: Int = -1,
+        /** Filled with the rows just written, so the caller can deliver them in the same flow. */
+        insertedIds: MutableList<Long>? = null
     ): Int = scanMutex.withLock {
         if (!PermissionsHelper.hasSmsReadPermission(context)) return@withLock 0
         var date = securityRepo.inboxWatermarkMs()
@@ -78,7 +80,8 @@ object SmsInboxCatchUp {
                 dispatchDao = database.smsDispatchDao(),
                 missedDao = database.missedInboundDao(),
                 nowMs = nowMs,
-                ledgerDao = database.moneyLedgerDao()
+                ledgerDao = database.moneyLedgerDao(),
+                insertedIds = insertedIds
             )
         }
         date = rows.last().date

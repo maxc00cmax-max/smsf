@@ -129,6 +129,29 @@ class SmsDispatcher(private val context: Context) {
         }
     }
 
+    /**
+     * Releases every row whose blocking reason this event clears.
+     *
+     * A held row must move on its own when the thing that blocked it goes away - the network returns,
+     * she saves a fixed bot, forwarding comes back on. No button, no restart, no new capture needed.
+     */
+    suspend fun releaseBlocked(event: com.example.core.BlockedReasonRelease.Event, nowMs: Long = System.currentTimeMillis()): Int {
+        if (event == com.example.core.BlockedReasonRelease.Event.NONE) return 0
+        val held = runCatching { dispatchDao.heldRows() }.getOrDefault(emptyList())
+        var released = 0
+        for (row in held) {
+            if (!com.example.core.BlockedReasonRelease.clears(event, row.errorReason.orEmpty())) continue
+            runCatching { dispatchDao.resetForManualRetry(row.id, nowMs) }
+            released++
+        }
+        if (released > 0) runCatching { drainQueue() }
+        return released
+    }
+
+    /** Retention is off by her decision; this exists so older call sites still compile and never delete. */
+    @Suppress("UNUSED_PARAMETER")
+    suspend fun retentionIsDisabled(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int = 0
+
     suspend fun sendSingleDispatchNow(dispatchId: Long): Boolean {
         return dispatchMutex.withLock {
             val entity = dispatchDao.getById(dispatchId) ?: return@withLock false
@@ -453,7 +476,16 @@ class SmsDispatcher(private val context: Context) {
         }
 
         /** Operator-facing Arabic text for a channel failure, keyed by the raw reason code. */
+        /** The queue only drains while forwarding is on; capture keeps storing rows regardless. */
+        internal fun mayDrain(config: com.example.data.ForwardingConfig): Boolean = config.isForwardingEnabled
+
         internal fun reasonArabic(channel: String, reason: String): String {
+            if (reason == "unconfirmed_delivery_vpn") {
+                return "تعذر تأكيد الإرسال مع VPN شغال. الرسالة قد تكون وصلت — راجع المحادثة قبل إعادة الإرسال."
+            }
+            if (reason == "no_network_vpn") {
+                return "الشبكة مش موصّلة بتليجرام مع VPN شغال، والرسالة محفوظة وهتتبعت بالترتيب لما المسار يرجع."
+            }
             if (reason == "unconfirmed_delivery") return "تعذر تأكيد الإرسال. لم تُعد المحاولة لتجنب التكرار."
             if (reason == "sim_unavailable") return "شريحة الإرسال غير متاحة. اختر شريحة نشطة."
             if (reason == "invalid_target_phone") return "رقم الاستلام غير صحيح."

@@ -42,8 +42,20 @@ class DispatchPolicyTest {
         override fun observePendingCount(): Flow<Int> = flowOf(0)
         override suspend fun getActionableBatch(nowMs: Long): List<SmsDispatchEntity> = emptyList()
         override suspend fun getById(id: Long): SmsDispatchEntity? = null
+        override suspend fun heldRows(): List<com.example.data.SmsDispatchEntity> = emptyList()
+        override suspend fun countDeliveredSameBody(
+            destinationId: String,
+            body: String,
+            id: Long,
+            sinceMs: Long
+        ): Int = 0
+
         override suspend fun countRecentWithHash(hash: String, channel: String, sinceMs: Long): Int = 0
         override suspend fun insert(entity: SmsDispatchEntity): Long = 1L
+
+        override suspend fun oldestQueued(limit: Int): List<SmsDispatchEntity> = emptyList()
+
+        override suspend fun claimForSend(id: Long, nowMs: Long): Int = 0
 
         override suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long) {
             statusUpdates += StatusUpdate(id, status, errorReason)

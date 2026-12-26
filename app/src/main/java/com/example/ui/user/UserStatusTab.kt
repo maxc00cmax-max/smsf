@@ -202,7 +202,11 @@ fun LazyListScope.userHeroSection(
 
     item(key = "hero_control") {
         val cfg = state.forwardingConfig
-        val isRunning = cfg.isForwardingEnabled
+        val intentOn = cfg.isForwardingEnabled
+        // The card reports the service, not the switch. A green card over a stopped service is the
+        // one thing that would make her stop believing the screen.
+        val serviceUp = state.serviceRunning
+        val isRunning = com.example.core.RelayState.showsWorking(intentOn, serviceUp)
         val perms = state.permissions
 
         Card(
@@ -233,8 +237,20 @@ fun LazyListScope.userHeroSection(
                             modifier = Modifier.size(9.dp)
                         ) {}
                         Column {
+                            val headline = when (
+                                com.example.core.RelayState.headline(intentOn, serviceUp)
+                            ) {
+                                com.example.core.RelayState.Headline.ACTIVE ->
+                                    stringResource(R.string.status_relay_active)
+                                com.example.core.RelayState.Headline.RUNNING_SWITCH_OFF ->
+                                    stringResource(R.string.status_relay_running_switch_off)
+                                com.example.core.RelayState.Headline.WANTED_SERVICE_DOWN ->
+                                    stringResource(R.string.status_relay_on_service_down)
+                                com.example.core.RelayState.Headline.STOPPED ->
+                                    stringResource(R.string.status_relay_stopped)
+                            }
                             Text(
-                                text = stringResource(if (isRunning) R.string.status_relay_active else R.string.status_relay_stopped),
+                                text = headline,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -255,6 +271,14 @@ fun LazyListScope.userHeroSection(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
+                            if (!serviceUp) {
+                                Text(
+                                    text = stringResource(R.string.status_service_stopped_reason),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = AmberAccent,
+                                    modifier = Modifier.testTag("status_service_down_reason")
+                                )
+                            }
                             val heartbeatDecision = LicenseHeartbeatPolicy.decide(
                                 state.licenseHeartbeat,
                                 System.currentTimeMillis(),
@@ -280,14 +304,21 @@ fun LazyListScope.userHeroSection(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = stringResource(if (isRunning) R.string.status_working else R.string.status_stopped),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (isRunning) EmeraldBright else TextMuted,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = stringResource(R.string.status_intent_label),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextMuted
+                            )
+                            Text(
+                                text = stringResource(if (intentOn) R.string.status_working else R.string.status_stopped),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (intentOn) EmeraldBright else TextMuted,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                         HisnSwitch(
-                            checked = isRunning,
+                            checked = intentOn,
                             onCheckedChange = onToggleForwarding,
                             modifier = Modifier.testTag("toggle_forwarding_button")
                         )

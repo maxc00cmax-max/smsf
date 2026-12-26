@@ -35,12 +35,32 @@ class DispatchFanOutTest {
         override fun observePendingCount(): Flow<Int> = flowOf(rows.size)
         override suspend fun getActionableBatch(nowMs: Long): List<SmsDispatchEntity> = rows.toList()
         override suspend fun getById(id: Long): SmsDispatchEntity? = rows.firstOrNull { it.id == id }
+        override suspend fun heldRows(): List<com.example.data.SmsDispatchEntity> = emptyList()
+        override suspend fun countDeliveredSameBody(
+            destinationId: String,
+            body: String,
+            id: Long,
+            sinceMs: Long
+        ): Int = 0
+
         override suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long): Int =
             rows.count { it.dedupeHash == hash && it.destinationId == destinationId && it.createdAtMs >= sinceMs }
 
         override suspend fun insert(entity: SmsDispatchEntity): Long {
             rows += entity.copy(id = rows.size + 1L)
             return rows.size.toLong()
+        }
+
+        override suspend fun oldestQueued(limit: Int): List<SmsDispatchEntity> =
+            rows.filter { it.status in setOf(DispatchStatus.PENDING, DispatchStatus.RETRY_SCHEDULED, DispatchStatus.DEFERRED) }
+                .sortedBy { it.createdAtMs }
+                .take(limit)
+
+        override suspend fun claimForSend(id: Long, nowMs: Long): Int {
+            val index = rows.indexOfFirst { it.id == id && it.status == DispatchStatus.PENDING }
+            if (index < 0) return 0
+            rows[index] = rows[index].copy(status = DispatchStatus.SENDING, updatedAtMs = nowMs)
+            return 1
         }
 
         override suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long) = Unit
@@ -169,21 +189,28 @@ class DispatchFanOutTest {
         val missed = MissedDao()
         write(dao, missed, config(listOf(ownerBot)))
 
-        val added = write(dao, missed, config(listOf(ownerBot, shopBot)), nowMs = now + 7 * 86_400_000L)
+        val added = write(dao, missed, config(listOf(ownerBot, shopBot)), nowMs = now + 60_000L)
 
         assertEquals(1, added)
         assertEquals(1, dao.rows.count { it.destinationId == "tg-1-111" })
         assertEquals(1, dao.rows.count { it.destinationId == "tg-2-222" })
+
+        // Outside the identity window the same text is a new event, not a replay: a company that
+        // sends the same line every morning must still reach her every morning.
+        val laterAdded = write(dao, missed, config(listOf(ownerBot, shopBot)), nowMs = now + 7 * 86_400_000L)
+        assertEquals(2, laterAdded)
     }
 
     @Test
-    fun anotherProviderRowWithTheSameTextIsASeparateMessage() = runBlocking {
+    fun theSameTextFromTheSameSenderIsOneEventWhicheverProviderRowCarriesIt() = runBlocking {
+        // The same SMS can be seen twice: once by the receiver and once through the Messages
+        // notification. Identity is content, so the second sighting writes nothing.
         val dao = QueueDao()
         val miss = MissedDao()
         val cfg = config(listOf(ownerBot))
         InboundQueueWriter.write(cfg, listOf(message), 1, dao, miss, now)
         InboundQueueWriter.write(cfg, listOf(message.copy(providerIdentity = "inbox:another")), 1, dao, miss, now)
-        assertEquals(2, dao.rows.size)
+        assertEquals(1, dao.rows.size)
     }
 
     @Test

@@ -107,10 +107,12 @@ class TelegramBotHttpTransport(
                 .connectTimeout(20, TimeUnit.SECONDS)
                 .readTimeout(LONG_POLL_SECONDS + 20, TimeUnit.SECONDS)
                 .writeTimeout(20, TimeUnit.SECONDS)
+                // Long polling is a deliberate wait; the whole-call bound sits above it.
+                .callTimeout(LONG_POLL_SECONDS + 40L, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .build()
         }
 
-        private fun defaultClient(): OkHttpClient = sharedClient
+        internal fun defaultClient(): OkHttpClient = sharedClient
     }
 }

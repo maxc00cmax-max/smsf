@@ -52,9 +52,11 @@ object InboundQueueWriter {
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
         nowMs: Long,
-        ledgerDao: MoneyLedgerDao? = null
+        ledgerDao: MoneyLedgerDao? = null,
+        /** Filled with the ids just written, so the caller can send them immediately. */
+        insertedIds: MutableList<Long>? = null
     ): Int = writeMutex.withLock {
-        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs, ledgerDao)
+        writeLocked(config, messages, subId, dispatchDao, missedDao, nowMs, ledgerDao, insertedIds)
     }
 
     private suspend fun writeLocked(
@@ -64,7 +66,8 @@ object InboundQueueWriter {
         dispatchDao: SmsDispatchDao,
         missedDao: MissedInboundDao,
         nowMs: Long,
-        ledgerDao: MoneyLedgerDao?
+        ledgerDao: MoneyLedgerDao?,
+        insertedIds: MutableList<Long>? = null
     ): Int {
         var written = 0
 
@@ -143,7 +146,10 @@ object InboundQueueWriter {
                 allowed
             }
 
-            val dedupeHash = message.providerIdentity
+            // The event's own identity: same sender, same text, one event. The provider row identity
+            // is still what the money ledger uses, but it is not comparable with the notification
+            // route, and that mismatch is how one SMS could go out twice.
+            val dedupeHash = com.example.data.DispatchIdentity.smsKey(sender, fullBody)
 
             // One row per matching destination: each bot and the SMS number gets its own state,
             // retry loop, and routing label in the log.
@@ -151,7 +157,7 @@ object InboundQueueWriter {
                 val recentDupes = dispatchDao.countRecentWithHash(
                     hash = dedupeHash,
                     destinationId = destination.id,
-                    sinceMs = Long.MIN_VALUE
+                    sinceMs = nowMs - com.example.data.DispatchIdentity.WINDOW_MS
                 )
                 if (recentDupes > 0) continue
 
@@ -162,7 +168,7 @@ object InboundQueueWriter {
                     else -> config.sectionName
                 }
 
-                dispatchDao.insert(
+                val newId = dispatchDao.insert(
                     SmsDispatchEntity(
                         originalSender = sender,
                         matchedSection = sectionLabel,
@@ -183,6 +189,7 @@ object InboundQueueWriter {
                         updatedAtMs = nowMs
                     )
                 )
+                if (newId > 0L) insertedIds?.add(newId)
                 written++
             }
         }

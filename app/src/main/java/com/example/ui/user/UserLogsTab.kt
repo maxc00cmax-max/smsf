@@ -466,6 +466,11 @@ private fun MaintenanceAndEventLogCard(
             )
 
             if (events.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.logs_cap_label, com.example.sms.OperationalEventLog.MAX_ENTRIES),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextMuted
+                )
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     events.take(5).forEach { entry ->
                         val badgeColor = when (entry.kind) {

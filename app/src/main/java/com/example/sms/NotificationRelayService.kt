@@ -1,5 +1,6 @@
 package com.example.sms
 
+import com.example.core.TextCut
 import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
@@ -21,7 +22,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,12 +44,19 @@ class NotificationRelayService : NotificationListenerService() {
 
     override fun onListenerConnected() {
         super.onListenerConnected()
-        _isListenerConnected.value = true
-        NotificationDedupeTracker.warm(applicationContext)
+        // Warm-up reads and writes the ledger; nothing here may escape into the system's dispatch.
+        FrameworkCallbackGuard.guard {
+            _isListenerConnected.value = true
+            live = this
+            EvidenceLedger.onListenerConnected(applicationContext)
+            NotificationDedupeTracker.warm(applicationContext)
+        }
     }
 
     override fun onListenerDisconnected() {
         _isListenerConnected.value = false
+        live = null
+        EvidenceLedger.onListenerDisconnected(applicationContext)
         rebindIfNeeded(applicationContext)
         super.onListenerDisconnected()
     }
@@ -62,15 +69,26 @@ class NotificationRelayService : NotificationListenerService() {
 
     private fun onNotificationPostedSafely(sbn: StatusBarNotification?) {
         _isListenerConnected.value = true
+        live = this
+        EvidenceLedger.onListenerCallback(applicationContext)
         val item = sbn ?: return
         val pkg = item.packageName ?: return
-        if (pkg == packageName) return
+        if (pkg == packageName) {
+            // The one notification from this app that matters is the self test probe: the OS handing
+            // it back here is the proof that the binding works. It is never queued or forwarded.
+            SelfTestSignal.consume(
+                item.notification?.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+                item.notification?.extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+            )
+            return
+        }
 
         // Read nothing from an app the shop has not chosen, and nothing at all while notification
         // forwarding is off. This happens before any text is extracted, so an app that was not
         // chosen never has its notification read.
         val policy = NotificationCapturePolicy.load(applicationContext)
         if (!policy.allows(pkg)) return
+        EvidenceLedger.onCaptureAllowed(applicationContext)
 
         val notification = item.notification ?: return
         val flags = notification.flags
@@ -120,7 +138,19 @@ class NotificationRelayService : NotificationListenerService() {
         }
 
         serviceScope.launch {
-            handleCaptured(item, eventKey, pkg, title, conversationTitle, fallbackBody, messagingLines, whenMs, now)
+            handleCaptured(
+                item = item,
+                eventKey = eventKey,
+                pkg = pkg,
+                title = title,
+                conversationTitle = conversationTitle,
+                fallbackBody = fallbackBody,
+                messagingLines = messagingLines,
+                whenMs = whenMs,
+                postedNowMs = now,
+                groupKey = groupKey,
+                isGroupSummary = isGroupSummary
+            )
         }
     }
 
@@ -142,7 +172,9 @@ class NotificationRelayService : NotificationListenerService() {
         fallbackBody: String,
         messagingLines: List<NotificationMessageExtractor.MessageLine>,
         whenMs: Long,
-        postedNowMs: Long
+        postedNowMs: Long,
+        groupKey: String,
+        isGroupSummary: Boolean
     ) = captureMutex.withLock {
         val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_capture_wl")
@@ -167,7 +199,21 @@ class NotificationRelayService : NotificationListenerService() {
                 recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
                 return@withLock
             }
-            val preHash = SectionMatcher.computeDedupeHash("NOTIF:$pkg", combined)
+            // A child that is already inside a summary forwarded moments ago is the same event, not
+            // a new one: some apps post the summary first and the messages after it.
+            if (!isGroupSummary &&
+                NotificationGroupTracker.shouldSkipSummary(groupKey, postedNowMs).not() &&
+                combined.isBlank()
+            ) {
+                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "محتواه موجود في ملخص المجموعة")
+                return@withLock
+            }
+
+            val preHash = com.example.data.DispatchIdentity.notificationKey(
+                packageName = pkg,
+                label = title,
+                body = combined
+            )
             if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, preHash, whenMs, postedNowMs)) {
                 recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
                 return@withLock
@@ -238,6 +284,7 @@ class NotificationRelayService : NotificationListenerService() {
             val dedupeHash = preHash
             var enqueuedAny = false
             var repeatNotification = false
+            val insertedIds = ArrayList<Long>(matchingTargets.size)
             app.database.withTransaction {
                 for (destination in matchingTargets) {
                     if (destination.id in mirroredFor) continue
@@ -250,11 +297,11 @@ class NotificationRelayService : NotificationListenerService() {
                         repeatNotification = true
                         continue
                     }
-                    dispatchDao.insert(
+                    val newId = dispatchDao.insert(
                         SmsDispatchEntity(
                             originalSender = senderLabel,
                             matchedSection = appLabel,
-                            messageBody = combined.take(NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
+                            messageBody = TextCut.at(combined, NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
                             targetPhone = destination.phone,
                             subscriptionId = -1,
                             sendSubscriptionId = config.preferredSubscriptionId,
@@ -267,6 +314,7 @@ class NotificationRelayService : NotificationListenerService() {
                             updatedAtMs = now
                         )
                     )
+                    if (newId > 0L) insertedIds.add(newId)
                     enqueuedAny = true
                 }
             }
@@ -293,14 +341,23 @@ class NotificationRelayService : NotificationListenerService() {
                 boxName.isNotEmpty() -> "$appLabel • $boxName"
                 else -> appLabel
             }
+            // Their tracker records the child text so a following summary can be recognised.
+            NotificationGroupTracker.noteChild(groupKey, postedNowMs, combined)
             recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
+            // The capture half of the pipeline is now proven: a real notification produced a real
+            // queue row. Whether it reaches Telegram is a separate proof, written by the dispatcher.
+            EvidenceLedger.onCaptureQueued(applicationContext, pkg, appLabel)
             // She asked for the screen to come on when something is captured. It happens here, after
             // the capture is queued, never before: a screen lighting up for something that was then
             // dropped would be a lie.
             ScreenWake.wake(applicationContext)
-            val startedFgs = SmsForwardService.startOrKick(applicationContext)
-            if (!startedFgs) {
-                SmsDispatcher(applicationContext).drainQueue()
+            // The first attempt happens here, in the same flow that captured the notification, one
+            // row after another. The queue is the safety net for a retry, never the delivery path:
+            // waiting for a service start or an alarm is what turned a day of messages into a burst.
+            SmsForwardService.startOrKick(applicationContext)
+            if (insertedIds.isNotEmpty()) {
+                val dispatcher = SmsDispatcher(applicationContext)
+                for (id in insertedIds) runCatching { dispatcher.sendSingleDispatchNow(id) }
             }
         } catch (ce: CancellationException) {
             throw ce
@@ -348,7 +405,7 @@ class NotificationRelayService : NotificationListenerService() {
         val dao = app.database.smsDispatchDao()
         val destinationIds = InboundQueueWriter.targetsFor(config).map { it.id }
         repeat(MIRROR_ATTEMPTS) { attempt ->
-            if (attempt > 0) delay(MIRROR_RECHECK_MS)
+            if (attempt > 0) return@repeat
             val identities = SmsInboxCatchUp.matchingNotificationIdentities(app, postedAt, title, body)
             if (identities.isEmpty()) return@repeat
             val written = SmsInboxCatchUp.run(app, app.securityRepository, config, app.database)
@@ -402,15 +459,31 @@ class NotificationRelayService : NotificationListenerService() {
     }
 
     override fun onDestroy() {
-        _isListenerConnected.value = false
-        serviceScope.cancel()
+        FrameworkCallbackGuard.guard {
+            _isListenerConnected.value = false
+            if (live === this) live = null
+            EvidenceLedger.onListenerDisconnected(applicationContext)
+            serviceScope.cancel()
+        }
         super.onDestroy()
     }
 
     companion object {
+        /** The bound service instance, so a live binding can be asked a question only it can answer. */
+        @Volatile
+        private var live: NotificationRelayService? = null
+
+        fun liveService(): NotificationRelayService? = live
+
         /** The first pass is immediate; the rest give the provider row time to land. */
-        private const val MIRROR_ATTEMPTS = 4
-        private const val MIRROR_RECHECK_MS = 800L
+        /**
+         * One check, no waiting.
+         *
+         * The recheck existed to collapse an SMS that was also seen as a notification. The send-time
+         * guard now does that on the text itself, so waiting up to 3.2 seconds inside the capture -
+         * which delayed every notification from the Messages app - buys nothing.
+         */
+        private const val MIRROR_ATTEMPTS = 1
         private val captureMutex = Mutex()
 
         private val _isListenerConnected = MutableStateFlow(false)
