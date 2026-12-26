@@ -156,94 +156,100 @@ class SmsForwardService : Service() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                val caps = runCatching { manager.getNetworkCapabilities(network) }.getOrNull()
-                val sig = buildNetworkSignature(network, caps)
-                val wasConnected = lastHadInternet
-                val changed = sig != lastNetworkSignature
-                lastHadInternet = true
-                lastNetworkSignature = sig
-                if (changed || !wasConnected) {
+                FrameworkCallbackGuard.guard {
+                    val caps = runCatching { manager.getNetworkCapabilities(network) }.getOrNull()
+                    val sig = buildNetworkSignature(network, caps)
+                    val wasConnected = lastHadInternet
+                    val changed = sig != lastNetworkSignature
+                    lastHadInternet = true
+                    lastNetworkSignature = sig
+                    if (changed || !wasConnected) {
+                        TelegramChannel.evictConnections()
+                        TelegramBotHttpTransport.evictConnections()
+                        if (!wasConnected) {
+                            OperationalEventLog.record(
+                                this@SmsForwardService,
+                                OperationalEventLog.Kind.RECOVERY,
+                                "الشبكة",
+                                "عاد الاتصال بالإنترنت",
+                                "تم تحديث الاتصالات وبدء إرسال الرسائل المعلقة"
+                            )
+                            SmsFailureNotifier.reportRecovery(
+                                this@SmsForwardService,
+                                "عاد الاتصال بالإنترنت وتم تنشيط إرسال الرسائل المعلقة."
+                            )
+                        } else {
+                            OperationalEventLog.record(
+                                this@SmsForwardService,
+                                OperationalEventLog.Kind.INFO,
+                                "الشبكة",
+                                "تغيّرت الشبكة أو VPN",
+                                "تم تجديد الاتصال لضمان عدم انقطاع الإرسال"
+                            )
+                        }
+                    }
+                    scheduleNetworkFlush()
+                }
+            }
+
+            override fun onLost(network: Network) {
+                FrameworkCallbackGuard.guard {
+                    val wasConnected = lastHadInternet
+                    lastHadInternet = false
+                    lastNetworkSignature = ""
                     TelegramChannel.evictConnections()
                     TelegramBotHttpTransport.evictConnections()
-                    if (!wasConnected) {
-                        OperationalEventLog.record(
-                            this@SmsForwardService,
-                            OperationalEventLog.Kind.RECOVERY,
-                            "الشبكة",
-                            "عاد الاتصال بالإنترنت",
-                            "تم تحديث الاتصالات وبدء إرسال الرسائل المعلقة"
-                        )
-                        SmsFailureNotifier.reportRecovery(
-                            this@SmsForwardService,
-                            "عاد الاتصال بالإنترنت وتم تنشيط إرسال الرسائل المعلقة."
-                        )
-                    } else {
+                    if (wasConnected) {
                         OperationalEventLog.record(
                             this@SmsForwardService,
                             OperationalEventLog.Kind.INFO,
                             "الشبكة",
-                            "تغيّرت الشبكة أو VPN",
-                            "تم تجديد الاتصال لضمان عدم انقطاع الإرسال"
+                            "انقطع الاتصال مؤقتاً",
+                            "الرسائل محفوظة في الطابور وستُرسل فور عودة الشبكة"
                         )
                     }
-                }
-                scheduleNetworkFlush()
-            }
-
-            override fun onLost(network: Network) {
-                val wasConnected = lastHadInternet
-                lastHadInternet = false
-                lastNetworkSignature = ""
-                TelegramChannel.evictConnections()
-                TelegramBotHttpTransport.evictConnections()
-                if (wasConnected) {
-                    OperationalEventLog.record(
-                        this@SmsForwardService,
-                        OperationalEventLog.Kind.INFO,
-                        "الشبكة",
-                        "انقطع الاتصال مؤقتاً",
-                        "الرسائل محفوظة في الطابور وستُرسل فور عودة الشبكة"
-                    )
                 }
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                val sig = buildNetworkSignature(network, capabilities)
-                val changed = sig != lastNetworkSignature
-                val wasConnected = lastHadInternet
-                if (changed) {
-                    lastNetworkSignature = sig
-                    TelegramChannel.evictConnections()
-                    TelegramBotHttpTransport.evictConnections()
-                }
-                if (hasInternet && (!wasConnected || changed || validated)) {
-                    lastHadInternet = true
-                    if (!wasConnected) {
-                        OperationalEventLog.record(
-                            this@SmsForwardService,
-                            OperationalEventLog.Kind.RECOVERY,
-                            "الشبكة",
-                            "عاد الاتصال بالإنترنت",
-                            "تم تجديد الاتصال وجاري تصريف الطابور"
-                        )
-                        SmsFailureNotifier.reportRecovery(
-                            this@SmsForwardService,
-                            "عاد الاتصال بالإنترنت وتم استئناف الإرسال تلقائياً."
-                        )
-                    } else if (changed) {
-                        OperationalEventLog.record(
-                            this@SmsForwardService,
-                            OperationalEventLog.Kind.INFO,
-                            "الشبكة",
-                            "تم تحديث مسار الشبكة/VPN",
-                            "تم تفريغ الاتصالات القديمة لتفادي التعليق"
-                        )
+                FrameworkCallbackGuard.guard {
+                    val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+                    val sig = buildNetworkSignature(network, capabilities)
+                    val changed = sig != lastNetworkSignature
+                    val wasConnected = lastHadInternet
+                    if (changed) {
+                        lastNetworkSignature = sig
+                        TelegramChannel.evictConnections()
+                        TelegramBotHttpTransport.evictConnections()
                     }
-                    scheduleNetworkFlush()
-                } else if (!hasInternet) {
-                    lastHadInternet = false
+                    if (hasInternet && (!wasConnected || changed || validated)) {
+                        lastHadInternet = true
+                        if (!wasConnected) {
+                            OperationalEventLog.record(
+                                this@SmsForwardService,
+                                OperationalEventLog.Kind.RECOVERY,
+                                "الشبكة",
+                                "عاد الاتصال بالإنترنت",
+                                "تم تجديد الاتصال وجاري تصريف الطابور"
+                            )
+                            SmsFailureNotifier.reportRecovery(
+                                this@SmsForwardService,
+                                "عاد الاتصال بالإنترنت وتم استئناف الإرسال تلقائياً."
+                            )
+                        } else if (changed) {
+                            OperationalEventLog.record(
+                                this@SmsForwardService,
+                                OperationalEventLog.Kind.INFO,
+                                "الشبكة",
+                                "تم تحديث مسار الشبكة/VPN",
+                                "تم تفريغ الاتصالات القديمة لتفادي التعليق"
+                            )
+                        }
+                        scheduleNetworkFlush()
+                    } else if (!hasInternet) {
+                        lastHadInternet = false
+                    }
                 }
             }
         }

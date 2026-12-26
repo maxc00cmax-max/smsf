@@ -172,6 +172,10 @@ class BotPoolCoordinator {
         /** Process-wide shared pool so retries, restarts, and manual saves share the same health state. */
         val shared: BotPoolCoordinator = BotPoolCoordinator()
 
+        internal val RAW_INPUT_DUMP_REGEX = Regex("Input\\([^)]*\\)")
+        internal val TEMPLATE_PLACEHOLDER_REGEX = Regex("\\{\\{[^\\}]*\\}\\}")
+        internal val STRAY_BRACES_REGEX = Regex("\\{\\{|\\}\\}")
+
         /**
          * Strips raw object dumps (`Input(...)`), unresolved `{{...}}` placeholders, and stack
          * frames before showing any text on Telegram or in a phone notification.
@@ -179,9 +183,9 @@ class BotPoolCoordinator {
         fun sanitizeForUser(raw: String): String {
             if (raw.isBlank()) return "تعذر تنفيذ العملية"
             var cleaned = raw
-                .replace(Regex("Input\\([^)]*\\)"), "")
-                .replace(Regex("\\{\\{[^}]*}}"), "")
-                .replace(Regex("\\{\\{|}}"), "")
+                .replace(RAW_INPUT_DUMP_REGEX, "")
+                .replace(TEMPLATE_PLACEHOLDER_REGEX, "")
+                .replace(STRAY_BRACES_REGEX, "")
                 .lineSequence()
                 .map { it.trim() }
                 .filter { line ->

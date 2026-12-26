@@ -192,4 +192,49 @@ class BotPoolCoordinatorTest {
         assertTrue(delayed.startsWith("🔴 #13 | SMS | VF-Cash"))
         assertTrue(delayed.endsWith(TelegramChannel.MESSAGE_DIVIDER))
     }
+
+    @Test
+    fun `sanitizer regexes escape all literal braces for Android ICU compatibility`() {
+        val patterns = listOf(
+            BotPoolCoordinator.RAW_INPUT_DUMP_REGEX.pattern,
+            BotPoolCoordinator.TEMPLATE_PLACEHOLDER_REGEX.pattern,
+            BotPoolCoordinator.STRAY_BRACES_REGEX.pattern
+        )
+        for (pattern in patterns) {
+            var escaped = false
+            var inCharClass = false
+            for (i in pattern.indices) {
+                val ch = pattern[i]
+                if (escaped) {
+                    escaped = false
+                    continue
+                }
+                if (ch == '\\') {
+                    escaped = true
+                    continue
+                }
+                if (ch == '[') {
+                    inCharClass = true
+                    continue
+                }
+                if (ch == ']') {
+                    inCharClass = false
+                    continue
+                }
+                if (!inCharClass && (ch == '{' || ch == '}')) {
+                    throw AssertionError("Unescaped '$ch' at index $i in pattern: $pattern")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `sanitizer handles VPN and network strings containing regex metacharacters`() {
+        val input = "تغيّرت الشبكة أو VPN [tun0] (10.0.0.1/24)+?* {{old}} stray {{ and }}"
+        val cleaned = BotPoolCoordinator.sanitizeForUser(input)
+        assertTrue(cleaned.contains("[tun0]"))
+        assertTrue(cleaned.contains("(10.0.0.1/24)+?*"))
+        assertFalse(cleaned.contains("{{"))
+        assertFalse(cleaned.contains("}}"))
+    }
 }
