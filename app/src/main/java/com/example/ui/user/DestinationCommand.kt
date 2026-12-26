@@ -28,4 +28,7 @@ sealed interface DestinationCommand {
     data class ApproveMoneyChat(val id: String) : DestinationCommand
 
     data class RevokeMoneyChat(val id: String) : DestinationCommand
+
+    /** Directly tests one specific Telegram bot using its own credentials (does not alter settings). */
+    data class TestTelegram(val id: String) : DestinationCommand
 }

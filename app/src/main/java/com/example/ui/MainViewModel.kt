@@ -82,6 +82,11 @@ import com.example.sms.SmsFailureNotifier
 import com.example.sms.SmsForwardService
 import com.example.sms.SmsInboxAnalyzer
 import com.example.sms.SmsWatchdogJobService
+import com.example.core.VpnDetector
+import com.example.data.channel.ChannelSendResult
+import com.example.data.channel.TelegramChannel
+import com.example.sms.BotPoolCoordinator
+import com.example.sms.TelegramDestinationDispatch
 import com.example.sms.UrgentFailureAlert
 import com.example.ui.user.DestinationCommand
 import kotlinx.coroutines.Dispatchers
@@ -1491,11 +1496,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Sends one real message through the Telegram channel, so a shop can re-check the connection
-     * months after setup. It goes through the same queue as a forwarded message: same credential
-     * store, same error mapping, same log row.
+     * Sends one real test message directly through every enabled Telegram bot using its OWN
+     * credentials (never round-robin through the pool), so every bot's token and chat are
+     * genuinely proven even when multiple bots share the same chatId.
      */
     fun testTelegramChannelNow() {
+        runTelegramDirectTest(targetDestinationId = null)
+    }
+
+    private fun runTelegramDirectTest(targetDestinationId: String?) {
         if (_uiState.value.isTestingTelegram) return
         viewModelScope.launch {
             _uiState.update { it.copy(isTestingTelegram = true, telegramTestMessage = null) }
@@ -1503,56 +1512,164 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (securityRepo.runSecurityAudit().hasCriticalThreat) {
                     return@withContext "تعذر الاختبار: تم رصد بيئة غير آمنة."
                 }
-                // Round nine: a test send went straight to the dispatcher, so an unlicensed app could
-                // still put a message through her bot. The licence rule now applies to this tap too.
                 if (ManualSendPolicy.testSend(
                         securityRepo.evaluateActiveLicense() is LicenseSessionState.ActiveUser
                     ) != ManualSendPolicy.Action.SEND
                 ) {
                     return@withContext "الاشتراك مش مفعّل. اختبار الإرسال مش هيشتغل."
                 }
-                val bots = securityRepo.getForwardingConfig().enabledDestinations()
-                    .filter { it.kind == DestinationKind.TELEGRAM }
+
+                val cfg = securityRepo.getForwardingConfig()
+                val allTelegram = cfg.destinations.filter { it.kind == DestinationKind.TELEGRAM }
+                val bots = when {
+                    targetDestinationId != null ->
+                        listOfNotNull(allTelegram.firstOrNull { it.id == targetDestinationId })
+                    else -> {
+                        val enabled = allTelegram.filter { it.enabled && it.isComplete }
+                        if (enabled.isNotEmpty()) {
+                            enabled
+                        } else if (allTelegram.isEmpty()) {
+                            app.telegramCredentials.load()?.let { creds ->
+                                listOf(
+                                    DispatchDestination.telegram(
+                                        botToken = creds.botToken,
+                                        chatId = creds.chatId,
+                                        label = creds.destinationLabel(),
+                                        chatTitle = creds.chatTitle
+                                    )
+                                )
+                            }.orEmpty()
+                        } else {
+                            emptyList()
+                        }
+                    }
+                }
                 if (bots.isEmpty()) {
-                    return@withContext "أضف وفعّل بوت تليجرام واحد على الأقل قبل اختبار الإرسال"
+                    return@withContext if (targetDestinationId != null) {
+                        "البوت المطلوب غير موجود أو بياناته غير مكتملة."
+                    } else {
+                        "أضف وفعّل بوت تليجرام واحد على الأقل قبل اختبار الإرسال"
+                    }
                 }
 
                 val now = System.currentTimeMillis()
-                var delivered = 0
-                var lastError: String? = null
-                bots.forEachIndexed { idx, destination ->
-                    val id = dispatchDao.insert(
-                        SmsDispatchEntity(
-                            originalSender = "اختبار تليجرام",
-                            matchedSection = "اختبار",
-                            messageBody = "رسالة تجريبية من حصن الرسائل (${destination.displayLabel()}). القناة تعمل بنجاح.",
-                            targetPhone = "",
-                            subscriptionId = -1,
-                            dedupeHash = "TG_TEST_${now}_$idx",
-                            destinationId = destination.id,
-                            destinationLabel = destination.displayLabel(),
-                            channel = DispatchChannelNames.TELEGRAM,
-                            status = DispatchStatus.PENDING,
-                            createdAtMs = now + idx,
-                            updatedAtMs = now + idx
-                        )
+                val vpnActive = VpnDetector.isActive(app)
+                val client = TelegramChannel.clientFor(vpnActive)
+                val rowIds = HashMap<String, Long>(bots.size)
+                val outcomes = TelegramDestinationDispatch.testBotsDirectly(bots) { destination, credentials ->
+                    val idx = rowIds.size
+                    val entity = SmsDispatchEntity(
+                        originalSender = "اختبار تليجرام",
+                        matchedSection = "اختبار",
+                        messageBody = "رسالة تجريبية من حصن الرسائل (${destination.displayLabel()}). القناة تعمل بنجاح.",
+                        targetPhone = "",
+                        subscriptionId = -1,
+                        dedupeHash = "TG_TEST_${now}_$idx",
+                        destinationId = destination.id,
+                        destinationLabel = destination.displayLabel(),
+                        channel = DispatchChannelNames.TELEGRAM,
+                        status = DispatchStatus.SENDING,
+                        createdAtMs = now + idx,
+                        updatedAtMs = now + idx
                     )
-                    SmsDispatcher(app).sendSingleDispatchNow(id)
-                    val row = dispatchDao.getById(id)
-                    if (row?.status == DispatchStatus.DELIVERED) {
-                        delivered++
-                    } else {
-                        lastError = row?.errorReason
+                    val id = dispatchDao.insert(entity)
+                    rowIds[destination.id] = id
+                    val result = TelegramChannel(credentials, client).send(entity.copy(id = id))
+                    val doneAt = System.currentTimeMillis()
+                    when (result) {
+                        is ChannelSendResult.Accepted -> {
+                            BotPoolCoordinator.shared.recordSuccess(destination.id, doneAt)
+                            dispatchDao.updateStatus(id, DispatchStatus.DELIVERED, null, doneAt)
+                        }
+                        is ChannelSendResult.Retry -> {
+                            if (result.reason == "rate_limited") {
+                                BotPoolCoordinator.shared.recordRateLimit(destination.id, result.delayMs, doneAt)
+                            } else {
+                                BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
+                            }
+                            dispatchDao.updateStatus(
+                                id,
+                                DispatchStatus.FAILED,
+                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
+                                doneAt
+                            )
+                        }
+                        is ChannelSendResult.CredentialInvalid -> {
+                            BotPoolCoordinator.shared.recordPermanentFailure(destination.id, result.reason, doneAt)
+                            dispatchDao.updateStatus(
+                                id,
+                                DispatchStatus.FAILED,
+                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
+                                doneAt
+                            )
+                        }
+                        is ChannelSendResult.Unconfirmed -> {
+                            BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
+                            dispatchDao.updateStatus(
+                                id,
+                                DispatchStatus.FAILED,
+                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
+                                doneAt
+                            )
+                        }
+                        is ChannelSendResult.Deferred -> {
+                            BotPoolCoordinator.shared.recordTransientFailure(destination.id, result.reason, doneAt)
+                            dispatchDao.updateStatus(
+                                id,
+                                DispatchStatus.FAILED,
+                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
+                                doneAt
+                            )
+                        }
+                        is ChannelSendResult.Rejected -> {
+                            if (result.reason == "chat_not_found" || result.reason == "chat_migrated") {
+                                BotPoolCoordinator.shared.recordPermanentFailure(destination.id, result.reason, doneAt)
+                            }
+                            dispatchDao.updateStatus(
+                                id,
+                                DispatchStatus.FAILED,
+                                SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, result.reason),
+                                doneAt
+                            )
+                        }
                     }
+                    result
+                }
+
+                val delivered = outcomes.count { it.result is ChannelSendResult.Accepted }
+                val failed = outcomes.filter { it.result !is ChannelSendResult.Accepted }
+                val failedDetails = failed.joinToString(" | ") { outcome ->
+                    val rawReason = when (val r = outcome.result) {
+                        is ChannelSendResult.Retry -> r.reason
+                        is ChannelSendResult.CredentialInvalid -> r.reason
+                        is ChannelSendResult.Unconfirmed -> r.reason
+                        is ChannelSendResult.Deferred -> r.reason
+                        is ChannelSendResult.Rejected -> r.reason
+                        is ChannelSendResult.Accepted -> ""
+                    }
+                    val reasonAr = SmsDispatcher.reasonArabic(DispatchChannelNames.TELEGRAM, rawReason)
+                    "${outcome.bot.displayLabel()}: $reasonAr"
                 }
                 when {
-                    delivered == bots.size && bots.size == 1 -> "تم إرسال رسالة الاختبار إلى تليجرام بنجاح"
-                    delivered == bots.size -> "تم إرسال رسالة الاختبار إلى كل البوتات ($delivered/${bots.size}) بنجاح"
-                    delivered > 0 -> "وصل الاختبار إلى $delivered من ${bots.size} بوت — تحقق من الباقي"
-                    else -> lastError ?: "تعذر إرسال رسالة الاختبار"
+                    outcomes.size == 1 && delivered == 1 ->
+                        "تم اختبار (${outcomes.first().bot.displayLabel()}) بنجاح"
+                    outcomes.size == 1 ->
+                        "فشل اختبار $failedDetails"
+                    delivered == outcomes.size ->
+                        "تم إرسال رسالة الاختبار إلى كل البوتات ($delivered/${outcomes.size}) بنجاح"
+                    delivered > 0 ->
+                        "وصل الاختبار إلى $delivered من ${outcomes.size} بوت — فشل: $failedDetails"
+                    else ->
+                        "فشل اختبار كل البوتات (${outcomes.size}) — $failedDetails"
                 }
             }
-            _uiState.update { it.copy(isTestingTelegram = false, telegramTestMessage = message) }
+            _uiState.update {
+                it.copy(
+                    isTestingTelegram = false,
+                    telegramTestMessage = message,
+                    statusBannerMessage = if (targetDestinationId != null) message else it.statusBannerMessage
+                )
+            }
         }
     }
 
@@ -1586,6 +1703,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun handleDestinationCommand(command: DestinationCommand) {
+        if (command is DestinationCommand.TestTelegram) {
+            runTelegramDirectTest(targetDestinationId = command.id)
+            return
+        }
         if (
             !DestinationLockPolicy.canChange(
                 settingsLocked = SettingsLockStore(app.vault).locked(),
@@ -1601,6 +1722,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         when (command) {
+            is DestinationCommand.TestTelegram -> Unit
             is DestinationCommand.SetEnabled -> viewModelScope.launch {
                 val existing = withContext(Dispatchers.IO) {
                     securityRepo.destinationStore.load().firstOrNull { it.id == command.id }
@@ -1657,6 +1779,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.remove(command.id)
                         failUnsentForDestination(command.id)
+                    }
+                    if (existing != null && existing.kind == DestinationKind.TELEGRAM) {
+                        val legacy = app.telegramCredentials.load()
+                        if (legacy != null && legacy.botToken == existing.botToken && legacy.chatId == existing.chatId) {
+                            val replacement = securityRepo.destinationStore.load()
+                                .firstOrNull { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+                                ?.telegramCredentials()
+                            if (replacement != null) {
+                                app.telegramCredentials.save(replacement)
+                            } else {
+                                app.telegramCredentials.clear()
+                            }
+                        }
                     }
                 }
                 refreshAfterDestinationChange("تم حذف الوجهة وإرسال إشعار الفصل")

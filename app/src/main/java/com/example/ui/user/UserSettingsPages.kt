@@ -451,7 +451,8 @@ fun UserSettingsSubPageScreen(
                                 state = state,
                                 onDestinationCommand = onDestinationCommand,
                                 onLoadInstalledApps = onLoadInstalledApps,
-                                onSendHealthReportToBots = onSendHealthReportToBots
+                                onSendHealthReportToBots = onSendHealthReportToBots,
+                                onTestTelegram = onTestTelegram
                             )
                         }
                         item(key = "telegram_channel_page") {

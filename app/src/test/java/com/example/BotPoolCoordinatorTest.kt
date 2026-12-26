@@ -302,4 +302,28 @@ class BotPoolCoordinatorTest {
         assertNull(res.rescuedByBot)
         assertTrue(pool.healthOf(botC.id)?.permanentlyDisabled == true)
     }
+
+    @Test
+    fun `direct bot test hits every bot token once even when all share the same chat and flags the broken bot`() = runBlocking {
+        val fourBots = (1..4).map { i ->
+            DispatchDestination.telegram(botToken = "$i:tok$i", chatId = "-100555", label = "بوت $i")
+        }
+        val calledTokens = mutableListOf<String>()
+
+        val outcomes = TelegramDestinationDispatch.testBotsDirectly(fourBots) { _, creds ->
+            calledTokens += creds.botToken
+            if (creds.botToken == "3:tok3") {
+                ChannelSendResult.CredentialInvalid("token_rejected")
+            } else {
+                ChannelSendResult.Accepted
+            }
+        }
+
+        assertEquals(fourBots.map { it.botToken }, calledTokens)
+        assertEquals(4, outcomes.size)
+        assertEquals(3, outcomes.count { it.result is ChannelSendResult.Accepted })
+        val failed = outcomes.single { it.result !is ChannelSendResult.Accepted }
+        assertEquals(fourBots[2].id, failed.bot.id)
+        assertEquals(ChannelSendResult.CredentialInvalid("token_rejected"), failed.result)
+    }
 }

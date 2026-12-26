@@ -76,6 +76,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -221,7 +222,8 @@ fun LazyListScope.userSettingsSections(
         CompactDestinationsCard(
             state = state,
             onDestinationCommand = onDestinationCommand,
-            onLoadInstalledApps = onLoadInstalledApps
+            onLoadInstalledApps = onLoadInstalledApps,
+            onTestTelegram = onTestTelegram
         )
     }
 
@@ -302,7 +304,8 @@ internal fun CompactDestinationsCard(
     state: MainUiState,
     onDestinationCommand: (DestinationCommand) -> Unit,
     onLoadInstalledApps: () -> Unit = {},
-    onSendHealthReportToBots: (() -> Unit)? = null
+    onSendHealthReportToBots: (() -> Unit)? = null,
+    onTestTelegram: (() -> Unit)? = null
 ) {
     val destinations = state.forwardingConfig.destinations
     var showAddBot by remember { mutableStateOf(false) }
@@ -711,7 +714,10 @@ internal fun CompactDestinationsCard(
             }
 
             OutlinedButton(
-                onClick = { showAddBot = true },
+                onClick = {
+                    resetAddBotForm()
+                    showAddBot = true
+                },
                 border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
                 shape = RoundedCornerShape(8.dp),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
@@ -725,7 +731,47 @@ internal fun CompactDestinationsCard(
                 Text(stringResource(R.string.settings_add_bot_action), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
             }
 
-            if (onSendHealthReportToBots != null && destinations.any { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }) {
+            val enabledTelegramCount = destinations.count { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+            if (onTestTelegram != null && enabledTelegramCount > 0) {
+                OutlinedButton(
+                    onClick = onTestTelegram,
+                    enabled = !state.isTestingTelegram,
+                    border = BorderStroke(1.dp, EmeraldBright.copy(alpha = 0.8f)),
+                    shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("test_all_bots_button")
+                ) {
+                    if (state.isTestingTelegram) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(15.dp),
+                            color = EmeraldBright,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Filled.NetworkCheck, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (state.isTestingTelegram) {
+                            stringResource(R.string.settings_testing_channel)
+                        } else if (enabledTelegramCount >= 2) {
+                            "اختبار كل البوتات ($enabledTelegramCount)"
+                        } else {
+                            stringResource(R.string.settings_test_channel)
+                        },
+                        color = EmeraldBright,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                state.telegramTestMessage?.let { message ->
+                    Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                }
+            }
+
+            if (onSendHealthReportToBots != null && enabledTelegramCount > 0) {
                 OutlinedButton(
                     onClick = onSendHealthReportToBots,
                     border = BorderStroke(1.dp, ObsidianBorder),
@@ -2126,7 +2172,13 @@ internal fun CompactTelegramChannelCard(
 ) {
     val context = LocalContext.current
     val cfg = state.forwardingConfig
-    val connected = state.telegramConnected
+    val allTelegramBots = remember(cfg.destinations) {
+        cfg.destinations.filter { it.kind == DestinationKind.TELEGRAM && it.isComplete }
+    }
+    val enabledBots = remember(allTelegramBots) {
+        allTelegramBots.filter { it.enabled }
+    }
+    val connected = enabledBots.isNotEmpty() || state.telegramConnected
 
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
@@ -2160,6 +2212,12 @@ internal fun CompactTelegramChannelCard(
 
             if (cfg.channelSelection.usesTelegram) {
                 val statusText = when {
+                    enabledBots.size >= 2 ->
+                        "متصل — ${enabledBots.size} بوت نشط (التوزيع والاختبار للجميع)"
+                    enabledBots.size == 1 ->
+                        stringResource(R.string.settings_telegram_connected, enabledBots.first().displayLabel())
+                    allTelegramBots.isNotEmpty() ->
+                        "توجد ${allTelegramBots.size} بوتات موقوفة — فعّل بوت واحد على الأقل"
                     connected && state.telegramBotUsername.isNotBlank() ->
                         stringResource(
                             R.string.settings_telegram_connected_bot,
@@ -2192,6 +2250,8 @@ internal fun CompactTelegramChannelCard(
                         Text(
                             text = if (state.isTestingTelegram) {
                                 stringResource(R.string.settings_testing_channel)
+                            } else if (enabledBots.size >= 2) {
+                                "اختبار كل البوتات (${enabledBots.size})"
                             } else {
                                 stringResource(R.string.settings_test_channel)
                             },
@@ -2204,54 +2264,64 @@ internal fun CompactTelegramChannelCard(
                     }
                 }
 
-                // Two routes to the same thing, in every build. The direct one connects straight to
-                // Telegram: the token is proved with getMe, the chat is found from getUpdates, and
-                // nothing is saved until a real test message arrives. The server-mediated one needs
-                // the licence to identify the shop. The gated build used to offer only the second,
-                // so a shop whose server route failed had no way to connect Telegram at all; that is
-                // the gap this closes, and the no-login build has had the direct route all along.
+                // Direct connect stays available even after bots are connected so shops can add
+                // as many bots as they want without treating the first bot as a separate primary.
                 var directToken by rememberSaveable { mutableStateOf("") }
                 var directRouteChosen by rememberSaveable { mutableStateOf(false) }
-
-                if (!connected) {
-                    Text(
-                        stringResource(R.string.settings_paste_bot_token_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OutlinedTextField(
-                        value = directToken,
-                        onValueChange = { directToken = it },
-                        label = { Text(stringResource(R.string.settings_bot_token_short), style = MaterialTheme.typography.bodySmall) },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("telegram_direct_token_input")
-                    )
-                    Button(
-                        onClick = {
-                            directRouteChosen = true
-                            onConnectTelegramDirect(directToken, "")
-                        },
-                        enabled = !state.telegramBusy && directToken.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("telegram_direct_connect_button")
-                    ) {
-                        if (state.telegramBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = ObsidianBg,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(stringResource(R.string.settings_verify_and_save), style = MaterialTheme.typography.labelLarge)
+                var knownBotCount by rememberSaveable { mutableIntStateOf(allTelegramBots.size) }
+                LaunchedEffect(allTelegramBots.size) {
+                    if (allTelegramBots.size > knownBotCount) {
+                        directToken = ""
                     }
+                    knownBotCount = allTelegramBots.size
+                }
+
+                Text(
+                    text = if (connected) {
+                        "إضافة بوت إضافي عبر التوكين (يتضاف مباشرة مع باقي البوتات)"
+                    } else {
+                        stringResource(R.string.settings_paste_bot_token_hint)
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+                OutlinedTextField(
+                    value = directToken,
+                    onValueChange = { directToken = it },
+                    label = { Text(stringResource(R.string.settings_bot_token_short), style = MaterialTheme.typography.bodySmall) },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("telegram_direct_token_input")
+                )
+                Button(
+                    onClick = {
+                        directRouteChosen = true
+                        onConnectTelegramDirect(directToken, "")
+                    },
+                    enabled = !state.telegramBusy && directToken.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("telegram_direct_connect_button")
+                ) {
+                    if (state.telegramBusy) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            color = ObsidianBg,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (connected) "تحقق وأضف البوت" else stringResource(R.string.settings_verify_and_save),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                if (!connected) {
                     Text(
                         stringResource(R.string.settings_start_bot_first_hint),
                         style = MaterialTheme.typography.bodySmall,
@@ -2584,6 +2654,18 @@ fun DestinationRow(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onCommand(DestinationCommand.TestTelegram(destination.id)) },
+                            enabled = destination.isComplete,
+                            modifier = Modifier.testTag("destination_test_button_${destination.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NetworkCheck,
+                                contentDescription = "اختبار هذا البوت",
+                                tint = if (destination.isComplete) EmeraldBright else TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { showRoutingDialog = true },
                             modifier = Modifier.testTag("destination_routing_button_${destination.id}")

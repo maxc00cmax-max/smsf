@@ -194,4 +194,30 @@ internal object TelegramDestinationDispatch {
             .map { it.id }
         return if (representative.id in ids) ids else ids + representative.id
     }
+
+    data class DirectTestOutcome(
+        val bot: DispatchDestination,
+        val result: ChannelSendResult
+    )
+
+    /**
+     * Tests every provided Telegram bot directly using its own credentials without round-robin
+     * pooling, so each bot's token and chat are verified independently even when bots share a chatId.
+     */
+    suspend fun testBotsDirectly(
+        bots: List<DispatchDestination>,
+        transport: suspend (DispatchDestination, TelegramCredentials) -> ChannelSendResult
+    ): List<DirectTestOutcome> {
+        val outcomes = ArrayList<DirectTestOutcome>(bots.size)
+        for (bot in bots) {
+            val credentials = bot.telegramCredentials()
+            val result = if (credentials == null) {
+                ChannelSendResult.Rejected("destination_unavailable")
+            } else {
+                transport(bot, credentials)
+            }
+            outcomes += DirectTestOutcome(bot, result)
+        }
+        return outcomes
+    }
 }
