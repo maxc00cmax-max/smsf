@@ -140,4 +140,30 @@ class MoneyBotPollersTest {
         assertTrue("the loop must be cancelled when its destination goes", cancelled)
         assertEquals("no further poll may start", 1, polls)
     }
+
+    @Test
+    fun `an http 409 conflict uses the longer conflict backoff and reports it clearly`() = runBlocking {
+        val waits = mutableListOf<Long>()
+        val failures = mutableListOf<String>()
+        var calls = 0
+        val pollers = MoneyBotPollers(
+            scope = scope,
+            pollOnce = {
+                calls++
+                if (calls <= 2) {
+                    MoneyBotPoller.PollResult(0, 0L, fetched = false, conflict = true)
+                } else {
+                    throw CancellationException("stop")
+                }
+            },
+            hello = { },
+            delayFor = { waits += it },
+            onFailure = { failures += it }
+        )
+        pollers.sync(listOf(destination("tok")))
+        repeat(50) { yield() }
+
+        assertEquals(listOf(15_000L, 30_000L), waits)
+        assertEquals(listOf("telegram_conflict_409", "telegram_conflict_409"), failures)
+    }
 }

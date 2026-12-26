@@ -1,0 +1,195 @@
+package com.example
+
+import com.example.data.ChannelSelection
+import com.example.data.DispatchDestination
+import com.example.data.ForwardingConfig
+import com.example.data.SectionMatchMode
+import com.example.data.SmsDispatchEntity
+import com.example.data.channel.ChannelSendResult
+import com.example.data.channel.DispatchChannelNames
+import com.example.data.channel.TelegramChannel
+import com.example.data.channel.TelegramCredentials
+import com.example.sms.BotPoolCoordinator
+import com.example.sms.TelegramDestinationDispatch
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class BotPoolCoordinatorTest {
+
+    private val now = 1_765_000_000_000L
+
+    private val botA = DispatchDestination.telegram(botToken = "111:tokenA", chatId = "-100555", label = "بوت ١")
+    private val botB = DispatchDestination.telegram(botToken = "222:tokenB", chatId = "-100555", label = "بوت ٢")
+    private val otherChatBot = DispatchDestination.telegram(botToken = "333:tokenC", chatId = "-100999", label = "بوت آخر")
+
+    private fun config(bots: List<DispatchDestination>) = ForwardingConfig(
+        smsForwardingEnabled = true,
+        sectionName = "VF-Cash",
+        matchMode = SectionMatchMode.ALL_SMS,
+        smsRuleVerified = true,
+        channelSelection = ChannelSelection.TELEGRAM_ONLY,
+        destinations = bots,
+        hasDestinationStore = true,
+        isForwardingEnabled = true
+    )
+
+    private fun row(id: Long = 12L, destinationId: String = botA.id, createdAtMs: Long = now) = SmsDispatchEntity(
+        id = id,
+        originalSender = "VF-Cash",
+        matchedSection = "VF-Cash",
+        messageBody = "تم استلام 500 جنيه",
+        targetPhone = "",
+        subscriptionId = 1,
+        dedupeHash = "hash-$id",
+        destinationId = destinationId,
+        destinationLabel = "بوت ١",
+        channel = DispatchChannelNames.TELEGRAM,
+        createdAtMs = createdAtMs
+    )
+
+    @Test
+    fun `round robin sends each message to exactly one bot sharing the same chat`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA, botB))
+        val targets = mutableListOf<String>()
+
+        val first = TelegramDestinationDispatch.sendWithPool(row(1L), cfg, pool, now) { creds ->
+            targets += creds.botToken
+            ChannelSendResult.Accepted
+        }
+        val second = TelegramDestinationDispatch.sendWithPool(row(2L), cfg, pool, now + 1000L) { creds ->
+            targets += creds.botToken
+            ChannelSendResult.Accepted
+        }
+
+        assertEquals(ChannelSendResult.Accepted, first.finalResult)
+        assertEquals(ChannelSendResult.Accepted, second.finalResult)
+        assertEquals(2, targets.size)
+        assertEquals(setOf(botA.botToken, botB.botToken), targets.toSet())
+        assertNull(first.rescuedByBot)
+        assertNull(second.rescuedByBot)
+    }
+
+    @Test
+    fun `rate limited bot fails over immediately to the backup bot in the same chat`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA, botB))
+        val attempted = mutableListOf<String>()
+
+        val result = TelegramDestinationDispatch.sendWithPool(row(5L), cfg, pool, now) { creds ->
+            attempted += creds.botToken
+            if (creds.botToken == botA.botToken) {
+                ChannelSendResult.Retry("rate_limited", 30_000L)
+            } else {
+                ChannelSendResult.Accepted
+            }
+        }
+
+        assertEquals(ChannelSendResult.Accepted, result.finalResult)
+        assertEquals(listOf(botA.botToken, botB.botToken), attempted)
+        assertEquals(botB.id, result.rescuedByBot?.id)
+        assertEquals(1, result.failedAttempts.size)
+        assertFalse(pool.isAvailable(botA.id, now + 10_000L))
+        assertTrue(pool.isAvailable(botA.id, now + 35_000L))
+    }
+
+    @Test
+    fun `dead token fails over immediately and marks bot unavailable`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA, botB))
+
+        val result = TelegramDestinationDispatch.sendWithPool(row(6L), cfg, pool, now) { creds ->
+            if (creds.botToken == botA.botToken) {
+                ChannelSendResult.CredentialInvalid("token_rejected")
+            } else {
+                ChannelSendResult.Accepted
+            }
+        }
+
+        assertEquals(ChannelSendResult.Accepted, result.finalResult)
+        assertEquals(botB.id, result.rescuedByBot?.id)
+        assertTrue(pool.healthOf(botA.id)?.permanentlyDisabled == true)
+        assertFalse(pool.isAvailable(botA.id, now + 60 * 60_000L))
+    }
+
+    @Test
+    fun `unconfirmed mid flight send stops without retrying another bot to avoid duplicates`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA, botB))
+        val attempted = mutableListOf<String>()
+
+        val result = TelegramDestinationDispatch.sendWithPool(row(7L), cfg, pool, now) { creds ->
+            attempted += creds.botToken
+            ChannelSendResult.Unconfirmed("unconfirmed_delivery")
+        }
+
+        assertEquals(ChannelSendResult.Unconfirmed("unconfirmed_delivery"), result.finalResult)
+        assertEquals(1, attempted.size)
+        assertNull(result.rescuedByBot)
+    }
+
+    @Test
+    fun `removed destination does not redirect to a bot serving a different chat`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val result = TelegramDestinationDispatch.sendWithPool(row(8L, botA.id), config(listOf(otherChatBot)), pool, now) {
+            ChannelSendResult.Accepted
+        }
+        assertEquals(ChannelSendResult.Rejected("destination_unavailable"), result.finalResult)
+        assertNull(result.attemptedBot)
+    }
+
+    @Test
+    fun `three transient failures in ten minutes open circuit for thirty minutes then recover`() {
+        val pool = BotPoolCoordinator()
+        assertFalse(pool.recordTransientFailure(botA.id, "no_network", now))
+        assertFalse(pool.recordTransientFailure(botA.id, "no_network", now + 60_000L))
+        assertTrue(pool.recordTransientFailure(botA.id, "no_network", now + 120_000L))
+
+        assertFalse(pool.isAvailable(botA.id, now + 10 * 60_000L))
+        assertTrue(pool.isAvailable(botA.id, now + 33 * 60_000L))
+        assertTrue(pool.recordSuccess(botA.id, now + 34 * 60_000L))
+        assertNull(pool.healthOf(botA.id))
+    }
+
+    @Test
+    fun `alert sanitizer strips raw dumps, placeholders, and stack traces`() {
+        val raw = "Input(token=secret) خطأ {{bad}} في البوت\nat com.example.Foo(Bar.kt:12)\njava.io.IOException: boom"
+        val clean = BotPoolCoordinator.sanitizeForUser(raw)
+        assertFalse(clean.contains("Input("))
+        assertFalse(clean.contains("{{"))
+        assertFalse(clean.contains("at com.example"))
+        assertFalse(clean.contains("java.io"))
+        assertTrue(clean.contains("خطأ"))
+
+        val alert = BotPoolCoordinator.buildFailureAlertText(
+            failedBotLabel = "بوت ١",
+            reasonArabic = "توكين البوت مرفوض",
+            rescuedByBotLabel = "بوت ٢",
+            lastMessagePreview = "تم استلام 500 جنيه",
+            pendingCount = 3
+        )
+        assertTrue(alert.contains("بوت ١"))
+        assertTrue(alert.contains("بوت ٢"))
+        assertTrue(alert.contains("500 جنيه"))
+        assertTrue(alert.contains("3"))
+    }
+
+    @Test
+    fun `telegram message formatting shows yellow for normal, red for delayed, and divider`() {
+        val channel = TelegramChannel(TelegramCredentials(botToken = "1:abc", chatId = "123"))
+        val fresh = channel.formatMessage(row(id = 12L, createdAtMs = now), nowMs = now + 5_000L)
+        assertNotNull(fresh)
+        assertTrue(fresh.startsWith("🟡 #12 | SMS | VF-Cash"))
+        assertTrue(fresh.contains("تم استلام 500 جنيه"))
+        assertTrue(fresh.endsWith(TelegramChannel.MESSAGE_DIVIDER))
+
+        val delayed = channel.formatMessage(row(id = 13L, createdAtMs = now), nowMs = now + 3 * 60_000L)
+        assertTrue(delayed.startsWith("🔴 #13 | SMS | VF-Cash"))
+        assertTrue(delayed.endsWith(TelegramChannel.MESSAGE_DIVIDER))
+    }
+}

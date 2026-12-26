@@ -272,6 +272,31 @@ object AppHealthReporter {
         sent
     }
 
+    /**
+     * Sends an immediate status alert through the first healthy enabled Telegram bot, preferring
+     * bots other than [excludeBotToken] so a dead/blocked bot cannot hide its own failure alert.
+     */
+    suspend fun sendImmediateBotAlert(
+        context: Context,
+        text: String,
+        excludeBotToken: String? = null,
+        transport: TelegramBotTransport = TelegramBotHttpTransport()
+    ): Boolean = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as HisnApplication
+        val bots = app.securityRepository.destinationStore.load()
+            .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        if (bots.isEmpty()) return@withContext false
+        val safeText = BotPoolCoordinator.sanitizeForUser(text)
+        val ordered = bots.sortedWith(
+            compareBy<DispatchDestination> { if (!excludeBotToken.isNullOrBlank() && it.botToken == excludeBotToken) 1 else 0 }
+                .thenBy { if (BotPoolCoordinator.shared.isAvailable(it.id, System.currentTimeMillis())) 0 else 1 }
+        )
+        for (bot in ordered) {
+            if (notifyDestination(bot, safeText, transport)) return@withContext true
+        }
+        false
+    }
+
     suspend fun notifyIfHealthChanged(
         context: Context,
         transport: TelegramBotTransport = TelegramBotHttpTransport()

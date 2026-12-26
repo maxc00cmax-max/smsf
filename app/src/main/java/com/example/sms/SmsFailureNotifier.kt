@@ -88,6 +88,25 @@ object SmsFailureNotifier {
     }
 
     fun dismissAlert(context: Context) {
+        clearPersistedAlert(context)
+        val mgr = context.getSystemService(NotificationManager::class.java)
+        mgr?.cancel(ALERT_NOTIFICATION_ID)
+    }
+
+    /**
+     * Clears an active urgent alert and updates the same notification slot in-place so the phone
+     * immediately reflects recovery offline without leaving stale red error alerts behind.
+     */
+    fun reportRecovery(context: Context, reasonArabic: String) {
+        val vault = KeystoreVault(context)
+        val hadActiveAlert = _urgentAlert.value != null || vault.getLong(KEY_ALERT_TS, 0L) > 0L
+        if (!hadActiveAlert) return
+        clearPersistedAlert(context)
+        val safeReason = BotPoolCoordinator.sanitizeForUser(reasonArabic)
+        postRecoveryNotification(context, safeReason)
+    }
+
+    private fun clearPersistedAlert(context: Context) {
         val vault = KeystoreVault(context)
         vault.remove(KEY_ALERT_TS)
         vault.remove(KEY_ALERT_DISPATCH_ID)
@@ -98,8 +117,6 @@ object SmsFailureNotifier {
         vault.remove(KEY_ALERT_BALANCE)
         vault.remove(KEY_ALERT_IS_TEST)
         _urgentAlert.value = null
-        val mgr = context.getSystemService(NotificationManager::class.java)
-        mgr?.cancel(ALERT_NOTIFICATION_ID)
     }
 
     fun updateSimTestState(outcome: SimTestOutcome) {
@@ -122,12 +139,14 @@ object SmsFailureNotifier {
             else -> "فشل توجيه رسالة SMS"
         }
 
+        val safeReason = BotPoolCoordinator.sanitizeForUser(reasonArabic)
+        val safeTarget = BotPoolCoordinator.sanitizeForUser(targetPhone)
         val now = System.currentTimeMillis()
         val alert = UrgentFailureAlert(
             dispatchId = dispatchId,
             title = title,
-            reasonArabic = reasonArabic,
-            targetPhone = targetPhone,
+            reasonArabic = safeReason,
+            targetPhone = safeTarget,
             errorCode = errorCode,
             isBalanceLikelyIssue = likelyBalance,
             isSimTest = isSimTest,
@@ -203,6 +222,41 @@ object SmsFailureNotifier {
         mgr?.notify(ALERT_NOTIFICATION_ID, notification)
     }
 
+    private fun postRecoveryNotification(context: Context, reasonArabic: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingOpen = PendingIntent.getActivity(
+            context,
+            5509,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, context.getString(R.string.notification_channel_id))
+            .setSmallIcon(R.drawable.ic_notification_shield)
+            .setContentTitle("✅ عادت الحالة الطبيعية")
+            .setContentText(reasonArabic)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(reasonArabic))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(pendingOpen)
+            .build()
+
+        val mgr = context.getSystemService(NotificationManager::class.java)
+        mgr?.notify(ALERT_NOTIFICATION_ID, notification)
+    }
+
     fun isLikelyBalanceOrPlanError(code: Int): Boolean {
         return code == SmsManager.RESULT_ERROR_GENERIC_FAILURE ||
             code == SmsManager.RESULT_ERROR_LIMIT_EXCEEDED
@@ -220,6 +274,8 @@ object SmsFailureNotifier {
                 "تم تجاوز الحد المسموح للرسائل من شركة الاتصالات أو النظام."
             SmsManager.RESULT_ERROR_NULL_PDU ->
                 "خطأ فني في تنسيق حزمة الرسالة (PDU)."
+            android.app.Activity.RESULT_CANCELED ->
+                "تم إلغاء إرسال الرسالة من الشبكة مؤقتاً؛ ستُعاد المحاولة تلقائياً."
             else ->
                 "تعذر إرسال الرسالة عبر الشبكة (رمز الخطأ: $code) — تحقق من الرصيد والشبكة."
         }

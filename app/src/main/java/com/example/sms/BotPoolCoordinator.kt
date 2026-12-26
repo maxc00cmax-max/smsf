@@ -1,0 +1,230 @@
+package com.example.sms
+
+import com.example.data.DispatchDestination
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Coordinates Telegram bot health, per-chat round-robin rotation, automatic failover, circuit
+ * breaking, and sanitized user-facing failure alerts without adding any external dependency or
+ * database migration.
+ *
+ * Rules:
+ * - Multiple enabled bots bound to the same chatId share one round-robin pool so every message
+ *   lands on ONE bot only.
+ * - A bot that hits Telegram's rate limit cools down for retryAfterMs and is skipped automatically.
+ * - A bot with 3 transient failures inside 10 minutes opens its circuit for 30 minutes and is
+ *   skipped automatically until half-open retry or settings save.
+ * - A bot with a permanent failure (token rejected, blocked, removed) is marked unavailable until
+ *   settings change or a manual send succeeds.
+ * - Every alert message is sanitized so raw object dumps, `Input(...)`, or `{{...}}` never leak.
+ */
+class BotPoolCoordinator {
+
+    data class BotHealth(
+        val botId: String,
+        val consecutiveFailures: Int = 0,
+        val failureTimestampsMs: List<Long> = emptyList(),
+        val openUntilMs: Long = 0L,
+        val permanentlyDisabled: Boolean = false,
+        val lastReason: String = "",
+        val lastFailureAtMs: Long = 0L,
+        val lastAlertAtMs: Long = 0L
+    ) {
+        fun isAvailable(nowMs: Long): Boolean =
+            !permanentlyDisabled && nowMs >= openUntilMs
+    }
+
+    private val healthByBotId = ConcurrentHashMap<String, BotHealth>()
+    private val roundRobinByChat = ConcurrentHashMap<String, AtomicInteger>()
+    private val lastAlertKeyAtMs = ConcurrentHashMap<String, Long>()
+
+    /**
+     * Orders candidate bots sharing the same [chatId] in round-robin sequence, putting currently
+     * healthy bots first. If every bot is temporarily cooling down, the one closest to expiry is
+     * tried first rather than stranding the message silently. Permanently disabled bots are kept
+     * last only when no healthy bot exists.
+     */
+    fun orderedCandidates(
+        candidates: List<DispatchDestination>,
+        chatId: String,
+        nowMs: Long
+    ): List<DispatchDestination> {
+        if (candidates.size <= 1) return candidates
+        val stable = candidates.sortedBy { it.id }
+        val start = Math.floorMod(
+            roundRobinByChat.getOrPut(chatId) { AtomicInteger(0) }.getAndIncrement(),
+            stable.size
+        )
+        val rotated = List(stable.size) { offset -> stable[(start + offset) % stable.size] }
+        val healthy = rotated.filter { isAvailable(it.id, nowMs) }
+        val cooling = rotated.filter {
+            val h = healthByBotId[it.id]
+            h != null && !h.permanentlyDisabled && nowMs < h.openUntilMs
+        }.sortedBy { healthByBotId[it.id]?.openUntilMs ?: Long.MAX_VALUE }
+        val dead = rotated.filter { healthByBotId[it.id]?.permanentlyDisabled == true }
+        return when {
+            healthy.isNotEmpty() -> healthy
+            cooling.isNotEmpty() -> cooling
+            else -> dead
+        }
+    }
+
+    fun isAvailable(botId: String, nowMs: Long): Boolean {
+        val h = healthByBotId[botId] ?: return true
+        return h.isAvailable(nowMs)
+    }
+
+    fun healthOf(botId: String): BotHealth? = healthByBotId[botId]
+
+    /**
+     * Marks a successful send. Returns true when this bot was previously unhealthy so the caller
+     * can send an immediate recovery status message.
+     */
+    fun recordSuccess(botId: String, nowMs: Long): Boolean {
+        val prev = healthByBotId.remove(botId) ?: return false
+        return prev.permanentlyDisabled || prev.openUntilMs > 0L || prev.consecutiveFailures > 0
+    }
+
+    fun recordRateLimit(botId: String, retryAfterMs: Long, nowMs: Long) {
+        val clamped = retryAfterMs.coerceIn(MIN_RATE_LIMIT_MS, MAX_RATE_LIMIT_MS)
+        healthByBotId.compute(botId) { _, existing ->
+            val base = existing ?: BotHealth(botId)
+            base.copy(
+                consecutiveFailures = base.consecutiveFailures + 1,
+                openUntilMs = maxOf(base.openUntilMs, nowMs + clamped),
+                lastReason = "rate_limited",
+                lastFailureAtMs = nowMs
+            )
+        }
+    }
+
+    fun recordPermanentFailure(botId: String, reason: String, nowMs: Long) {
+        healthByBotId.compute(botId) { _, existing ->
+            val base = existing ?: BotHealth(botId)
+            base.copy(
+                consecutiveFailures = base.consecutiveFailures + 1,
+                permanentlyDisabled = true,
+                lastReason = reason,
+                lastFailureAtMs = nowMs
+            )
+        }
+    }
+
+    /**
+     * Records a transient failure inside a 10-minute rolling window. When 3 transient failures
+     * happen within 10 minutes, the bot's circuit opens for 30 minutes automatically.
+     *
+     * @return true when this call just opened the circuit.
+     */
+    fun recordTransientFailure(botId: String, reason: String, nowMs: Long): Boolean {
+        var openedNow = false
+        healthByBotId.compute(botId) { _, existing ->
+            val base = existing ?: BotHealth(botId)
+            val recent = (base.failureTimestampsMs + nowMs)
+                .filter { nowMs - it <= FAILURE_WINDOW_MS }
+            val shouldOpen = recent.size >= CIRCUIT_FAILURE_THRESHOLD
+            if (shouldOpen && nowMs >= base.openUntilMs) {
+                openedNow = true
+            }
+            base.copy(
+                consecutiveFailures = base.consecutiveFailures + 1,
+                failureTimestampsMs = recent,
+                openUntilMs = if (shouldOpen) maxOf(base.openUntilMs, nowMs + CIRCUIT_OPEN_MS) else base.openUntilMs,
+                lastReason = reason,
+                lastFailureAtMs = nowMs
+            )
+        }
+        return openedNow
+    }
+
+    /** Returns true if an immediate alert for this bot+reason has not already fired recently. */
+    fun shouldSendImmediateAlert(
+        botId: String,
+        reasonKey: String,
+        nowMs: Long,
+        throttleMs: Long = IMMEDIATE_ALERT_THROTTLE_MS
+    ): Boolean {
+        val key = "$botId|$reasonKey"
+        val prev = lastAlertKeyAtMs[key] ?: 0L
+        if (prev > 0L && nowMs - prev < throttleMs) return false
+        lastAlertKeyAtMs[key] = nowMs
+        return true
+    }
+
+    fun resetBot(botId: String) {
+        healthByBotId.remove(botId)
+    }
+
+    fun resetAll() {
+        healthByBotId.clear()
+        lastAlertKeyAtMs.clear()
+    }
+
+    companion object {
+        const val FAILURE_WINDOW_MS = 10L * 60L * 1000L
+        const val CIRCUIT_FAILURE_THRESHOLD = 3
+        const val CIRCUIT_OPEN_MS = 30L * 60L * 1000L
+        const val MIN_RATE_LIMIT_MS = 5_000L
+        const val MAX_RATE_LIMIT_MS = 60L * 60L * 1000L
+        const val IMMEDIATE_ALERT_THROTTLE_MS = 60_000L
+
+        /** Process-wide shared pool so retries, restarts, and manual saves share the same health state. */
+        val shared: BotPoolCoordinator = BotPoolCoordinator()
+
+        /**
+         * Strips raw object dumps (`Input(...)`), unresolved `{{...}}` placeholders, and stack
+         * frames before showing any text on Telegram or in a phone notification.
+         */
+        fun sanitizeForUser(raw: String): String {
+            if (raw.isBlank()) return "تعذر تنفيذ العملية"
+            var cleaned = raw
+                .replace(Regex("Input\\([^)]*\\)"), "")
+                .replace(Regex("\\{\\{[^}]*}}"), "")
+                .replace(Regex("\\{\\{|}}"), "")
+                .lineSequence()
+                .map { it.trim() }
+                .filter { line ->
+                    line.isNotEmpty() &&
+                        !line.startsWith("at ") &&
+                        !line.startsWith("Caused by:") &&
+                        !line.startsWith("java.") &&
+                        !line.startsWith("javax.") &&
+                        !line.startsWith("kotlin.") &&
+                        !line.startsWith("okhttp3.")
+                }
+                .joinToString("\n")
+                .trim()
+            if (cleaned.isBlank()) cleaned = "حدث خطأ تقني غير متوقع، وتم حفظ الرسالة لإعادة المحاولة."
+            return cleaned
+        }
+
+        fun buildFailureAlertText(
+            failedBotLabel: String,
+            reasonArabic: String,
+            rescuedByBotLabel: String? = null,
+            lastMessagePreview: String = "",
+            pendingCount: Int = 0
+        ): String = buildString {
+            append("⚠️ تنبيه عاجل من حصن الرسائل\n")
+            append("• البوت المتأثر: ${sanitizeForUser(failedBotLabel)}\n")
+            append("• السبب: ${sanitizeForUser(reasonArabic)}")
+            if (!rescuedByBotLabel.isNullOrBlank()) {
+                append("\n• الإجراء: تم التحويل التلقائي فوراً عبر البوت (${sanitizeForUser(rescuedByBotLabel)}) — لم تضع أي رسالة.")
+            } else {
+                append("\n• الإجراء: الرسالة محفوظة في الطابور وستُرسل تلقائياً فور عودة البوت أو الشبكة.")
+            }
+            if (pendingCount > 0) {
+                append("\n• رسائل بالانتظار: $pendingCount")
+            }
+            val preview = sanitizeForUser(lastMessagePreview)
+            if (lastMessagePreview.isNotBlank() && preview.isNotBlank()) {
+                append("\n• آخر رسالة:\n")
+                append(if (preview.length > 220) preview.take(220) + "…" else preview)
+            }
+        }
+
+        fun buildRecoveryAlertText(botLabel: String): String =
+            "✅ عاد البوت (${sanitizeForUser(botLabel)}) للعمل طبيعياً وجاهز لإرسال الرسائل."
+    }
+}

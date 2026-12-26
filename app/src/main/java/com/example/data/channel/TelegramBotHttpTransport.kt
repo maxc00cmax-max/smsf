@@ -2,10 +2,13 @@ package com.example.data.channel
 
 import com.example.sms.MoneyBotRouter
 import com.example.sms.TelegramBotTransport
+import com.example.sms.UpdatesReply
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
@@ -27,19 +30,23 @@ class TelegramBotHttpTransport(
     private val httpClient: OkHttpClient = defaultClient()
 ) : TelegramBotTransport {
 
-    override suspend fun getUpdates(token: String, offset: Long): JSONArray? = withContext(Dispatchers.IO) {
+    override suspend fun getUpdates(token: String, offset: Long): JSONArray? =
+        fetchUpdates(token, offset).updates
+
+    override suspend fun fetchUpdates(token: String, offset: Long): UpdatesReply = withContext(Dispatchers.IO) {
         runCatching {
             val url = "https://api.telegram.org/bot$token/getUpdates" +
                 "?timeout=$LONG_POLL_SECONDS&limit=$PAGE_LIMIT&offset=$offset" +
                 "&allowed_updates=%5B%22message%22%5D"
             val request = Request.Builder().url(url).get().build()
             httpClient.newCall(request).execute().use { response ->
+                if (response.code == 409) return@use UpdatesReply(null, conflict = true)
                 val text = response.body?.string().orEmpty()
-                val json = runCatching { JSONObject(text) }.getOrNull() ?: return@use null
-                if (!json.optBoolean("ok", false)) return@use null
-                json.optJSONArray("result")
+                val json = runCatching { JSONObject(text) }.getOrNull() ?: return@use UpdatesReply(null)
+                if (!json.optBoolean("ok", false)) return@use UpdatesReply(null)
+                UpdatesReply(json.optJSONArray("result"))
             }
-        }.getOrNull()
+        }.getOrDefault(UpdatesReply(null))
     }
 
     override suspend fun sendMessage(
@@ -88,10 +95,22 @@ class TelegramBotHttpTransport(
         private const val PAGE_LIMIT = 20
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
 
-        private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(LONG_POLL_SECONDS + 15, TimeUnit.SECONDS)
-            .writeTimeout(15, TimeUnit.SECONDS)
-            .build()
+        /** Drops pooled keep-alive sockets immediately after a network or VPN switch. */
+        fun evictConnections() {
+            runCatching { sharedClient.connectionPool.evictAll() }
+        }
+
+        private val sharedClient: OkHttpClient by lazy {
+            OkHttpClient.Builder()
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(3, 45, TimeUnit.SECONDS))
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(LONG_POLL_SECONDS + 20, TimeUnit.SECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
+                .build()
+        }
+
+        private fun defaultClient(): OkHttpClient = sharedClient
     }
 }

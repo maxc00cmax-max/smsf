@@ -32,6 +32,7 @@ import com.example.data.SectionMatchMode
 import com.example.data.SecurityRepository
 import com.example.data.VaultBotStateStore
 import com.example.data.channel.TelegramBotHttpTransport
+import com.example.data.channel.TelegramChannel
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
 import com.example.security.LicenseHeartbeatState
@@ -66,6 +67,7 @@ class SmsForwardService : Service() {
     private var lastHealthCheckAtMs = 0L
     @Volatile private var lastNotifiedText: String? = null
     @Volatile private var lastHadInternet = false
+    @Volatile private var lastNetworkSignature: String = ""
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -154,19 +156,91 @@ class SmsForwardService : Service() {
         val manager = getSystemService(ConnectivityManager::class.java) ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
+                val caps = runCatching { manager.getNetworkCapabilities(network) }.getOrNull()
+                val sig = buildNetworkSignature(network, caps)
+                val wasConnected = lastHadInternet
+                val changed = sig != lastNetworkSignature
                 lastHadInternet = true
+                lastNetworkSignature = sig
+                if (changed || !wasConnected) {
+                    TelegramChannel.evictConnections()
+                    TelegramBotHttpTransport.evictConnections()
+                    if (!wasConnected) {
+                        OperationalEventLog.record(
+                            this@SmsForwardService,
+                            OperationalEventLog.Kind.RECOVERY,
+                            "الشبكة",
+                            "عاد الاتصال بالإنترنت",
+                            "تم تحديث الاتصالات وبدء إرسال الرسائل المعلقة"
+                        )
+                        SmsFailureNotifier.reportRecovery(
+                            this@SmsForwardService,
+                            "عاد الاتصال بالإنترنت وتم تنشيط إرسال الرسائل المعلقة."
+                        )
+                    } else {
+                        OperationalEventLog.record(
+                            this@SmsForwardService,
+                            OperationalEventLog.Kind.INFO,
+                            "الشبكة",
+                            "تغيّرت الشبكة أو VPN",
+                            "تم تجديد الاتصال لضمان عدم انقطاع الإرسال"
+                        )
+                    }
+                }
                 scheduleNetworkFlush()
             }
 
             override fun onLost(network: Network) {
+                val wasConnected = lastHadInternet
                 lastHadInternet = false
+                lastNetworkSignature = ""
+                TelegramChannel.evictConnections()
+                TelegramBotHttpTransport.evictConnections()
+                if (wasConnected) {
+                    OperationalEventLog.record(
+                        this@SmsForwardService,
+                        OperationalEventLog.Kind.INFO,
+                        "الشبكة",
+                        "انقطع الاتصال مؤقتاً",
+                        "الرسائل محفوظة في الطابور وستُرسل فور عودة الشبكة"
+                    )
+                }
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                 val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                if (hasInternet && (!lastHadInternet || validated)) {
+                val sig = buildNetworkSignature(network, capabilities)
+                val changed = sig != lastNetworkSignature
+                val wasConnected = lastHadInternet
+                if (changed) {
+                    lastNetworkSignature = sig
+                    TelegramChannel.evictConnections()
+                    TelegramBotHttpTransport.evictConnections()
+                }
+                if (hasInternet && (!wasConnected || changed || validated)) {
                     lastHadInternet = true
+                    if (!wasConnected) {
+                        OperationalEventLog.record(
+                            this@SmsForwardService,
+                            OperationalEventLog.Kind.RECOVERY,
+                            "الشبكة",
+                            "عاد الاتصال بالإنترنت",
+                            "تم تجديد الاتصال وجاري تصريف الطابور"
+                        )
+                        SmsFailureNotifier.reportRecovery(
+                            this@SmsForwardService,
+                            "عاد الاتصال بالإنترنت وتم استئناف الإرسال تلقائياً."
+                        )
+                    } else if (changed) {
+                        OperationalEventLog.record(
+                            this@SmsForwardService,
+                            OperationalEventLog.Kind.INFO,
+                            "الشبكة",
+                            "تم تحديث مسار الشبكة/VPN",
+                            "تم تفريغ الاتصالات القديمة لتفادي التعليق"
+                        )
+                    }
                     scheduleNetworkFlush()
                 } else if (!hasInternet) {
                     lastHadInternet = false
@@ -176,6 +250,15 @@ class SmsForwardService : Service() {
         manager.registerDefaultNetworkCallback(callback)
         connectivityManager = manager
         networkCallback = callback
+    }
+
+    private fun buildNetworkSignature(network: Network?, capabilities: NetworkCapabilities?): String {
+        val vpn = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        val wifi = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val cell = capabilities?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        val net = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val valid = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        return "${network?.toString().orEmpty()}|v=$vpn|w=$wifi|c=$cell|i=$net|ok=$valid"
     }
 
     private fun unregisterNetworkCallback() {
@@ -290,22 +373,50 @@ class SmsForwardService : Service() {
                 resetBaseline = { direction -> ledger.resetBaseline(direction) },
                 statusReply = { AppHealthReporter.buildLiveReport(this@SmsForwardService) }
             )
+            activePollers?.stop()
             val pollers = MoneyBotPollers(
                 scope = moneyBotScope,
                 pollOnce = { destination -> poller.pollOnce(destination) },
-                hello = { destination -> poller.greet(destination) }
-            )
-            val store = DispatchDestinationStore(app.vault)
-            while (isActive) {
-                val bound = runCatching { store.load() }.getOrDefault(emptyList())
-                    .filter { it.enabled }
-                    .mapNotNull { it.telegramCredentials() }
-                pollers.sync(
-                    bound.groupBy { it.botToken }.map { (token, chats) ->
-                        MoneyBotPoller.BotDestination(token = token, chatIds = chats.map { it.chatId }.toSet())
+                hello = { destination -> poller.greet(destination) },
+                onFailure = { code ->
+                    if (code == "telegram_conflict_409" &&
+                        BotPoolCoordinator.shared.shouldSendImmediateAlert("poller", code, System.currentTimeMillis())
+                    ) {
+                        val reason = "تعارض في قراءة أوامر البوت (409): يوجد عميل آخر أو Webhook يستخدم نفس التوكن."
+                        OperationalEventLog.record(
+                            this@SmsForwardService,
+                            OperationalEventLog.Kind.FAILURE,
+                            "بوت تليجرام",
+                            reason
+                        )
+                        SmsFailureNotifier.reportFailure(
+                            context = this@SmsForwardService,
+                            dispatchId = -1L,
+                            targetPhone = "بوت تليجرام",
+                            errorCode = -409,
+                            reasonArabic = reason,
+                            isSimTest = false
+                        )
                     }
-                )
-                delay(MONEY_BOT_SYNC_MS)
+                }
+            )
+            activePollers = pollers
+            val store = DispatchDestinationStore(app.vault)
+            try {
+                while (isActive) {
+                    val bound = runCatching { store.load() }.getOrDefault(emptyList())
+                        .filter { it.enabled }
+                        .mapNotNull { it.telegramCredentials() }
+                    pollers.sync(
+                        bound.groupBy { it.botToken }.map { (token, chats) ->
+                            MoneyBotPoller.BotDestination(token = token, chatIds = chats.map { it.chatId }.toSet())
+                        }
+                    )
+                    delay(MONEY_BOT_SYNC_MS)
+                }
+            } finally {
+                pollers.stop()
+                if (activePollers === pollers) activePollers = null
             }
         }
     }
@@ -553,6 +664,7 @@ class SmsForwardService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.example.action.HISN_STOP_SERVICE"
+        @Volatile private var activePollers: MoneyBotPollers? = null
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
         private const val NOTIFICATION_ID = 4401

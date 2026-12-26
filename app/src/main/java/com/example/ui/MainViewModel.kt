@@ -1144,11 +1144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     verifiedSectionMatchesCount = matchCount,
                     smsRuleVerified = verified
                 )
-                val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {
-                    updatedBase.copy(isForwardingEnabled = false)
-                } else {
-                    updatedBase
-                }
+                val updated = updatedBase
                 val saved = securityRepo.saveForwardingConfig(updated)
                 val finalDiag = if (!saved) {
                     SettingsChangeDiagnostic(
@@ -1200,11 +1196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     notificationPattern = draft.pattern.trim(),
                     notificationRuleVerified = verified
                 )
-                val updated = if (!updatedBase.isReadyToForward && updatedBase.isForwardingEnabled) {
-                    updatedBase.copy(isForwardingEnabled = false)
-                } else {
-                    updatedBase
-                }
+                val updated = updatedBase
                 val saved = securityRepo.saveForwardingConfig(updated)
                 val finalDiag = if (!saved) {
                     SettingsChangeDiagnostic(
@@ -1260,9 +1252,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     permissions = curPerms,
                     activeSims = curSims
                 )
-                val verifiedConfig = candidate.copy(targetVerified = verified).let {
-                    if (!it.isReadyToForward && it.isForwardingEnabled) it.copy(isForwardingEnabled = false) else it
-                }
+                val verifiedConfig = candidate.copy(targetVerified = verified)
                 val saved = securityRepo.saveForwardingConfig(verifiedConfig)
                 val finalDiag = if (!saved) {
                     SettingsChangeDiagnostic(
@@ -1840,18 +1830,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private suspend fun refreshAfterDestinationChange(message: String? = null) {
         val refreshed = withContext(Dispatchers.IO) {
+            com.example.sms.BotPoolCoordinator.shared.resetAll()
             securityRepo.refreshNotificationCapturePolicy()
-            val current = securityRepo.getForwardingConfig()
-            if (!current.isDestinationReady && current.isForwardingEnabled) {
-                val safe = current.copy(isForwardingEnabled = false)
-                // The app's own safety write, not hers: a frozen install must still be able to stop
-                // forwarding when it has nowhere to deliver.
-                securityRepo.saveForwardingConfig(safe, SaveOrigin.INTERNAL)
-                SmsForwardService.stop(app)
-                securityRepo.getForwardingConfig()
-            } else {
-                current
-            }
+            securityRepo.getForwardingConfig()
         }
         _uiState.update {
             it.copy(
@@ -2006,16 +1987,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun clearMissedInbound() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { app.database.missedInboundDao().clearAll() }
-        }
+        _uiState.update { it.copy(statusBannerMessage = "حذف سجل الرسائل المفقودة موقوف لحفظ كل البيانات") }
     }
 
     fun clearDispatchHistory() {
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { dispatchDao.clearAll() }
-            _uiState.update { it.copy(statusBannerMessage = "تم مسح السجل") }
-        }
+        _uiState.update { it.copy(statusBannerMessage = "حذف سجل الرسائل موقوف لحفظ كل البيانات") }
     }
 
     // Reachable before any admin session exists: the server URL has to be settable on the
@@ -2480,11 +2456,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val updated = withContext(Dispatchers.IO) {
                 val current = securityRepo.getForwardingConfig()
                 val candidate = current.copy(channelSelection = selection)
-                val saved = if (!candidate.isReadyToForward && candidate.isForwardingEnabled) {
-                    candidate.copy(isForwardingEnabled = false)
-                } else {
-                    candidate
-                }
+                val saved = candidate
                 // A refused save must not be shown as if it had happened, and must not stop the
                 // service on the strength of a change the app never stored.
                 if (securityRepo.saveForwardingConfig(saved)) {
@@ -2657,11 +2629,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     current
                 } else {
                     val candidate = current.copy(telegramConnected = connected)
-                    val saved = if (!candidate.isReadyToForward && candidate.isForwardingEnabled) {
-                        candidate.copy(isForwardingEnabled = false)
-                    } else {
-                        candidate
-                    }
+                    val saved = candidate
                     if (securityRepo.saveForwardingConfig(saved, SaveOrigin.INTERNAL)) saved else securityRepo.getForwardingConfig()
                 }
             }

@@ -100,14 +100,24 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
             val pi = pendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
             val triggerAt = SystemClock.elapsedRealtime() + INTERVAL_MS
             runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmMgr.setAndAllowWhileIdle(
-                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                        triggerAt,
-                        pi
-                    )
-                } else {
-                    alarmMgr.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmMgr.canScheduleExactAlarms() -> {
+                        alarmMgr.setExactAndAllowWhileIdle(
+                            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                            triggerAt,
+                            pi
+                        )
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
+                        alarmMgr.setAndAllowWhileIdle(
+                            AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                            triggerAt,
+                            pi
+                        )
+                    }
+                    else -> {
+                        alarmMgr.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                    }
                 }
             }
         }

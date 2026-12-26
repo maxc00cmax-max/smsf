@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,19 +32,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.DispatchStatus
 import com.example.data.DispatchStatusLabel
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
 import com.example.data.SmsDispatchEntity
+import com.example.sms.OperationalEventLog
 import com.example.sms.SmsFailureNotifier
 import com.example.ui.FormatUtils
 import com.example.ui.theme.AmberAccent
@@ -59,6 +66,8 @@ import com.example.ui.theme.ObsidianSurfaceElevated
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import java.io.File
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 fun LazyListScope.userLogsSection(
@@ -76,6 +85,19 @@ fun LazyListScope.userLogsSection(
         else -> dispatches
     }
     val visibleItems = if (showAllLogs) filtered else filtered.take(5)
+    val pendingCount = dispatches.count {
+        it.status == DispatchStatus.PENDING ||
+            it.status == DispatchStatus.SENDING ||
+            it.status == DispatchStatus.RETRY_SCHEDULED ||
+            it.status == DispatchStatus.DEFERRED
+    }
+
+    item(key = "logs_maintenance_and_events") {
+        MaintenanceAndEventLogCard(
+            totalSavedMessages = dispatches.size,
+            pendingCount = pendingCount
+        )
+    }
 
     item(key = "logs_header") {
         Card(
@@ -93,18 +115,6 @@ fun LazyListScope.userLogsSection(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
                         Text(stringResource(R.string.logs_title, dispatches.size), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                    }
-                    if (dispatches.isNotEmpty()) {
-                        TextButton(
-                            onClick = onClearHistory,
-                            modifier = Modifier.testTag("clear_dispatch_history_button")
-                        ) {
-                            Text(
-                                text = stringResource(R.string.action_clear),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary
-                            )
-                        }
                     }
                 }
 
@@ -309,6 +319,7 @@ fun UserNotDeliveredCard(count: Int, onRequeue: () -> Unit) {
  * nothing, so a shop with an expired licence looked like a shop with no sales. Only the sender,
  * the time and the reason are shown. The text itself stays in the phone's own SMS inbox.
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun UserMissedInboundCard(
     missed: List<MissedInboundEntity>,
@@ -337,9 +348,6 @@ fun UserMissedInboundCard(
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary
                     )
-                }
-                TextButton(onClick = onClear, modifier = Modifier.testTag("clear_missed_inbound_button")) {
-                    Text(text = stringResource(R.string.action_clear), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                 }
             }
 
@@ -387,3 +395,167 @@ fun UserMissedInboundCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MaintenanceAndEventLogCard(
+    totalSavedMessages: Int,
+    pendingCount: Int
+) {
+    val context = LocalContext.current
+    LaunchedEffect(context) { OperationalEventLog.warm(context) }
+    val events by OperationalEventLog.entries.collectAsStateWithLifecycle()
+    val summary = remember(events, pendingCount) {
+        OperationalEventLog.summarizeToday(events, pendingCount)
+    }
+    val dbSizeLabel = remember(totalSavedMessages) {
+        val dbFile = context.getDatabasePath("hisn_sms_vault.db")
+        val totalBytes = listOf(
+            dbFile,
+            File(dbFile.path + "-wal"),
+            File(dbFile.path + "-shm")
+        ).sumOf { if (it.exists()) it.length() else 0L }
+        formatStorageSize(totalBytes)
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("maintenance_event_log_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    Icon(Icons.Filled.Storage, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Text(
+                        text = "الصيانة وسجل الأعطال",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                }
+                Text(
+                    text = dbSizeLabel,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = EmeraldBright,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                SummaryStatChip("الرسائل المحفوظة", totalSavedMessages.toString(), EmeraldBright)
+                SummaryStatChip("فشل اليوم", summary.failedToday.toString(), if (summary.failedToday > 0) CrimsonAlert else TextSecondary)
+                SummaryStatChip("حُلّ تلقائياً", summary.autoResolvedToday.toString(), EmeraldPrimary)
+                SummaryStatChip("منتظر", summary.pendingCount.toString(), if (summary.pendingCount > 0) AmberAccent else TextSecondary)
+            }
+
+            Text(
+                text = "الحالة الحالية: ${summary.statusLabel}",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (summary.pendingCount > 0) AmberAccent else EmeraldBright,
+                fontWeight = FontWeight.Medium
+            )
+
+            if (events.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    events.take(5).forEach { entry ->
+                        val badgeColor = when (entry.kind) {
+                            OperationalEventLog.Kind.FAILURE -> CrimsonAlert
+                            OperationalEventLog.Kind.RECOVERY -> EmeraldBright
+                            OperationalEventLog.Kind.INFO -> AmberAccent
+                        }
+                        Surface(
+                            color = ObsidianSurfaceElevated,
+                            shape = RoundedCornerShape(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = entry.event,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = badgeColor,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = OperationalEventLog.formatTime(entry.timestampMs),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextMuted
+                                    )
+                                }
+                                Text(
+                                    text = entry.reason,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (entry.resolution.isNotBlank()) {
+                                    Text(
+                                        text = entry.resolution,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldBright,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(
+                    text = "لا توجد أعطال أو تغييرات شبكة مسجّلة حتى الآن.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatChip(label: String, value: String, accent: androidx.compose.ui.graphics.Color) {
+    Surface(
+        color = ObsidianSurfaceElevated,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, ObsidianBorder)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(text = label, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+            Text(text = value, style = MaterialTheme.typography.labelMedium, color = accent, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+private fun formatStorageSize(bytes: Long): String {
+    if (bytes < 1024L) return "$bytes B"
+    val kb = bytes / 1024.0
+    if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+    val mb = kb / 1024.0
+    return String.format(Locale.US, "%.2f MB", mb)
+}
+

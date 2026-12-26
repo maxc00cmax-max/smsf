@@ -80,6 +80,13 @@ class MoneyBotPollers(
                 onFailure(failure.javaClass.simpleName)
                 null
             }
+            if (result != null && result.conflict) {
+                onFailure("telegram_conflict_409")
+                val waitMs = backoff.coerceAtLeast(CONFLICT_BACKOFF_MS).coerceAtMost(MAX_BACKOFF_MS)
+                delayFor(waitMs)
+                backoff = (waitMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+                continue
+            }
             if (result == null || !result.fetched) {
                 // The call itself failed: wait before asking again, doubling up to the ceiling, so a
                 // Telegram outage is a slow trickle of requests instead of a hot loop.
@@ -108,6 +115,7 @@ class MoneyBotPollers(
 
     companion object {
         const val FIRST_BACKOFF_MS = 2_000L
+        const val CONFLICT_BACKOFF_MS = 15_000L
         const val MAX_BACKOFF_MS = 60_000L
     }
 }

@@ -37,13 +37,19 @@ class MoneyBotPoller(
         }
     }
 
-    /** [fetched] is false when the call itself failed, so the caller can back off instead of spinning. */
-    data class PollResult(val handled: Int, val nextOffset: Long, val fetched: Boolean = true)
+    /** [fetched] is false when the call itself failed; [conflict] marks HTTP 409 from Telegram. */
+    data class PollResult(
+        val handled: Int,
+        val nextOffset: Long,
+        val fetched: Boolean = true,
+        val conflict: Boolean = false
+    )
 
     /** One poll: fetch, save the offset, then act. Nothing is held in memory between polls. */
     suspend fun pollOnce(destination: BotDestination): PollResult {
         val offset = state.offset(destination.token)
-        val payload = transport.getUpdates(destination.token, offset)
+        val reply = transport.fetchUpdates(destination.token, offset)
+        val payload = reply.updates
         val batch = TelegramBotUpdates.parse(payload, destination.chatIds, offset)
         // Saved before the replies go out, on purpose, and the limit is stated rather than papered
         // over: a process death between here and a send can lose that one reply, and it can never
@@ -119,7 +125,7 @@ class MoneyBotPoller(
                 MoneyBotRouter.Action.Ignored -> Unit
             }
         }
-        return PollResult(handled, batch.nextOffset, fetched = payload != null)
+        return PollResult(handled, batch.nextOffset, fetched = payload != null, conflict = reply.conflict)
     }
 
     /** Puts the buttons under her thumb in the one chat that may use them. */
@@ -150,9 +156,15 @@ class MoneyBotPoller(
 /** The one private chat the money commands belong to. Being bound to a bot is not this. */
 data class OwnerChat(val chatId: String)
 
+/** Result of one getUpdates call, keeping HTTP 409 conflicts distinct from transient network failures. */
+data class UpdatesReply(val updates: JSONArray?, val conflict: Boolean = false)
+
 /** The two network calls the loop needs, so tests can replace them. */
 interface TelegramBotTransport {
     suspend fun getUpdates(token: String, offset: Long): JSONArray?
+
+    suspend fun fetchUpdates(token: String, offset: Long): UpdatesReply =
+        UpdatesReply(updates = getUpdates(token, offset), conflict = false)
 
     suspend fun sendMessage(token: String, chatId: String, text: String, withKeyboard: Boolean): Boolean
 }

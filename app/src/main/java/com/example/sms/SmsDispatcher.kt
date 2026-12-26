@@ -1,8 +1,6 @@
 package com.example.sms
 
 import android.content.Context
-import android.net.ConnectivityManager
-import android.net.NetworkCapabilities
 import com.example.HisnApplication
 import com.example.data.DispatchStatus
 import com.example.data.ForwardingConfig
@@ -44,15 +42,12 @@ class SmsDispatcher(private val context: Context) {
 
             val now = System.currentTimeMillis()
             recoverStaleSending(now)
-            // The queue is bounded here, on every pass, not only when something new arrives: a shop
-            // whose destination was down for a day comes back to a queue inside its ceiling. The batch
-            // this pass is paced, so the backlog drains as a trickle rather than a flood.
-            QueueCapPolicy.trim(dispatchDao, now)
-            val queued = dispatchDao.countQueued()
-            val batch = dispatchDao.getActionableBatch(now).take(QueueCapPolicy.drainBatch(queued))
-            if (batch.isEmpty()) return@withLock 0
+            // Auto-dropping queued rows is disabled so no payment message is ever discarded.
+            val startQueued = dispatchDao.countQueued()
+            if (startQueued == 0 && dispatchDao.getActionableBatch(now).isEmpty()) return@withLock 0
 
             if (license !is LicenseSessionState.ActiveUser || audit.hasCriticalThreat) {
+                val batch = dispatchDao.getActionableBatch(now)
                 val reason = when {
                     license is LicenseSessionState.ClockTampered -> "موقوف: تم رصد تلاعب بساعة النظام"
                     audit.hasCriticalThreat -> "موقوف: تهديد أمني على بيئة التطبيق"
@@ -74,6 +69,7 @@ class SmsDispatcher(private val context: Context) {
             )
             if (LicenseHeartbeatPolicy.stopsForwarding(decision)) {
                 if (decision == HeartbeatDecision.BLOCK_UNVERIFIED) return@withLock 0
+                val batch = dispatchDao.getActionableBatch(now)
                 val reason = LicenseHeartbeatPolicy.reasonArabic(decision)
                 batch.forEach { entity ->
                     dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
@@ -81,43 +77,53 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock 0
             }
 
-            // Missing SEND_SMS is a setup problem, not a transient one. Every SMS row is failed
-            // with the reason the shop can act on, and the row is then left out of the send loop:
-            // doing both burned two rungs of the retry ladder and alerted the shop twice for one
-            // message.
             val smsBlocked = !PermissionsHelper.getSnapshot(context).sendSms && config.channelSelection.usesSms
-            val sendable = if (smsBlocked) {
-                val reason = "صلاحية إرسال SMS غير ممنوحة"
-                batch.filter { it.channel == DispatchChannelNames.SMS }.forEach { entity ->
-                    dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
-                    SmsFailureNotifier.reportFailure(
-                        context = context,
-                        dispatchId = entity.id,
-                        targetPhone = entity.targetPhone,
-                        errorCode = -1,
-                        reasonArabic = reason,
-                        isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-                    )
-                }
-                batch.filter { it.channel != DispatchChannelNames.SMS }
-            } else {
-                batch
-            }
-
             var processed = 0
+            var attemptedThisPass = 0
             val blockedChannels = mutableSetOf<String>()
-            for (item in sendable) {
-                // A message that is going to be retried holds back the ones behind it for the same
-                // destination: when the network comes back that destination receives the shop's
-                // messages in the order they arrived, and no other destination waits for it.
-                val queueKey = item.destinationId.ifBlank { item.channel }
-                if (queueKey in blockedChannels) continue
-                val outcome = dispatchOne(item, securityRepo.getForwardingConfig())
-                if (outcome == AttemptOutcome.SENT) {
-                    processed++
-                    if (batch.size > 1) delay(1500L)
+
+            while (attemptedThisPass < MAX_PASS_MESSAGES) {
+                val passNow = System.currentTimeMillis()
+                val batch = dispatchDao.getActionableBatch(passNow)
+                    .filter { (it.destinationId.ifBlank { it.channel }) !in blockedChannels }
+                    .take(QueueCapPolicy.DRAIN_BATCH)
+                if (batch.isEmpty()) break
+
+                val sendable = if (smsBlocked) {
+                    val reason = "صلاحية إرسال SMS غير ممنوحة"
+                    batch.filter { it.channel == DispatchChannelNames.SMS }.forEach { entity ->
+                        dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
+                        SmsFailureNotifier.reportFailure(
+                            context = context,
+                            dispatchId = entity.id,
+                            targetPhone = entity.targetPhone,
+                            errorCode = -1,
+                            reasonArabic = reason,
+                            isSimTest = entity.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+                        )
+                        blockedChannels += entity.destinationId.ifBlank { entity.channel }
+                    }
+                    batch.filter { it.channel != DispatchChannelNames.SMS }
+                } else {
+                    batch
                 }
-                if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += queueKey
+                if (sendable.isEmpty()) break
+
+                var madeProgress = false
+                for (item in sendable) {
+                    val queueKey = item.destinationId.ifBlank { item.channel }
+                    if (queueKey in blockedChannels) continue
+                    attemptedThisPass++
+                    val outcome = dispatchOne(item, securityRepo.getForwardingConfig())
+                    if (outcome == AttemptOutcome.SENT) {
+                        processed++
+                        madeProgress = true
+                        if (sendable.size > 1 || attemptedThisPass < MAX_PASS_MESSAGES) delay(1500L)
+                    }
+                    if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += queueKey
+                    if (attemptedThisPass >= MAX_PASS_MESSAGES) break
+                }
+                if (!madeProgress) break
             }
             processed
         }
@@ -174,22 +180,8 @@ class SmsDispatcher(private val context: Context) {
         }
     }
 
-    /** Drops stored message bodies older than the retention window and keeps the metadata. */
-    suspend fun pruneRetainedBodies(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int {
-        val cutoffMs = RetentionPolicy.cutoffMs(nowMs, retentionDays)
-        // The missed-inbound list carries no bodies, so it follows the same window and is trimmed
-        // in the same pass: it exists to explain a recent gap, not to become a permanent record.
-        missedDao.deleteOlderThan(cutoffMs)
-        val redacted = dispatchDao.pruneBodiesBefore(
-            cutoffMs = cutoffMs,
-            placeholder = RetentionPolicy.REDACTED_BODY,
-            nowMs = nowMs
-        )
-        // The rows themselves are trimmed in the same pass, so a phone that forwards all day does
-        // not grow a delivery log and a dedupe history without end.
-        dispatchDao.deleteTerminalBefore(cutoffMs)
-        return redacted
-    }
+    /** Retention pruning is disabled so stored messages, bodies, and history are never deleted automatically. */
+    suspend fun pruneRetainedBodies(retentionDays: Int, nowMs: Long = System.currentTimeMillis()): Int = 0
 
     private suspend fun dispatchOne(
         item: SmsDispatchEntity,
@@ -198,19 +190,16 @@ class SmsDispatcher(private val context: Context) {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
         val result = when (item.channel) {
-            DispatchChannelNames.TELEGRAM -> TelegramDestinationDispatch.send(item, config) { credentials ->
-                val connectivity = context.getSystemService(ConnectivityManager::class.java)
-                val activeNetwork = connectivity?.activeNetwork
-                val caps = activeNetwork?.let { connectivity.getNetworkCapabilities(it) }
-                val offline = connectivity != null && (
-                    activeNetwork == null ||
-                        (caps != null && !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET))
-                    )
-                if (offline) {
-                    ChannelSendResult.Deferred("no_network", 60_000L)
-                } else {
+            DispatchChannelNames.TELEGRAM -> {
+                val poolResult = TelegramDestinationDispatch.sendWithPool(
+                    row = item,
+                    config = config,
+                    pool = BotPoolCoordinator.shared
+                ) { credentials ->
                     TelegramChannel(credentials).send(item)
                 }
+                emitImmediateBotStatus(item, poolResult)
+                poolResult.finalResult
             }
             else -> {
                 val recipientStillEnabled = isSimTest ||
@@ -229,6 +218,10 @@ class SmsDispatcher(private val context: Context) {
                 if (item.channel == DispatchChannelNames.TELEGRAM) {
                     // Telegram accepted the message for the chat; there is no later callback.
                     dispatchDao.updateStatus(item.id, DispatchStatus.DELIVERED, null, now)
+                    SmsFailureNotifier.reportRecovery(
+                        context,
+                        "نجح الإرسال عبر تليجرام وعادت الحالة الطبيعية."
+                    )
                 }
                 AttemptOutcome.SENT
             }
@@ -304,12 +297,98 @@ class SmsDispatcher(private val context: Context) {
         return false
     }
 
+    /**
+     * Dispatches an immediate status update on Telegram via any healthy bot whenever a bot fails,
+     * rescues a message via failover, or recovers from an earlier outage.
+     */
+    private suspend fun emitImmediateBotStatus(
+        item: SmsDispatchEntity,
+        poolResult: TelegramDestinationDispatch.PoolDispatchResult
+    ) {
+        val now = System.currentTimeMillis()
+        val pending = runCatching { dispatchDao.countQueued() }.getOrDefault(0)
+        val preview = "[${item.originalSender.ifBlank { "SMS" }}] ${item.messageBody.trim()}"
+
+        for (attempt in poolResult.failedAttempts) {
+            val rawReason = when (val r = attempt.result) {
+                is ChannelSendResult.Retry -> r.reason
+                is ChannelSendResult.Deferred -> r.reason
+                is ChannelSendResult.Unconfirmed -> r.reason
+                is ChannelSendResult.Rejected -> r.reason
+                is ChannelSendResult.CredentialInvalid -> r.reason
+                ChannelSendResult.Accepted -> ""
+            }
+            if (rawReason.isBlank()) continue
+            if (!BotPoolCoordinator.shared.shouldSendImmediateAlert(attempt.bot.id, rawReason, now)) continue
+            val reasonText = reasonArabic(DispatchChannelNames.TELEGRAM, rawReason)
+            val rescuedBy = poolResult.rescuedByBot?.displayLabel()
+            OperationalEventLog.record(
+                context = context,
+                kind = OperationalEventLog.Kind.FAILURE,
+                event = attempt.bot.displayLabel(),
+                reason = reasonText,
+                resolution = if (rescuedBy != null) "تم التحويل تلقائياً عبر $rescuedBy" else ""
+            )
+            if (rescuedBy != null) {
+                OperationalEventLog.record(
+                    context = context,
+                    kind = OperationalEventLog.Kind.RECOVERY,
+                    event = "تحويل تلقائي",
+                    reason = "تعثر ${attempt.bot.displayLabel()}",
+                    resolution = "تم الإنقاذ وإرسال الرسالة عبر $rescuedBy"
+                )
+            }
+            val alertText = BotPoolCoordinator.buildFailureAlertText(
+                failedBotLabel = attempt.bot.displayLabel(),
+                reasonArabic = reasonText,
+                rescuedByBotLabel = rescuedBy,
+                lastMessagePreview = preview,
+                pendingCount = pending
+            )
+            runCatching {
+                AppHealthReporter.sendImmediateBotAlert(
+                    context = context,
+                    text = alertText,
+                    excludeBotToken = attempt.bot.botToken
+                )
+            }
+        }
+
+        poolResult.recoveredBot?.let { recovered ->
+            OperationalEventLog.record(
+                context = context,
+                kind = OperationalEventLog.Kind.RECOVERY,
+                event = recovered.displayLabel(),
+                reason = "استعاد البوت الاتصال",
+                resolution = "يعمل الآن بشكل طبيعي"
+            )
+            SmsFailureNotifier.reportRecovery(
+                context,
+                "استعاد البوت ${recovered.displayLabel()} الاتصال وعاد للعمل."
+            )
+            if (BotPoolCoordinator.shared.shouldSendImmediateAlert(recovered.id, "recovered", now, throttleMs = 30_000L)) {
+                runCatching {
+                    AppHealthReporter.sendImmediateBotAlert(
+                        context = context,
+                        text = BotPoolCoordinator.buildRecoveryAlertText(recovered.displayLabel())
+                    )
+                }
+            }
+        }
+    }
+
     private fun reportFailure(item: SmsDispatchEntity, code: Int, reason: String, isSimTest: Boolean) {
         val target = if (item.channel == DispatchChannelNames.TELEGRAM) {
             item.destinationLabel.ifBlank { "تليجرام" }
         } else {
             item.targetPhone
         }
+        OperationalEventLog.record(
+            context = context,
+            kind = OperationalEventLog.Kind.FAILURE,
+            event = target,
+            reason = reason
+        )
         SmsFailureNotifier.reportFailure(
             context = context,
             dispatchId = item.id,
@@ -342,6 +421,7 @@ class SmsDispatcher(private val context: Context) {
         /** How long the carrier's sent callback may take before a row counts as unconfirmed. */
         internal const val SENT_CALLBACK_WINDOW_MS = 5L * 60L * 1000L
         private const val DEFER_HORIZON_MS = 24L * 60L * 60L * 1000L
+        private const val MAX_PASS_MESSAGES = 100
 
         /**
          * Books the next rung of the retry ladder, or fails the row when there is none left.

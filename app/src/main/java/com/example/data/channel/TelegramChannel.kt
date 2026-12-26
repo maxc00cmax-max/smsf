@@ -12,6 +12,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
@@ -65,12 +66,18 @@ class TelegramChannel(
         ChannelSendResult.Accepted
     }
 
-    private fun formatMessage(item: SmsDispatchEntity): String {
+    internal fun formatMessage(item: SmsDispatchEntity, nowMs: Long = System.currentTimeMillis()): String {
         val body = item.messageBody.trim()
         if (body.isEmpty()) return ""
         val section = item.matchedSection.ifBlank { "SMS" }
         val sender = item.originalSender.ifBlank { "غير معروف" }
-        return ForwardedText.append("[$section | $sender]\n$body", item.id, item.createdAtMs)
+        val delayed = item.createdAtMs > 0L && (nowMs - item.createdAtMs) >= DELAYED_THRESHOLD_MS
+        val dot = if (delayed) "🔴" else "🟡"
+        val isNotification = item.subscriptionId == -1 && !item.dedupeHash.startsWith("inbox:")
+        val sourceTag = if (isNotification) "إشعار" else "SMS"
+        val header = if (item.id > 0L) "$dot #${item.id} | $sourceTag | $section" else "$dot $sourceTag | $section"
+        val formatted = ForwardedText.append("$header\n$sender\n$body", item.id, item.createdAtMs)
+        return if (item.id > 0L) "$formatted\n$MESSAGE_DIVIDER" else formatted
     }
 
     private fun sendChunk(chunk: String): ChannelSendResult {
@@ -104,6 +111,8 @@ class TelegramChannel(
 
     companion object {
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+        internal const val DELAYED_THRESHOLD_MS = 2L * 60L * 1000L
+        internal const val MESSAGE_DIVIDER = "⬜⬜⬜⬜⬜⬜"
 
         /**
          * Distinguishes definite pre-send network failures (DNS, TCP connect, route, TLS handshake,
@@ -168,14 +177,20 @@ class TelegramChannel(
         /** The shared client. Kept public because tests build their own. */
         fun defaultClient(): OkHttpClient = sharedClient
 
-        // One client per process. Shortened pool keep-alive and retryOnConnectionFailure(true)
-        // avoid stale carrier-NAT sockets silently dropping real sends on mobile networks.
+        /** Drops pooled keep-alive sockets immediately after a Wi-Fi/cellular/VPN transition. */
+        fun evictConnections() {
+            runCatching { sharedClient.connectionPool.evictAll() }
+        }
+
+        // One client per process. HTTP/1.1 + short pool keep-alive + retryOnConnectionFailure(true)
+        // keeps sends resilient across mobile carrier NAT and VPN reconnects without hung streams.
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                .connectionPool(ConnectionPool(5, 90, TimeUnit.SECONDS))
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(20, TimeUnit.SECONDS)
+                .protocols(listOf(Protocol.HTTP_1_1))
+                .connectionPool(ConnectionPool(5, 45, TimeUnit.SECONDS))
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(60, TimeUnit.SECONDS)
+                .writeTimeout(30, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
                 .followRedirects(false)
                 .followSslRedirects(false)

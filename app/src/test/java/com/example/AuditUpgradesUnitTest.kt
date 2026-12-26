@@ -43,7 +43,7 @@ class AuditUpgradesUnitTest {
         repeat(70) { i ->
             NotificationGroupTracker.noteChild("old-group-$i", oldTime)
         }
-        val now = oldTime + NotificationGroupTracker.WINDOW_MS * 3L
+        val now = oldTime + NotificationGroupTracker.TEXT_MATCH_WINDOW_MS + 1_000L
         NotificationGroupTracker.noteChild("fresh-group", now)
 
         assertTrue(NotificationGroupTracker.trackedCount() == 1)
@@ -63,9 +63,9 @@ class AuditUpgradesUnitTest {
     @Test
     fun `telegram send client uses resilient mobile timeouts, connection retries, and disables redirects`() {
         val client = TelegramChannel.defaultClient()
-        assertEquals(15_000, client.connectTimeoutMillis)
-        assertEquals(20_000, client.readTimeoutMillis)
-        assertEquals(20_000, client.writeTimeoutMillis)
+        assertEquals(20_000, client.connectTimeoutMillis)
+        assertEquals(60_000, client.readTimeoutMillis)
+        assertEquals(30_000, client.writeTimeoutMillis)
         assertTrue(client.retryOnConnectionFailure)
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)

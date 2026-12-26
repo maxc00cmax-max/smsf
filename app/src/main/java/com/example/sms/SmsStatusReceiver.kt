@@ -137,7 +137,8 @@ class SmsStatusReceiver : BroadcastReceiver() {
     }
 
     private fun isTransientCarrierError(code: Int): Boolean {
-        return code == SmsManager.RESULT_ERROR_NO_SERVICE ||
+        return code == Activity.RESULT_CANCELED ||
+            code == SmsManager.RESULT_ERROR_NO_SERVICE ||
             code == SmsManager.RESULT_ERROR_RADIO_OFF
     }
 
