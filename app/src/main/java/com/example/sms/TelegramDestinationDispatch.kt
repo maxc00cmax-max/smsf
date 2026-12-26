@@ -140,13 +140,58 @@ internal object TelegramDestinationDispatch {
             }
         }
 
-        val lastFailure = failures.lastOrNull()
+        val retryFailure = failures
+            .filter { it.result is ChannelSendResult.Retry }
+            .minByOrNull { (it.result as ChannelSendResult.Retry).delayMs }
+        val chosenFailure = retryFailure ?: failures.lastOrNull()
         return PoolDispatchResult(
-            finalResult = lastFailure?.result ?: ChannelSendResult.Rejected("destination_unavailable"),
-            attemptedBot = lastFailure?.bot,
+            finalResult = chosenFailure?.result ?: ChannelSendResult.Rejected("destination_unavailable"),
+            attemptedBot = chosenFailure?.bot,
             rescuedByBot = null,
             failedAttempts = failures,
             recoveredBot = null
         )
+    }
+
+    /**
+     * Collapses matching destinations so Telegram bots sharing the same `chatId` produce exactly
+     * one queue row (distributed round-robin across the pool with zero duplicates). Distinct
+     * `chatId`s and SMS destinations remain independent.
+     */
+    fun collapseByChatPool(destinations: List<DispatchDestination>): List<DispatchDestination> {
+        val seenChats = mutableSetOf<String>()
+        val result = ArrayList<DispatchDestination>(destinations.size)
+        for (destination in destinations) {
+            if (destination.kind != DestinationKind.TELEGRAM) {
+                result += destination
+                continue
+            }
+            val chatKey = destination.chatId.trim()
+            if (chatKey.isEmpty()) {
+                result += destination
+                continue
+            }
+            if (seenChats.add(chatKey)) {
+                result += destination
+            }
+        }
+        return result
+    }
+
+    /**
+     * Returns every destination ID belonging to the same Telegram chat pool as [representative],
+     * so duplicate and SMS-mirror checks hold even if bots are added, reordered, or disabled.
+     */
+    fun poolMemberIds(
+        representative: DispatchDestination,
+        allDestinations: List<DispatchDestination>
+    ): List<String> {
+        if (representative.kind != DestinationKind.TELEGRAM) return listOf(representative.id)
+        val chatKey = representative.chatId.trim()
+        if (chatKey.isEmpty()) return listOf(representative.id)
+        val ids = allDestinations
+            .filter { it.kind == DestinationKind.TELEGRAM && it.chatId.trim() == chatKey }
+            .map { it.id }
+        return if (representative.id in ids) ids else ids + representative.id
     }
 }

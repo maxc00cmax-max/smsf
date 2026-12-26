@@ -237,4 +237,69 @@ class BotPoolCoordinatorTest {
         assertFalse(cleaned.contains("{{"))
         assertFalse(cleaned.contains("}}"))
     }
+
+    @Test
+    fun `twelve bots sharing one chat collapse into one row while other chats and sms stay separate`() {
+        val twelveBots = (1..12).map { i ->
+            DispatchDestination.telegram(botToken = "$i:tok$i", chatId = "-100555", label = "بوت $i")
+        }
+        val otherChat = DispatchDestination.telegram(botToken = "99:other", chatId = "-100999", label = "بوت آخر")
+        val sms = DispatchDestination.sms("01012345678", label = "SMS")
+
+        val collapsed = TelegramDestinationDispatch.collapseByChatPool(twelveBots + otherChat + sms)
+        assertEquals(3, collapsed.size)
+        assertEquals(twelveBots.first().id, collapsed[0].id)
+        assertEquals(otherChat.id, collapsed[1].id)
+        assertEquals(sms.id, collapsed[2].id)
+
+        val memberIds = TelegramDestinationDispatch.poolMemberIds(collapsed[0], twelveBots + otherChat + sms)
+        assertEquals(12, memberIds.size)
+        assertEquals(twelveBots.map { it.id }.toSet(), memberIds.toSet())
+    }
+
+    @Test
+    fun `twelve bots sharing one chat distribute twelve messages evenly without repeats`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val twelveBots = (1..12).map { i ->
+            DispatchDestination.telegram(botToken = "$i:tok$i", chatId = "-100555", label = "بوت $i")
+        }
+        val cfg = config(twelveBots)
+        val hits = mutableListOf<String>()
+
+        for (i in 1..12) {
+            val res = TelegramDestinationDispatch.sendWithPool(
+                row(id = i.toLong(), destinationId = twelveBots.first().id, createdAtMs = now + i),
+                cfg,
+                pool,
+                now + i
+            ) { creds ->
+                hits += creds.botToken
+                ChannelSendResult.Accepted
+            }
+            assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        }
+
+        assertEquals(12, hits.size)
+        assertEquals(twelveBots.map { it.botToken }.toSet(), hits.toSet())
+    }
+
+    @Test
+    fun `when every bot fails a retryable error wins over a permanent error so the message is rescheduled`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val botC = DispatchDestination.telegram(botToken = "333:tokenC", chatId = "-100555", label = "بوت ٣")
+        val cfg = config(listOf(botA, botB, botC))
+
+        val res = TelegramDestinationDispatch.sendWithPool(row(99L), cfg, pool, now) { creds ->
+            when (creds.botToken) {
+                botA.botToken -> ChannelSendResult.Retry("rate_limited", 30_000L)
+                botB.botToken -> ChannelSendResult.Retry("http_502", 10_000L)
+                else -> ChannelSendResult.CredentialInvalid("token_rejected")
+            }
+        }
+
+        assertEquals(ChannelSendResult.Retry("http_502", 10_000L), res.finalResult)
+        assertEquals(3, res.failedAttempts.size)
+        assertNull(res.rescuedByBot)
+        assertTrue(pool.healthOf(botC.id)?.permanentlyDisabled == true)
+    }
 }

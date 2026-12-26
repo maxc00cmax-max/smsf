@@ -35,18 +35,23 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
@@ -324,6 +329,19 @@ internal fun CompactDestinationsCard(
         newBotNotifPattern = ""
     }
 
+    fun openAddBotForPool(template: DispatchDestination) {
+        newBotName = ""
+        newBotToken = ""
+        newBotChat = template.chatId
+        newBotAcceptSms = template.acceptSms
+        newBotSmsFilter = template.smsSectionFilter
+        newBotSmsSubId = template.smsReceiveSubId
+        newBotAcceptNotif = template.acceptNotifications
+        newBotNotifPackages = template.notificationPackageFilter
+        newBotNotifPattern = template.notificationPatternFilter
+        showAddBot = true
+    }
+
     if (showAddBotAppPicker) {
         InstalledAppsPickerDialog(
             apps = state.installedApps,
@@ -587,7 +605,100 @@ internal fun CompactDestinationsCard(
                 )
             }
 
-            destinations.forEach { destination ->
+            val telegramPools = remember(destinations) {
+                destinations
+                    .filter { it.kind == DestinationKind.TELEGRAM }
+                    .groupBy { it.chatId.trim().ifBlank { it.id } }
+            }
+            val smsDestinations = remember(destinations) {
+                destinations.filter { it.kind != DestinationKind.TELEGRAM }
+            }
+
+            telegramPools.forEach { (poolKey, poolBots) ->
+                val representative = poolBots.first()
+                val activeInPool = poolBots.count { it.enabled && it.isComplete }
+                val poolLabel = representative.chatTitle.trim()
+                    .ifBlank { representative.chatId.trim().ifBlank { representative.displayLabel() } }
+
+                Surface(
+                    color = if (activeInPool >= 2) EmeraldContainer.copy(alpha = 0.55f) else ObsidianBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (activeInPool >= 2) EmeraldPrimary.copy(alpha = 0.45f) else ObsidianBorder
+                    ),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("bot_pool_${poolKey}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (poolBots.size >= 2) Icons.Filled.Groups else Icons.AutoMirrored.Filled.Send,
+                                contentDescription = null,
+                                tint = if (activeInPool >= 1) EmeraldPrimary else TextMuted,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = poolLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Surface(
+                                color = if (activeInPool >= 2) EmeraldPrimary.copy(alpha = 0.16f) else ObsidianSurfaceElevated,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "${activeInPool}×",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (activeInPool >= 2) EmeraldBright else TextSecondary,
+                                    maxLines = 1,
+                                    modifier = Modifier
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        .testTag("bot_pool_count_${poolKey}")
+                                )
+                            }
+                            IconButton(
+                                onClick = { openAddBotForPool(representative) },
+                                modifier = Modifier.testTag("add_bot_to_pool_${poolKey}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "إضافة بوت لنفس المجموعة",
+                                    tint = EmeraldBright,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        poolBots.forEach { destination ->
+                            DestinationRow(
+                                destination = destination,
+                                moneyChatApproved = destination.id in state.moneyChatApprovedIds,
+                                onCommand = onDestinationCommand,
+                                activeSims = state.activeSims,
+                                installedApps = state.installedApps,
+                                isLoadingApps = state.isLoadingApps,
+                                onLoadInstalledApps = onLoadInstalledApps
+                            )
+                        }
+                    }
+                }
+            }
+
+            smsDestinations.forEach { destination ->
                 DestinationRow(
                     destination = destination,
                     moneyChatApproved = destination.id in state.moneyChatApprovedIds,
@@ -2275,6 +2386,7 @@ private enum class RetentionChoice(val days: Int, @StringRes val labelRes: Int) 
  * Split out so the emulator test can render it in both states: the badge is the only place she can
  * see that a chat is approved for money without pressing anything, so it is worth looking at.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DestinationRow(
     destination: DispatchDestination,
@@ -2302,9 +2414,9 @@ fun DestinationRow(
         )
     }
 
-    // Crisp compact tile on the light surface so multiple bots stay visually distinct.
+    // Compact icon-driven tile so 10+ bots stay readable with zero vertical text wrapping.
     Surface(
-        color = ObsidianBg,
+        color = ObsidianSurface,
         border = BorderStroke(
             1.dp,
             if (destination.enabled && destination.isComplete) EmeraldPrimary.copy(alpha = 0.35f) else ObsidianBorder
@@ -2314,126 +2426,226 @@ fun DestinationRow(
             .fillMaxWidth()
             .testTag("destination_row_${destination.id}")
     ) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = destination.displayLabel(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextPrimary
-                )
-                Text(
-                    text = when {
-                        !destination.isComplete -> stringResource(R.string.destination_incomplete)
-                        destination.kind == DestinationKind.SMS ->
-                            stringResource(R.string.destination_sms_to, destination.phone)
-                        else -> stringResource(R.string.destination_telegram_bot)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (destination.isComplete) TextSecondary else AmberAccent
-                )
-                if (destination.kind == DestinationKind.TELEGRAM) {
-                    Text(
-                        text = destination.routingSummaryArabic(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (destination.hasCustomRouting()) EmeraldBright else TextMuted,
-                        modifier = Modifier.testTag("destination_routing_badge_${destination.id}")
-                    )
-                    Text(
-                        text = if (moneyChatApproved) {
-                            stringResource(R.string.settings_money_chat_approved, destination.chatId)
-                        } else {
-                            stringResource(R.string.settings_money_chat_not_approved)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (moneyChatApproved) EmeraldPrimary else TextSecondary,
-                        modifier = Modifier.testTag("destination_money_badge_${destination.id}")
-                    )
-                }
-            }
-            HisnSwitch(
-                checked = destination.enabled,
-                onCheckedChange = {
-                    onCommand(DestinationCommand.SetEnabled(destination.id, it))
-                },
-                modifier = Modifier.testTag("destination_switch_${destination.id}")
-            )
-            TextButton(
-                onClick = { onCommand(DestinationCommand.Remove(destination.id)) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("destination_remove_${destination.id}")
-            ) {
-                Text(
-                    stringResource(R.string.action_delete),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = CrimsonAlert
-                )
-            }
-        }
-        if (destination.kind == DestinationKind.TELEGRAM) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                TextButton(
-                    onClick = { showRoutingDialog = true },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("destination_routing_button_${destination.id}")
-                ) {
-                    Icon(Icons.Filled.Settings, null, tint = EmeraldBright, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "إعدادات التوجيه",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = EmeraldBright
-                    )
-                }
-                val routingWarning = com.example.core.DestinationHealth.of(destination, emptySet())
-                if (routingWarning != null) {
-                    Text(
-                        text = routingWarning.arabic,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = AmberAccent,
-                        modifier = Modifier.testTag("destination_warning_${destination.id}")
-                    )
-                }
-                TextButton(
-                    onClick = {
-                        val command = if (moneyChatApproved) {
-                            DestinationCommand.RevokeMoneyChat(destination.id)
-                        } else {
-                            DestinationCommand.ApproveMoneyChat(destination.id)
-                        }
-                        onCommand(command)
+                Icon(
+                    imageVector = when {
+                        !destination.isComplete -> Icons.Filled.Warning
+                        destination.kind == DestinationKind.SMS -> Icons.Filled.PhoneAndroid
+                        destination.enabled -> Icons.Filled.CheckCircle
+                        else -> Icons.AutoMirrored.Filled.Send
                     },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("destination_money_action_${destination.id}")
+                    contentDescription = null,
+                    tint = when {
+                        !destination.isComplete -> AmberAccent
+                        destination.enabled -> EmeraldPrimary
+                        else -> TextMuted
+                    },
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = if (destination.kind == DestinationKind.SMS && destination.isComplete) {
+                        "${destination.displayLabel()} · ${destination.phone}"
+                    } else {
+                        destination.displayLabel()
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                HisnSwitch(
+                    checked = destination.enabled,
+                    onCheckedChange = {
+                        onCommand(DestinationCommand.SetEnabled(destination.id, it))
+                    },
+                    modifier = Modifier.testTag("destination_switch_${destination.id}")
+                )
+                IconButton(
+                    onClick = { onCommand(DestinationCommand.Remove(destination.id)) },
+                    modifier = Modifier.testTag("destination_remove_${destination.id}")
                 ) {
-                    Text(
-                        text = if (moneyChatApproved) {
-                            stringResource(R.string.settings_money_chat_revoke)
-                        } else {
-                            stringResource(R.string.settings_money_chat_approve)
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (moneyChatApproved) TextSecondary else EmeraldPrimary
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = stringResource(R.string.action_delete),
+                        tint = CrimsonAlert,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
+            if (destination.kind == DestinationKind.TELEGRAM) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    FlowRow(
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("destination_routing_badge_${destination.id}"),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val notifTag = when {
+                            !destination.acceptNotifications -> null
+                            destination.notificationPackageFilter.isNotEmpty() ->
+                                "${destination.notificationPackageFilter.size}"
+                            else -> "الكل"
+                        }
+                        if (notifTag != null) {
+                            Surface(
+                                color = ObsidianBg,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsActive,
+                                        contentDescription = "إشعارات التطبيقات",
+                                        tint = if (destination.notificationPackageFilter.isNotEmpty()) EmeraldBright else TextSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = notifTag,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        if (destination.acceptSms) {
+                            Surface(
+                                color = ObsidianBg,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Sms,
+                                        contentDescription = "رسائل SMS",
+                                        tint = if (destination.smsSectionFilter.isNotBlank()) EmeraldBright else TextSecondary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = destination.smsSectionFilter.trim().ifBlank { "SMS" },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (moneyChatApproved) {
+                            Surface(
+                                color = EmeraldContainer,
+                                shape = RoundedCornerShape(6.dp),
+                                modifier = Modifier.testTag("destination_money_badge_${destination.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.VerifiedUser,
+                                        contentDescription = stringResource(R.string.settings_money_chat_approved, destination.chatId),
+                                        tint = EmeraldPrimary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Text(
+                                        text = "معتمد",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = EmeraldBright,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { showRoutingDialog = true },
+                            modifier = Modifier.testTag("destination_routing_button_${destination.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Tune,
+                                contentDescription = "إعدادات التوجيه",
+                                tint = EmeraldBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                val command = if (moneyChatApproved) {
+                                    DestinationCommand.RevokeMoneyChat(destination.id)
+                                } else {
+                                    DestinationCommand.ApproveMoneyChat(destination.id)
+                                }
+                                onCommand(command)
+                            },
+                            modifier = Modifier.testTag("destination_money_action_${destination.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (moneyChatApproved) Icons.Filled.VerifiedUser else Icons.Outlined.VerifiedUser,
+                                contentDescription = if (moneyChatApproved) {
+                                    stringResource(R.string.settings_money_chat_revoke)
+                                } else {
+                                    stringResource(R.string.settings_money_chat_approve)
+                                },
+                                tint = if (moneyChatApproved) EmeraldPrimary else TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+                val routingWarning = com.example.core.DestinationHealth.of(destination, emptySet())
+                if (routingWarning != null) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp)
+                            .testTag("destination_warning_${destination.id}"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Warning,
+                            contentDescription = null,
+                            tint = AmberAccent,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = routingWarning.arabic,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = AmberAccent,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
         }
-    }
     }
 }
 

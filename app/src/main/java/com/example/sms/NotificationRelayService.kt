@@ -284,15 +284,19 @@ class NotificationRelayService : NotificationListenerService() {
             val dedupeHash = preHash
             var enqueuedAny = false
             var repeatNotification = false
-            val insertedIds = ArrayList<Long>(matchingTargets.size)
+            val pooledTargets = TelegramDestinationDispatch.collapseByChatPool(matchingTargets)
+            val insertedIds = ArrayList<Long>(pooledTargets.size)
             app.database.withTransaction {
-                for (destination in matchingTargets) {
-                    if (destination.id in mirroredFor) continue
-                    if (dispatchDao.countRecentWithHash(
-                            dedupeHash,
-                            destination.id,
-                            now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS
-                        ) > 0
+                for (destination in pooledTargets) {
+                    val memberIds = TelegramDestinationDispatch.poolMemberIds(destination, config.destinations)
+                    if (memberIds.any { it in mirroredFor }) continue
+                    if (memberIds.any { memberId ->
+                            dispatchDao.countRecentWithHash(
+                                dedupeHash,
+                                memberId,
+                                now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS
+                            ) > 0
+                        }
                     ) {
                         repeatNotification = true
                         continue

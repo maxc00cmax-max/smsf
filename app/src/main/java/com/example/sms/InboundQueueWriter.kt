@@ -151,14 +151,18 @@ object InboundQueueWriter {
             // route, and that mismatch is how one SMS could go out twice.
             val dedupeHash = com.example.data.DispatchIdentity.smsKey(sender, fullBody)
 
-            // One row per matching destination: each bot and the SMS number gets its own state,
-            // retry loop, and routing label in the log.
-            for (destination in matchingTargets) {
-                val recentDupes = dispatchDao.countRecentWithHash(
-                    hash = dedupeHash,
-                    destinationId = destination.id,
-                    sinceMs = nowMs - com.example.data.DispatchIdentity.WINDOW_MS
-                )
+            // Collapse Telegram bots sharing the same chatId into one row per pool so adding 10+
+            // bots for one app/chat rotates load round-robin without ever duplicating the message.
+            val pooledTargets = TelegramDestinationDispatch.collapseByChatPool(matchingTargets)
+            for (destination in pooledTargets) {
+                val memberIds = TelegramDestinationDispatch.poolMemberIds(destination, config.destinations)
+                val recentDupes = memberIds.sumOf { memberId ->
+                    dispatchDao.countRecentWithHash(
+                        hash = dedupeHash,
+                        destinationId = memberId,
+                        sinceMs = nowMs - com.example.data.DispatchIdentity.WINDOW_MS
+                    )
+                }
                 if (recentDupes > 0) continue
 
                 val effectiveMode = destination.smsMatchMode ?: config.matchMode
