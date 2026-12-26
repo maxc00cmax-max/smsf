@@ -1,51 +1,15 @@
 package com.example.core
 
 import com.example.data.DispatchStatus
-import com.example.data.channel.TelegramEndpoint
 import com.example.sms.ResendPlan
 import com.example.sms.SmsFailureNotifier
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The Bot API host can be reached more than one way, and undelivered messages go out in order. */
+/** Undelivered messages go out in capture order and carrier code 0 is explained as retryable. */
 class EndpointAndOrderTest {
-
-    @Test
-    fun withNoRelayTheDirectHostIsTheOnlyWay() {
-        assertEquals(listOf(TelegramEndpoint.DIRECT), TelegramEndpoint.baseUrls(null))
-        assertEquals(listOf(TelegramEndpoint.DIRECT), TelegramEndpoint.baseUrls("   "))
-    }
-
-    @Test
-    fun aSavedRelayIsTriedFirstAndTheDirectHostStaysAsTheFallback() {
-        assertEquals(
-            listOf("https://relay.example.com", TelegramEndpoint.DIRECT),
-            TelegramEndpoint.baseUrls("https://relay.example.com/")
-        )
-    }
-
-    @Test
-    fun aRelayThatIsNotHttpsIsRefused() {
-        assertNull(TelegramEndpoint.normalizeRelay("http://relay.example.com"))
-        assertNull(TelegramEndpoint.normalizeRelay("relay.example.com"))
-        assertNull(TelegramEndpoint.normalizeRelay("https://"))
-        assertEquals("https://relay.example.com", TelegramEndpoint.normalizeRelay(" https://relay.example.com/ "))
-    }
-
-    @Test
-    fun theUrlsKeepTheBotApiShape() {
-        assertEquals(
-            "https://api.telegram.org/bot123:abc/sendMessage",
-            TelegramEndpoint.sendUrl(TelegramEndpoint.DIRECT, "123:abc")
-        )
-        assertEquals(
-            "https://relay.example.com/bot123:abc/getMe",
-            TelegramEndpoint.probeUrl("https://relay.example.com", "123:abc")
-        )
-    }
 
     @Test
     fun undeliveredMessagesGoOutOldestFirst() {

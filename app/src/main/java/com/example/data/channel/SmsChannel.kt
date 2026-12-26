@@ -66,9 +66,12 @@ class SmsChannel(
             if (isSimTest) {
                 content
             } else {
-                // The header carries the marker and the capture number; the type line stays first
-                // inside it, so the shape of the message is unchanged.
-                ForwardedText.append("$typeLine\n$content", item.id, item.createdAtMs, delayed = delayed)
+                val header = if (item.id > 0L) {
+                    ForwardedText.headerLine(item.id, delayed = delayed, typeLine = typeLine)
+                } else {
+                    "${ForwardedText.marker(delayed)} $typeLine"
+                }
+                ForwardedText.append("$header\n$content", item.id, item.createdAtMs, delayed = delayed)
             }
         )
 

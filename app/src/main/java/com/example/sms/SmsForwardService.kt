@@ -91,6 +91,7 @@ class SmsForwardService : Service() {
         FrameworkCallbackGuard.guard { registerSmsInboxObserver() }
         FrameworkCallbackGuard.guard { startRetryMonitorLoop() }
         FrameworkCallbackGuard.guard { startMoneyBotLoop() }
+        runCatching { com.example.core.CrashGuard.consumeRecovery(this) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -434,72 +435,87 @@ class SmsForwardService : Service() {
             while (isActive) {
                 delay(nextDelayMs)
                 val app = applicationContext as? HisnApplication ?: break
-                val repo = app.securityRepository
-                val audit = repo.runSecurityAudit()
-                // A token that lapsed stops forwarding here, even on a phone that is never opened.
-                val expiryMessage = OfflineExpiryEnforcer(
-                    edition = OfflineEditionStore(app.vault),
-                    currentConfig = { repo.getForwardingConfig() },
-                    saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
-                ).enforce()
-                val license = repo.evaluateActiveLicense()
-                val config = repo.getForwardingConfig()
-                val now = System.currentTimeMillis()
-
-                if (expiryMessage != null) {
-                    runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
-                }
-
-                if (license !is LicenseSessionState.ActiveUser ||
-                    audit.hasCriticalThreat ||
-                    !config.isForwardingEnabled
+                var shouldBreak = false
+                com.example.core.FaultGuard.guarded(
+                    this@SmsForwardService,
+                    com.example.core.FaultGuard.Feature.FORWARD_LOOP
                 ) {
-                    if (audit.hasCriticalThreat) {
+                    val repo = app.securityRepository
+                    val audit = repo.runSecurityAudit()
+                    // A token that lapsed stops forwarding here, even on a phone that is never opened.
+                    val expiryMessage = OfflineExpiryEnforcer(
+                        edition = OfflineEditionStore(app.vault),
+                        currentConfig = { repo.getForwardingConfig() },
+                        saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
+                    ).enforce()
+                    val license = repo.evaluateActiveLicense()
+                    val config = repo.getForwardingConfig()
+                    val now = System.currentTimeMillis()
+
+                    if (expiryMessage != null) {
+                        runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
+                    }
+
+                    if (license !is LicenseSessionState.ActiveUser ||
+                        audit.hasCriticalThreat ||
+                        !config.isForwardingEnabled
+                    ) {
+                        if (audit.hasCriticalThreat) {
+                            runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                        }
+                        drainWithWakeLock()
+                        stopSelfCleanly()
+                        shouldBreak = true
+                        return@guarded
+                    }
+
+                    runHeartbeatIfDue(app, repo, license, now)
+                    val decision = LicenseHeartbeatPolicy.decide(
+                        repo.getHeartbeatState(),
+                        now,
+                        repo.isServerHeartbeatRequired()
+                    )
+
+                    // A revoked or expired licence ends the service: the rows are marked failed with
+                    // the reason the shop sees in the log, then the foreground notification goes away.
+                    if (decision == HeartbeatDecision.BLOCK_REVOKED || decision == HeartbeatDecision.BLOCK_EXPIRED) {
+                        drainWithWakeLock()
+                        refreshNotificationAsync()
+                        stopSelfCleanly()
+                        shouldBreak = true
+                        return@guarded
+                    }
+
+                    SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
+                    pruneRetainedBodiesIfDue(config, now)
+                    runInboxCatchUpIfDue(app, config, now)
+                    if (config.notificationForwardingEnabled &&
+                        !NotificationRelayService.isListenerConnected.value &&
+                        PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                    ) {
+                        NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                    }
+                    if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
+                        lastHealthCheckAtMs = now
                         runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
                     }
-                    drainWithWakeLock()
-                    stopSelfCleanly()
-                    break
-                }
 
-                runHeartbeatIfDue(app, repo, license, now)
-                val decision = LicenseHeartbeatPolicy.decide(
-                    repo.getHeartbeatState(),
-                    now,
-                    repo.isServerHeartbeatRequired()
-                )
-
-                // A revoked or expired licence ends the service: the rows are marked failed with
-                // the reason the shop sees in the log, then the foreground notification goes away.
-                if (decision == HeartbeatDecision.BLOCK_REVOKED || decision == HeartbeatDecision.BLOCK_EXPIRED) {
-                    drainWithWakeLock()
+                    // No backend, or one we cannot reach inside the grace window: keep running, keep
+                    // the queue intact, and let the notification say why nothing is going out.
+                    if (!LicenseHeartbeatPolicy.stopsForwarding(decision)) {
+                        drainWithWakeLock()
+                    }
                     refreshNotificationAsync()
-                    stopSelfCleanly()
-                    break
+                    val queued = runCatching { app.database.smsDispatchDao().countQueued() }.getOrDefault(1)
+                    nextDelayMs = nextLoopDelayMs(queued)
                 }
-
-                SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
-                pruneRetainedBodiesIfDue(config, now)
-                runInboxCatchUpIfDue(app, config, now)
-                if (config.notificationForwardingEnabled &&
-                    !NotificationRelayService.isListenerConnected.value &&
-                    PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                if (shouldBreak) break
+                com.example.core.FaultGuard.guarded(
+                    this@SmsForwardService,
+                    com.example.core.FaultGuard.Feature.HEALTH_WATCH
                 ) {
-                    NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                    HealthStateWatch.check(this@SmsForwardService)
                 }
-                if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
-                    lastHealthCheckAtMs = now
-                    runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
-                }
-
-                // No backend, or one we cannot reach inside the grace window: keep running, keep
-                // the queue intact, and let the notification say why nothing is going out.
-                if (!LicenseHeartbeatPolicy.stopsForwarding(decision)) {
-                    drainWithWakeLock()
-                }
-                refreshNotificationAsync()
-                val queued = runCatching { app.database.smsDispatchDao().countQueued() }.getOrDefault(1)
-                nextDelayMs = nextLoopDelayMs(queued)
             }
         }
     }
@@ -574,6 +590,12 @@ class SmsForwardService : Service() {
         runCatching { wakeLock?.acquire(45_000L) }
         try {
             SmsDispatcher(this).drainQueue()
+            com.example.core.FaultGuard.guarded(
+                this,
+                com.example.core.FaultGuard.Feature.HEALTH_WATCH
+            ) {
+                HealthStateWatch.check(this)
+            }
         } finally {
             runCatching {
                 if (wakeLock?.isHeld == true) wakeLock.release()
