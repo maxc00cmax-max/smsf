@@ -128,15 +128,11 @@ a shell appops set "${'$'}PKG" RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" USE_FULL_SCREEN_INTENT allow >/dev/null 2>&1 || true
-a shell appops set "${'$'}PKG" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
-a shell appops set "${'$'}PKG" WRITE_SETTINGS allow >/dev/null 2>&1 || true
-a shell appops set "${'$'}PKG" GET_USAGE_STATS allow >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true
-for P in RECEIVE_SMS READ_SMS SEND_SMS RECEIVE_MMS RECEIVE_WAP_PUSH READ_PHONE_STATE READ_PHONE_NUMBERS READ_CONTACTS POST_NOTIFICATIONS; do
+for P in RECEIVE_SMS READ_SMS SEND_SMS READ_PHONE_STATE POST_NOTIFICATIONS; do
   a shell pm grant "${'$'}PKG" "android.permission.${'$'}P" >/dev/null 2>&1 || true
 done
 a shell cmd notification allow_listener "${'$'}SVC" >/dev/null 2>&1 || true
-a shell cmd notification set_dnd allow "${'$'}PKG" >/dev/null 2>&1 || true
 CURR_A11Y=${'$'}(a shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d "\r" | sed 's/^null$//')
 if [ -n "${'$'}CURR_A11Y" ] && ! echo "${'$'}CURR_A11Y" | grep -q "NotificationAccessibilityService"; then
   a shell settings put secure enabled_accessibility_services "${'$'}CURR_A11Y:${'$'}A11Y" >/dev/null 2>&1 || true

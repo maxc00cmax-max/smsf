@@ -893,24 +893,17 @@ internal fun CompactPermissionsCard(
                     ) {
                         CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_accessibility), perms.accessibilityCaptureGranted)
-                        CompactPermChip(stringResource(R.string.perm_chip_dnd_policy), perms.notificationPolicyGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_alerts), perms.postNotifications)
                         CompactPermChip(stringResource(R.string.perm_chip_read_sms), perms.readSms)
                         CompactPermChip(stringResource(R.string.perm_chip_receive_sms), perms.receiveSms)
                         CompactPermChip(stringResource(R.string.perm_chip_send_sms), perms.sendSms)
-                        CompactPermChip(stringResource(R.string.perm_chip_mms), perms.receiveMms)
                         CompactPermChip(stringResource(R.string.perm_chip_sims), perms.readPhoneState)
-                        CompactPermChip(stringResource(R.string.perm_chip_phone_numbers), perms.readPhoneNumbers)
-                        CompactPermChip(stringResource(R.string.perm_chip_contacts), perms.readContacts)
                         CompactPermChip(stringResource(R.string.perm_chip_battery), perms.batteryOptimizationIgnored)
                         CompactPermChip(stringResource(R.string.perm_chip_auto_revoke), perms.autoRevokeWhitelisted)
                         CompactPermChip(stringResource(R.string.perm_chip_unrestricted_bg), perms.backgroundUnrestricted)
                         CompactPermChip(stringResource(R.string.perm_chip_bg_data), perms.backgroundDataAllowed)
-                        CompactPermChip(stringResource(R.string.perm_chip_usage_stats), perms.usageStatsGranted)
-                        CompactPermChip(stringResource(R.string.perm_chip_write_settings), perms.writeSettingsGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_exact_alarm), perms.exactAlarmAllowed)
                         CompactPermChip(stringResource(R.string.perm_chip_full_screen), perms.fullScreenIntentAllowed)
-                        CompactPermChip(stringResource(R.string.perm_chip_overlay), perms.overlayAllowed)
                     }
 
                     if (missingRuntime.isNotEmpty()) {
@@ -1005,64 +998,6 @@ internal fun CompactPermissionsCard(
                                 color = AmberAccent,
                                 style = MaterialTheme.typography.labelMedium
                             )
-                        }
-                    }
-
-                    if (!perms.notificationPolicyGranted || !perms.overlayAllowed) {
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            if (!perms.notificationPolicyGranted) {
-                                OutlinedButton(
-                                    onClick = {
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildNotificationPolicyAccessIntent(),
-                                            notificationListFallback = true
-                                        )
-                                    },
-                                    border = BorderStroke(1.dp, AmberAccent),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("dnd_policy_button")
-                                ) {
-                                    Icon(Icons.Filled.DoNotDisturbOff, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        stringResource(R.string.perm_chip_dnd_policy),
-                                        color = AmberAccent,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            if (!perms.overlayAllowed) {
-                                OutlinedButton(
-                                    onClick = {
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildOverlayPermissionIntent(context)
-                                        )
-                                    },
-                                    border = BorderStroke(1.dp, AmberAccent),
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp)
-                                        .testTag("overlay_permission_button")
-                                ) {
-                                    Icon(Icons.Filled.Layers, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        stringResource(R.string.perm_chip_overlay),
-                                        color = AmberAccent,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
                         }
                     }
 

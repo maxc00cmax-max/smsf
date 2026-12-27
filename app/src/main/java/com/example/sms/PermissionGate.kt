@@ -12,24 +12,17 @@ import com.example.data.ForwardingConfig
 enum class GateItem {
     NOTIFICATION_ACCESS,
     ACCESSIBILITY_CAPTURE,
-    NOTIFICATION_POLICY,
     RECEIVE_SMS,
     READ_SMS,
     SEND_SMS,
-    RECEIVE_MMS,
     PHONE_STATE,
-    READ_PHONE_NUMBERS,
-    READ_CONTACTS,
     POST_NOTIFICATIONS,
     BATTERY_EXEMPT,
     BACKGROUND_UNRESTRICTED,
     BACKGROUND_DATA,
     AUTO_REVOKE_EXEMPT,
-    USAGE_STATS,
-    WRITE_SETTINGS,
     EXACT_ALARM,
-    FULL_SCREEN_INTENT,
-    SYSTEM_ALERT_WINDOW
+    FULL_SCREEN_INTENT
 }
 
 data class GateRow(
@@ -74,16 +67,7 @@ object PermissionGatePolicy {
                 titleArabic = "المحرك الاحتياطي للإشعارات (Accessibility)",
                 whyArabic = "لاقتناص الإشعارات والتنبيهات المنبثقة حتى إذا أوقف الهاتف قارئ الإشعارات.",
                 granted = permissions.accessibilityCaptureGranted,
-                required = true
-            )
-        )
-        rows.add(
-            GateRow(
-                item = GateItem.NOTIFICATION_POLICY,
-                titleArabic = "سياسة عدم الإزعاج والإشعارات",
-                whyArabic = "لتجاوز وضع عدم الإزعاج وضمان وصول التنبيهات الحساسة.",
-                granted = permissions.notificationPolicyGranted,
-                required = true
+                required = false
             )
         )
         rows.add(
@@ -115,39 +99,10 @@ object PermissionGatePolicy {
         )
         rows.add(
             GateRow(
-                item = GateItem.RECEIVE_MMS,
-                titleArabic = "رسائل الوسائط و Push",
-                whyArabic = "لاعتراض رسائل الدفع والوسائط الواردة عبر الشبكة.",
-                granted = permissions.receiveMms,
-                required = true
-            )
-        )
-        rows.add(
-            GateRow(
                 item = GateItem.PHONE_STATE,
                 titleArabic = "معلومات الشريحة",
                 whyArabic = "لمعرفة الشريحة التي استقبلت أو ستُرسل منها.",
                 granted = permissions.readPhoneState,
-                required = true
-            )
-        )
-        if (sdkInt >= 26) {
-            rows.add(
-                GateRow(
-                    item = GateItem.READ_PHONE_NUMBERS,
-                    titleArabic = "أرقام الشرائح",
-                    whyArabic = "لتحديد أرقام الشرائح بدقة على أندرويد الحديث.",
-                    granted = permissions.readPhoneNumbers,
-                    required = true
-                )
-            )
-        }
-        rows.add(
-            GateRow(
-                item = GateItem.READ_CONTACTS,
-                titleArabic = "جهات الاتصال",
-                whyArabic = "لإظهار اسم المرسل المحفوظ بجانب الرقم.",
-                granted = permissions.readContacts,
                 required = true
             )
         )
@@ -202,24 +157,6 @@ object PermissionGatePolicy {
                 )
             )
         }
-        rows.add(
-            GateRow(
-                item = GateItem.USAGE_STATS,
-                titleArabic = "صلاحية الوصول لسجل الاستخدام",
-                whyArabic = "لمعرفة التطبيقات النشطة ومنع تقييد خدمة الإشعارات أثناء العمل.",
-                granted = permissions.usageStatsGranted,
-                required = true
-            )
-        )
-        rows.add(
-            GateRow(
-                item = GateItem.WRITE_SETTINGS,
-                titleArabic = "صلاحية تعديل إعدادات النظام",
-                whyArabic = "لدعم تنبيه الشاشة والصوت عند التقاط الإشعارات المهمة.",
-                granted = permissions.writeSettingsGranted,
-                required = true
-            )
-        )
         if (sdkInt >= 31) {
             rows.add(
                 GateRow(
@@ -242,15 +179,6 @@ object PermissionGatePolicy {
                 )
             )
         }
-        rows.add(
-            GateRow(
-                item = GateItem.SYSTEM_ALERT_WINDOW,
-                titleArabic = "الظهور فوق التطبيقات",
-                whyArabic = "لمنع النظام من حظر التشغيل الخلفي وإيقاظ الشاشة.",
-                granted = permissions.overlayAllowed,
-                required = true
-            )
-        )
         return rows
     }
 
@@ -309,26 +237,19 @@ object PermissionWizardPolicy {
         GateItem.RECEIVE_SMS,
         GateItem.READ_SMS,
         GateItem.SEND_SMS,
-        GateItem.RECEIVE_MMS,
         GateItem.PHONE_STATE,
-        GateItem.READ_PHONE_NUMBERS,
-        GateItem.READ_CONTACTS,
         GateItem.POST_NOTIFICATIONS
     )
 
     private val settingsOrder = listOf(
         GateItem.NOTIFICATION_ACCESS,
         GateItem.ACCESSIBILITY_CAPTURE,
-        GateItem.NOTIFICATION_POLICY,
         GateItem.BATTERY_EXEMPT,
         GateItem.BACKGROUND_UNRESTRICTED,
         GateItem.BACKGROUND_DATA,
         GateItem.AUTO_REVOKE_EXEMPT,
-        GateItem.USAGE_STATS,
-        GateItem.WRITE_SETTINGS,
         GateItem.EXACT_ALARM,
-        GateItem.FULL_SCREEN_INTENT,
-        GateItem.SYSTEM_ALERT_WINDOW
+        GateItem.FULL_SCREEN_INTENT
     )
 
     fun isRuntime(item: GateItem): Boolean = item in runtimeOrder

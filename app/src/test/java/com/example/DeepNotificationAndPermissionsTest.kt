@@ -5,19 +5,20 @@ import android.app.Notification
 import android.app.Person
 import android.os.Build
 import android.os.Bundle
+import android.content.pm.PackageManager
 import android.os.UserHandle
 import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import com.example.data.ChannelSelection
 import com.example.data.ForwardingConfig
 import com.example.sms.BackgroundImmunityHelper
-import com.example.sms.ContactNameResolver
 import com.example.sms.GateItem
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.NotificationAccessibilityService
 import com.example.sms.NotificationMessageExtractor
 import com.example.sms.NotificationRelayService
 import com.example.sms.PermissionsHelper
+import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsSnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,7 +36,7 @@ import org.robolectric.annotation.Config
 class DeepNotificationAndPermissionsTest {
 
     @Test
-    fun `missingRuntimePermissions requests all 9 SMS, MMS, WAP push, phone, contacts, and notification permissions upfront`() {
+    fun `missingRuntimePermissions requests only the SMS, phone and notification permissions the app uses`() {
         val allMissing = PermissionsSnapshot(
             readSms = false,
             receiveSms = false,
@@ -47,16 +48,9 @@ class DeepNotificationAndPermissionsTest {
             autoRevokeWhitelisted = false,
             backgroundUnrestricted = false,
             backgroundDataAllowed = false,
-            readContacts = false,
-            readPhoneNumbers = false,
-            receiveMms = false,
-            notificationPolicyGranted = false,
             exactAlarmAllowed = false,
             fullScreenIntentAllowed = false,
-            overlayAllowed = false,
-            accessibilityCaptureGranted = false,
-            usageStatsGranted = false,
-            writeSettingsGranted = false
+            accessibilityCaptureGranted = false
         )
         assertEquals(0, allMissing.readinessPercent)
         assertFalse(allMissing.allSystemImmunityGranted)
@@ -73,18 +67,24 @@ class DeepNotificationAndPermissionsTest {
         assertTrue(Manifest.permission.RECEIVE_SMS in missing)
         assertTrue(Manifest.permission.READ_SMS in missing)
         assertTrue(Manifest.permission.SEND_SMS in missing)
-        assertTrue(Manifest.permission.RECEIVE_MMS in missing)
-        assertTrue(Manifest.permission.RECEIVE_WAP_PUSH in missing)
         assertTrue(Manifest.permission.READ_PHONE_STATE in missing)
-        assertTrue(Manifest.permission.READ_PHONE_NUMBERS in missing)
-        assertTrue(Manifest.permission.READ_CONTACTS in missing)
         assertTrue(Manifest.permission.POST_NOTIFICATIONS in missing)
+        assertEquals(
+            setOf(
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.READ_SMS,
+                Manifest.permission.SEND_SMS,
+                Manifest.permission.READ_PHONE_STATE,
+                Manifest.permission.POST_NOTIFICATIONS
+            ),
+            missing
+        )
     }
 
     @Test
-    fun `all 20 special and runtime gate items map to runtime permission or system settings intent`() {
+    fun `all 13 special and runtime gate items map to runtime permission or system settings intent`() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals(20, GateItem.entries.size)
+        assertEquals(13, GateItem.entries.size)
         for (item in GateItem.entries) {
             val runtime = PermissionsHelper.runtimePermissionFor(item)
             val intent = PermissionsHelper.settingsIntentFor(context, item)
@@ -99,20 +99,8 @@ class DeepNotificationAndPermissionsTest {
             PermissionsHelper.settingsIntentFor(context, GateItem.ACCESSIBILITY_CAPTURE)?.action
         )
         assertEquals(
-            Settings.ACTION_USAGE_ACCESS_SETTINGS,
-            PermissionsHelper.settingsIntentFor(context, GateItem.USAGE_STATS)?.action
-        )
-        assertEquals(
-            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-            PermissionsHelper.settingsIntentFor(context, GateItem.WRITE_SETTINGS)?.action
-        )
-        assertEquals(
             Settings.ACTION_ACCESSIBILITY_SETTINGS,
             InstalledAppsHelper.buildAccessibilitySettingsIntent().action
-        )
-        assertEquals(
-            Settings.ACTION_MANAGE_WRITE_SETTINGS,
-            BackgroundImmunityHelper.buildWriteSettingsIntent(context).action
         )
     }
 
@@ -270,9 +258,66 @@ class DeepNotificationAndPermissionsTest {
     }
 
     @Test
-    fun `contact name resolver preserves alphanumeric shortcodes safely`() {
+    fun `no removed permission is declared in the manifest or asked for on any path`() {
         val context = RuntimeEnvironment.getApplication()
-        assertEquals("VF-Cash", ContactNameResolver.formatSenderWithContact(context, "VF-Cash"))
-        assertEquals("BankMisr", ContactNameResolver.formatSenderWithContact(context, "BankMisr"))
+        val removed = listOf(
+            "android.permission.SYSTEM_ALERT_WINDOW",
+            "android.permission.ACCESS_NOTIFICATION_POLICY",
+            "android.permission.EXPAND_STATUS_BAR",
+            "android.permission.READ_CONTACTS",
+            "android.permission.READ_PHONE_NUMBERS",
+            "android.permission.RECEIVE_MMS",
+            "android.permission.RECEIVE_WAP_PUSH",
+            "android.permission.PACKAGE_USAGE_STATS",
+            "android.permission.WRITE_SETTINGS"
+        )
+        val declared = context.packageManager
+            .getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+            .requestedPermissions
+            ?.toList()
+            .orEmpty()
+        for (permission in removed) {
+            assertFalse("$permission is still declared in the merged manifest", permission in declared)
+        }
+
+        // Nothing asks for them at runtime either, on the oldest and the newest supported SDK.
+        val emptyConfig = ForwardingConfig(
+            smsForwardingEnabled = true,
+            notificationForwardingEnabled = true,
+            channelSelection = ChannelSelection.TELEGRAM_ONLY
+        )
+        for (sdkInt in listOf(23, 26, 29, 33, 34)) {
+            val requested = PermissionsHelper.missingRuntimePermissions(emptyConfig, allMissingSnapshot())
+                .toList()
+            for (permission in removed) {
+                assertFalse("$permission is requested at runtime", permission in requested)
+            }
+            val items = PermissionGatePolicy.rows(allMissingSnapshot(), sdkInt).map { it.item }
+            assertEquals(
+                "gate rows must not grow a removed permission on sdk $sdkInt",
+                items.size,
+                items.distinct().size
+            )
+            for (item in items) {
+                val runtime = PermissionsHelper.runtimePermissionFor(item)
+                assertFalse("$item maps back to a removed permission", runtime in removed)
+            }
+        }
     }
+
+    private fun allMissingSnapshot() = PermissionsSnapshot(
+        readSms = false,
+        receiveSms = false,
+        sendSms = false,
+        readPhoneState = false,
+        postNotifications = false,
+        notificationAccessGranted = false,
+        batteryOptimizationIgnored = false,
+        autoRevokeWhitelisted = false,
+        backgroundUnrestricted = false,
+        backgroundDataAllowed = false,
+        exactAlarmAllowed = false,
+        fullScreenIntentAllowed = false,
+        accessibilityCaptureGranted = false
+    )
 }

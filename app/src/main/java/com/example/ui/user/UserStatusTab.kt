@@ -175,12 +175,6 @@ fun LazyListScope.userHeroSection(
                                             context,
                                             InstalledAppsHelper.buildAccessibilitySettingsIntent()
                                         )
-                                    !perms.notificationPolicyGranted ->
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildNotificationPolicyAccessIntent(),
-                                            notificationListFallback = true
-                                        )
                                     !perms.batteryOptimizationIgnored ->
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
@@ -191,21 +185,6 @@ fun LazyListScope.userHeroSection(
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
-                                        )
-                                    !perms.usageStatsGranted ->
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildUsageAccessSettingsIntent(context)
-                                        )
-                                    !perms.writeSettingsGranted ->
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildWriteSettingsIntent(context)
-                                        )
-                                    !perms.overlayAllowed ->
-                                        PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            BackgroundImmunityHelper.buildOverlayPermissionIntent(context)
                                         )
                                     !perms.exactAlarmAllowed ->
                                         PermissionsHelper.openSettingsWithFallback(

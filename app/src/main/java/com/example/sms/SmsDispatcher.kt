@@ -219,12 +219,9 @@ class SmsDispatcher(private val context: Context) {
     ): AttemptOutcome {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-        val displaySender = ContactNameResolver.formatSenderWithContact(context, item.originalSender)
-        val dispatchItem = if (displaySender != item.originalSender) {
-            item.copy(originalSender = displaySender)
-        } else {
-            item
-        }
+        // The forwarded line keeps the number exactly as it arrived: 🟡/🔴 #id | type | source.
+        // No contact-name lookup, so no READ_CONTACTS permission and no rename she did not ask for.
+        val dispatchItem = item
         val result = when (item.channel) {
             DispatchChannelNames.TELEGRAM -> {
                 val poolResult = TelegramDestinationDispatch.sendWithPool(

@@ -30,20 +30,23 @@ class ExampleRobolectricTest {
         )
         assertTrue(partial.allSmsCoreGranted)
         assertFalse(partial.allSystemImmunityGranted)
-        assertEquals(80, partial.readinessPercent)
+        // 9 of the 13 permissions the app still asks for: 9 * 100 / 13 = 69.
+        assertEquals(69, partial.readinessPercent)
 
         val almostFull = partial.copy(
             batteryOptimizationIgnored = true,
             autoRevokeWhitelisted = true
         )
         assertFalse(almostFull.allSystemImmunityGranted)
-        assertEquals(90, almostFull.readinessPercent)
+        // 11 of 13: 11 * 100 / 13 = 84.
+        assertEquals(84, almostFull.readinessPercent)
 
         val full = almostFull.copy(
             backgroundUnrestricted = true,
             backgroundDataAllowed = true
         )
-        assertTrue(full.allSystemImmunityGranted)
+        // The accessibility backup engine is its own opt-in row, not part of the immunity total.
+        assertTrue(full.copy(accessibilityCaptureGranted = false).allSystemImmunityGranted)
         assertEquals(100, full.readinessPercent)
     }
 

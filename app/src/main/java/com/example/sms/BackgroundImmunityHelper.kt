@@ -2,7 +2,6 @@ package com.example.sms
 
 import android.app.ActivityManager
 import android.app.AppOpsManager
-import android.app.usage.UsageStatsManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -64,12 +63,6 @@ object BackgroundImmunityHelper {
         }.getOrDefault(true)
     }
 
-    fun isNotificationPolicyGranted(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return true
-        return runCatching { nm.isNotificationPolicyAccessGranted }.getOrDefault(false)
-    }
-
     fun isExactAlarmAllowed(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         val am = context.getSystemService(Context.ALARM_SERVICE) as? android.app.AlarmManager ?: return true
@@ -80,42 +73,6 @@ object BackgroundImmunityHelper {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? android.app.NotificationManager ?: return true
         return runCatching { nm.canUseFullScreenIntent() }.getOrDefault(false)
-    }
-
-    fun canDrawOverlays(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        return runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
-    }
-
-    fun isUsageStatsGranted(context: Context): Boolean {
-        val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
-        return runCatching {
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-            } else {
-                @Suppress("DEPRECATION")
-                appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
-            }
-            mode == AppOpsManager.MODE_ALLOWED
-        }.getOrDefault(false)
-    }
-
-    fun canWriteSystemSettings(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
-        return runCatching { Settings.System.canWrite(context) }.getOrDefault(false)
-    }
-
-    /** Returns the most recently foregrounded package when Usage Access is granted, or null otherwise. */
-    fun resolveRecentForegroundPackage(context: Context, lookbackMs: Long = 120_000L): String? {
-        if (!isUsageStatsGranted(context)) return null
-        val usm = context.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
-        val now = System.currentTimeMillis()
-        return runCatching {
-            usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - lookbackMs, now)
-                ?.filter { it.lastTimeUsed > 0L && it.packageName != context.packageName }
-                ?.maxByOrNull { it.lastTimeUsed }
-                ?.packageName
-        }.getOrNull()
     }
 
     fun buildBatteryOptimizationRequestIntent(context: Context): Intent {
@@ -149,16 +106,6 @@ object BackgroundImmunityHelper {
         }
     }
 
-    fun buildNotificationPolicyAccessIntent(): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            PermissionsHelper.buildNotificationListenerSettingsIntent()
-        }
-    }
-
     fun buildExactAlarmSettingsIntent(context: Context): Intent {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
@@ -173,37 +120,6 @@ object BackgroundImmunityHelper {
     fun buildFullScreenIntentSettingsIntent(context: Context): Intent {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            PermissionsHelper.buildAppDetailsSettingsIntent(context)
-        }
-    }
-
-    fun buildOverlayPermissionIntent(context: Context): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
-                data = Uri.fromParts("package", context.packageName, null)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-        } else {
-            PermissionsHelper.buildAppDetailsSettingsIntent(context)
-        }
-    }
-
-    fun buildUsageAccessSettingsIntent(context: Context): Intent {
-        return Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                data = Uri.fromParts("package", context.packageName, null)
-            }
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-    }
-
-    fun buildWriteSettingsIntent(context: Context): Intent {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
                 data = Uri.fromParts("package", context.packageName, null)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
