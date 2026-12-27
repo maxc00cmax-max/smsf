@@ -111,7 +111,8 @@ class SmsDispatcher(private val context: Context) {
                 if (sendable.isEmpty()) break
 
                 var madeProgress = false
-                for (item in sendable) {
+                for (idx in sendable.indices) {
+                    val item = sendable[idx]
                     val queueKey = item.destinationId.ifBlank { item.channel }
                     if (queueKey in blockedChannels) continue
                     attemptedThisPass++
@@ -119,7 +120,9 @@ class SmsDispatcher(private val context: Context) {
                     if (outcome == AttemptOutcome.SENT) {
                         processed++
                         madeProgress = true
-                        if (sendable.size > 1 || attemptedThisPass < MAX_PASS_MESSAGES) delay(1500L)
+                        if (idx < sendable.lastIndex) {
+                            delay(if (item.channel == DispatchChannelNames.SMS) SMS_PACING_MS else TELEGRAM_PACING_MS)
+                        }
                     }
                     if (DispatchOrdering.blocksFollowing(outcome)) blockedChannels += queueKey
                     if (attemptedThisPass >= MAX_PASS_MESSAGES) break
@@ -216,26 +219,32 @@ class SmsDispatcher(private val context: Context) {
     ): AttemptOutcome {
         dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+        val displaySender = ContactNameResolver.formatSenderWithContact(context, item.originalSender)
+        val dispatchItem = if (displaySender != item.originalSender) {
+            item.copy(originalSender = displaySender)
+        } else {
+            item
+        }
         val result = when (item.channel) {
             DispatchChannelNames.TELEGRAM -> {
                 val poolResult = TelegramDestinationDispatch.sendWithPool(
-                    row = item,
+                    row = dispatchItem,
                     config = config,
                     pool = BotPoolCoordinator.shared
                 ) { credentials ->
                     TelegramChannel(
                         credentials,
                         TelegramChannel.clientFor(com.example.core.VpnDetector.isActive(context))
-                    ).send(item)
+                    ).send(dispatchItem)
                 }
-                emitImmediateBotStatus(item, poolResult)
+                emitImmediateBotStatus(dispatchItem, poolResult)
                 poolResult.finalResult
             }
             else -> {
                 val recipientStillEnabled = isSimTest ||
                     config.enabledDestinations().any { it.id == item.destinationId && it.phone == item.targetPhone }
                 if (recipientStillEnabled) {
-                    SmsChannel(context, config.includeSenderHeader).send(item)
+                    SmsChannel(context, config.includeSenderHeader).send(dispatchItem)
                 } else {
                     ChannelSendResult.Rejected("destination_unavailable")
                 }
@@ -379,7 +388,8 @@ class SmsDispatcher(private val context: Context) {
                 AppHealthReporter.sendImmediateBotAlert(
                     context = context,
                     text = alertText,
-                    excludeBotToken = attempt.bot.botToken
+                    excludeBotToken = attempt.bot.botToken,
+                    preferredChatId = attempt.bot.chatId
                 )
             }
         }
@@ -400,7 +410,8 @@ class SmsDispatcher(private val context: Context) {
                 runCatching {
                     AppHealthReporter.sendImmediateBotAlert(
                         context = context,
-                        text = BotPoolCoordinator.buildRecoveryAlertText(recovered.displayLabel())
+                        text = BotPoolCoordinator.buildRecoveryAlertText(recovered.displayLabel()),
+                        preferredChatId = recovered.chatId
                     )
                 }
             }
@@ -452,6 +463,8 @@ class SmsDispatcher(private val context: Context) {
         internal const val SENT_CALLBACK_WINDOW_MS = 5L * 60L * 1000L
         private const val DEFER_HORIZON_MS = 24L * 60L * 60L * 1000L
         private const val MAX_PASS_MESSAGES = 100
+        private const val TELEGRAM_PACING_MS = 250L
+        private const val SMS_PACING_MS = 1_200L
 
         /**
          * Books the next rung of the retry ladder, or fails the row when there is none left.

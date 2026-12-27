@@ -1573,7 +1573,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val client = TelegramChannel.clientFor(vpnActive)
                 var testIndex = 0
                 val outcomes = TelegramDestinationDispatch.testBotsDirectly(
-                    TelegramDestinationDispatch.onePerChat(bots)
+                    TelegramDestinationDispatch.selectOnePerChatForTest(bots, nowMs = now)
                 ) { destination, credentials ->
                     val index = testIndex++
                     // No row is written: the queue's numbers are the capture order of real messages,
@@ -1628,16 +1628,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     "${outcome.bot.displayLabel()}: $reasonAr"
                 }
                 when {
+                    outcomes.size == 1 && delivered == 1 && bots.size >= 2 ->
+                        "تم اختبار (${outcomes.first().bot.displayLabel()}) بنجاح — التوزيع نشط على ${bots.size} بوت"
                     outcomes.size == 1 && delivered == 1 ->
                         "تم اختبار (${outcomes.first().bot.displayLabel()}) بنجاح"
                     outcomes.size == 1 ->
                         "فشل اختبار $failedDetails"
                     delivered == outcomes.size ->
-                        "تم إرسال رسالة الاختبار إلى كل البوتات ($delivered/${outcomes.size}) بنجاح"
+                        "تم إرسال رسالة الاختبار إلى كل القنوات ($delivered/${outcomes.size}) بنجاح"
                     delivered > 0 ->
-                        "وصل الاختبار إلى $delivered من ${outcomes.size} بوت — فشل: $failedDetails"
+                        "وصل الاختبار إلى $delivered من ${outcomes.size} قنوات — فشل: $failedDetails"
                     else ->
-                        "فشل اختبار كل البوتات (${outcomes.size}) — $failedDetails"
+                        "فشل اختبار كل القنوات (${outcomes.size}) — $failedDetails"
                 }
             }
             _uiState.update {
@@ -1718,6 +1720,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!command.enabled) failUnsentForDestination(command.id)
                     }
                     if (command.enabled && existing != null && existing.kind == DestinationKind.TELEGRAM) {
+                        com.example.sms.BotPoolCoordinator.shared.resetBot(command.id)
                         val cfg = securityRepo.getForwardingConfig()
                         if (!cfg.channelSelection.usesTelegram) {
                             val nextChannel = if (cfg.isSmsTargetReady) ChannelSelection.BOTH else ChannelSelection.TELEGRAM_ONLY
@@ -1755,7 +1758,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 withContext(Dispatchers.IO) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.remove(command.id)
-                        failUnsentForDestination(command.id)
+                        com.example.sms.BotPoolCoordinator.shared.resetBot(command.id)
+                        failUnsentForDestination(command.id, removedDestination = existing)
                     }
                     if (existing != null && existing.kind == DestinationKind.TELEGRAM) {
                         val legacy = app.telegramCredentials.load()
@@ -1779,6 +1783,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.upsert(command.destination)
                     }
+                    com.example.sms.BotPoolCoordinator.shared.resetBot(command.destination.id)
                     if (command.destination.enabled) {
                         syncConfigForBotRouting(command.destination)
                     }
@@ -1833,6 +1838,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 Triple(persisted, existed, tgCount)
                             }
                             if (result.first) {
+                                com.example.sms.BotPoolCoordinator.shared.resetBot(newDest.id)
                                 syncConfigForBotRouting(newDest)
                             }
                             result
@@ -1899,10 +1905,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .toSet()
     }
 
-    private suspend fun failUnsentForDestination(id: String) {
+    private suspend fun failUnsentForDestination(
+        id: String,
+        removedDestination: DispatchDestination? = null
+    ) {
         val now = System.currentTimeMillis()
         val allDestinations = securityRepo.destinationStore.load()
-        val target = allDestinations.firstOrNull { it.id == id }
+        val target = allDestinations.firstOrNull { it.id == id } ?: removedDestination
         val poolReplacement = if (target != null && target.kind == DestinationKind.TELEGRAM && target.chatId.isNotBlank()) {
             val chatKey = target.chatId.trim()
             allDestinations.firstOrNull {

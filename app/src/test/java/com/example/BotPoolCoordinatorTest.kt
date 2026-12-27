@@ -485,4 +485,120 @@ class BotPoolCoordinatorTest {
         val secondPick = poolAfterRestart.orderedCandidates(bots, "-100555", now).first().id
         assertFalse(firstPick == secondPick)
     }
+
+    @Test
+    fun `single bot alone delivers all messages even after transient test failures`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA))
+
+        repeat(3) { i ->
+            TelegramDestinationDispatch.recordTestOutcome(
+                botA,
+                ChannelSendResult.Rejected("chat_not_found"),
+                now + i * 1_000L
+            )
+        }
+        val delivered = mutableListOf<String>()
+        for (i in 1..4) {
+            val res = TelegramDestinationDispatch.sendWithPool(
+                row(id = i.toLong(), destinationId = botA.id, createdAtMs = now + 5_000L + i),
+                cfg,
+                pool,
+                now + 5_000L + i
+            ) { creds ->
+                delivered += creds.botToken
+                ChannelSendResult.Accepted
+            }
+            assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        }
+        assertEquals(4, delivered.size)
+        assertEquals(setOf(botA.botToken), delivered.toSet())
+    }
+
+    @Test
+    fun `two bots distribute evenly and fail over bidirectionally plus cooling fallback`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cfg = config(listOf(botA, botB))
+        val hits = mutableListOf<String>()
+
+        for (i in 1..6) {
+            val res = TelegramDestinationDispatch.sendWithPool(
+                row(id = i.toLong(), destinationId = botA.id, createdAtMs = now + i),
+                cfg,
+                pool,
+                now + i
+            ) { creds ->
+                hits += creds.botToken
+                ChannelSendResult.Accepted
+            }
+            assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        }
+        assertEquals(3, hits.count { it == botA.botToken })
+        assertEquals(3, hits.count { it == botB.botToken })
+
+        // Force botA into temporary rate-limit cooldown.
+        pool.recordRateLimit(botA.id, 30_000L, now + 100L)
+        // While healthy botB succeeds, cooling botA is not touched.
+        val healthyRes = TelegramDestinationDispatch.sendWithPool(row(20L, botA.id), cfg, pool, now + 5_000L) { creds ->
+            assertEquals(botB.botToken, creds.botToken)
+            ChannelSendResult.Accepted
+        }
+        assertEquals(ChannelSendResult.Accepted, healthyRes.finalResult)
+
+        // When botB suddenly fails, cooling botA acts as fallback and rescues the message.
+        val rescueAttempts = mutableListOf<String>()
+        val rescued = TelegramDestinationDispatch.sendWithPool(row(21L, botA.id), cfg, pool, now + 6_000L) { creds ->
+            rescueAttempts += creds.botToken
+            if (creds.botToken == botB.botToken) ChannelSendResult.CredentialInvalid("token_rejected")
+            else ChannelSendResult.Accepted
+        }
+        assertEquals(ChannelSendResult.Accepted, rescued.finalResult)
+        assertEquals(listOf(botB.botToken, botA.botToken), rescueAttempts)
+        assertEquals(botA.id, rescued.rescuedByBot?.id)
+    }
+
+    @Test
+    fun `dynamic pool scaling from one to two to seven and back to one never starves or fails`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val bots = (1..7).map { i ->
+            DispatchDestination.telegram(botToken = "700$i:tok$i", chatId = "-100321", label = "ب$i")
+        }
+
+        // Start with 1 bot, expand to 2, then 7, then shrink back to 1.
+        for (size in listOf(1, 2, 7, 2, 1)) {
+            val active = bots.take(size)
+            val cfg = config(active)
+            val roundHits = mutableMapOf<String, Int>()
+            repeat(size * 2) { idx ->
+                val res = TelegramDestinationDispatch.sendWithPool(
+                    row(id = (size * 100L + idx), destinationId = active.first().id, createdAtMs = now + idx),
+                    cfg,
+                    pool,
+                    now + idx
+                ) { creds ->
+                    roundHits[creds.botToken] = (roundHits[creds.botToken] ?: 0) + 1
+                    ChannelSendResult.Accepted
+                }
+                assertEquals(ChannelSendResult.Accepted, res.finalResult)
+            }
+            assertEquals(size, roundHits.size)
+            assertTrue(roundHits.values.all { it == 2 })
+        }
+    }
+
+    @Test
+    fun `selectOnePerChatForTest rotates across bots in a single card while keeping one per chat`() {
+        val pool = BotPoolCoordinator()
+        val card1 = listOf(botA, botB)
+        val firstBatch = TelegramDestinationDispatch.selectOnePerChatForTest(card1, pool, now)
+        val secondBatch = TelegramDestinationDispatch.selectOnePerChatForTest(card1, pool, now + 1_000L)
+        assertEquals(1, firstBatch.size)
+        assertEquals(1, secondBatch.size)
+        assertFalse("consecutive test-all clicks must rotate across bots in the card", firstBatch.first().id == secondBatch.first().id)
+
+        val multiCard = listOf(botA, botB, otherChatBot)
+        val perCard = TelegramDestinationDispatch.selectOnePerChatForTest(multiCard, pool, now + 2_000L)
+        assertEquals(2, perCard.size)
+        assertEquals(setOf("-100555", "-100999"), perCard.map { it.chatId.trim() }.toSet())
+    }
 }

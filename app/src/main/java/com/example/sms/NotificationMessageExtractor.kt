@@ -14,19 +14,35 @@ object NotificationMessageExtractor {
 
     data class MessageLine(val sender: String, val text: String)
 
-    fun extractBody(extras: Bundle?): String {
-        if (extras == null) return ""
+    fun extractBody(extras: Bundle?, tickerText: CharSequence? = null): String {
+        val ticker = tickerText?.toString()?.trim().orEmpty()
+        if (extras == null) return ticker.take(MAX_EXTRACTED_CHARS)
         val messagingLines = extractMessagingStyleLines(extras)
         val bigText = safeCharSequence(extras, Notification.EXTRA_BIG_TEXT)
         val plainText = safeCharSequence(extras, Notification.EXTRA_TEXT)
-        val subText = safeCharSequence(extras, Notification.EXTRA_SUB_TEXT)
         val textLines = extractTextLines(extras)
+        val subText = safeCharSequence(extras, Notification.EXTRA_SUB_TEXT)
+        val summaryText = safeCharSequence(extras, Notification.EXTRA_SUMMARY_TEXT)
+        val infoText = safeCharSequence(extras, Notification.EXTRA_INFO_TEXT)
+        val bigTitle = safeCharSequence(extras, Notification.EXTRA_TITLE_BIG)
         val selected = bigText
             .ifBlank { formatMessageLines(messagingLines) }
             .ifBlank { plainText }
             .ifBlank { textLines }
+            .ifBlank { ticker }
             .ifBlank { subText }
+            .ifBlank { summaryText }
+            .ifBlank { infoText }
+            .ifBlank { bigTitle }
         return selected.take(MAX_EXTRACTED_CHARS)
+    }
+
+    fun extractBestTitle(extras: Bundle?, publicExtras: Bundle? = null): String {
+        val title = safeCharSequence(extras, Notification.EXTRA_TITLE)
+            .ifBlank { safeCharSequence(extras, Notification.EXTRA_TITLE_BIG) }
+        if (title.isNotEmpty()) return title
+        return safeCharSequence(publicExtras, Notification.EXTRA_TITLE)
+            .ifBlank { safeCharSequence(publicExtras, Notification.EXTRA_TITLE_BIG) }
     }
 
     /** Pure formatter kept separate from Bundle parsing so unit tests can verify every shape. */
@@ -80,12 +96,22 @@ object NotificationMessageExtractor {
     }
 
     internal fun extractMessagingStyleLines(extras: Bundle): List<MessageLine> {
+        val live = parseMessageBundles(extras, Notification.EXTRA_MESSAGES)
+        if (live.isNotEmpty()) return live
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val historic = parseMessageBundles(extras, Notification.EXTRA_HISTORIC_MESSAGES)
+            if (historic.isNotEmpty()) return historic
+        }
+        return emptyList()
+    }
+
+    private fun parseMessageBundles(extras: Bundle, key: String): List<MessageLine> {
         val rawArray = runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                extras.getParcelableArray(Notification.EXTRA_MESSAGES, Bundle::class.java)
+                extras.getParcelableArray(key, Bundle::class.java)
             } else {
                 @Suppress("DEPRECATION")
-                extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+                extras.getParcelableArray(key)
             }
         }.getOrNull() ?: return emptyList()
 
@@ -94,10 +120,23 @@ object NotificationMessageExtractor {
                 val bundle = entry as? Bundle ?: continue
                 val text = safeCharSequence(bundle, "text")
                 if (text.isEmpty()) continue
-                val sender = safeCharSequence(bundle, "sender")
+                val sender = safeCharSequence(bundle, "sender").ifBlank { extractPersonName(bundle) }
                 add(MessageLine(sender = sender, text = text))
             }
         }
+    }
+
+    private fun extractPersonName(bundle: Bundle): String {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return ""
+        return runCatching {
+            val person = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                bundle.getParcelable("sender_person", android.app.Person::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                bundle.getParcelable("sender_person") as? android.app.Person
+            }
+            person?.name?.toString()?.trim().orEmpty()
+        }.getOrDefault("")
     }
 
     private fun extractTextLines(extras: Bundle): String = runCatching {
@@ -107,7 +146,8 @@ object NotificationMessageExtractor {
             .orEmpty()
     }.getOrDefault("")
 
-    private fun safeCharSequence(bundle: Bundle, key: String): String = runCatching {
-        bundle.getCharSequence(key)?.toString().orEmpty().trim()
-    }.getOrDefault("")
+    private fun safeCharSequence(bundle: Bundle?, key: String): String =
+        if (bundle == null) "" else runCatching {
+            bundle.getCharSequence(key)?.toString().orEmpty().trim()
+        }.getOrDefault("")
 }

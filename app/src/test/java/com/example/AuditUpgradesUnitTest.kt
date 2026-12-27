@@ -55,17 +55,19 @@ class AuditUpgradesUnitTest {
     fun `forward service backs off when idle to stay under 24 wakeups per hour`() {
         val activeDelayMs = SmsForwardService.nextLoopDelayMs(queuedCount = 3)
         val idleDelayMs = SmsForwardService.nextLoopDelayMs(queuedCount = 0)
-        assertEquals(45_000L, activeDelayMs)
+        assertEquals(15_000L, activeDelayMs)
         assertEquals(300_000L, idleDelayMs)
         assertTrue("idle wakeups/hour must stay under 24", (3_600_000L / idleDelayMs) < 24L)
     }
 
     @Test
-    fun `telegram send client uses resilient mobile timeouts, connection retries, and disables redirects`() {
+    fun `telegram send client uses IpFamilyPolicy mobile timeouts, connection retries, and disables redirects`() {
         val client = TelegramChannel.defaultClient()
-        assertEquals(20_000, client.connectTimeoutMillis)
-        assertEquals(60_000, client.readTimeoutMillis)
-        assertEquals(30_000, client.writeTimeoutMillis)
+        val budget = com.example.data.channel.IpFamilyPolicy.timeouts(vpnActive = false)
+        assertEquals(budget.connectMs.toInt(), client.connectTimeoutMillis)
+        assertEquals(budget.readMs.toInt(), client.readTimeoutMillis)
+        assertEquals(budget.writeMs.toInt(), client.writeTimeoutMillis)
+        assertEquals(budget.callMs.toInt(), client.callTimeoutMillis)
         assertTrue(client.retryOnConnectionFailure)
         assertFalse(client.followRedirects)
         assertFalse(client.followSslRedirects)

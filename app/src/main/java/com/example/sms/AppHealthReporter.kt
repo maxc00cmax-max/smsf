@@ -349,6 +349,7 @@ object AppHealthReporter {
         context: Context,
         text: String,
         excludeBotToken: String? = null,
+        preferredChatId: String? = null,
         transport: TelegramBotTransport = TelegramBotHttpTransport()
     ): Boolean = withContext(Dispatchers.IO) {
         val app = context.applicationContext as HisnApplication
@@ -356,8 +357,12 @@ object AppHealthReporter {
             .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
         if (bots.isEmpty()) return@withContext false
         val safeText = BotPoolCoordinator.sanitizeForUser(text)
+        val cleanPreferred = preferredChatId?.trim().orEmpty()
         val ordered = bots.sortedWith(
-            compareBy<DispatchDestination> { if (!excludeBotToken.isNullOrBlank() && it.botToken == excludeBotToken) 1 else 0 }
+            compareBy<DispatchDestination> {
+                if (cleanPreferred.isNotEmpty() && it.chatId.trim() == cleanPreferred) 0 else 1
+            }
+                .thenBy { if (!excludeBotToken.isNullOrBlank() && it.botToken == excludeBotToken) 1 else 0 }
                 .thenBy { if (BotPoolCoordinator.shared.isAvailable(it.id, System.currentTimeMillis())) 0 else 1 }
         )
         for (bot in ordered) {

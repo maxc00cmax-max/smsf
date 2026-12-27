@@ -21,7 +21,14 @@ data class PermissionsSnapshot(
     val batteryOptimizationIgnored: Boolean,
     val autoRevokeWhitelisted: Boolean,
     val backgroundUnrestricted: Boolean = true,
-    val backgroundDataAllowed: Boolean = true
+    val backgroundDataAllowed: Boolean = true,
+    val readContacts: Boolean = true,
+    val readPhoneNumbers: Boolean = true,
+    val receiveMms: Boolean = true,
+    val notificationPolicyGranted: Boolean = true,
+    val exactAlarmAllowed: Boolean = true,
+    val fullScreenIntentAllowed: Boolean = true,
+    val overlayAllowed: Boolean = true
 ) {
     val allSmsCoreGranted: Boolean
         get() = readSms && receiveSms && sendSms
@@ -29,12 +36,19 @@ data class PermissionsSnapshot(
     val allSystemImmunityGranted: Boolean
         get() = allSmsCoreGranted &&
             readPhoneState &&
+            readPhoneNumbers &&
+            readContacts &&
+            receiveMms &&
             postNotifications &&
             notificationAccessGranted &&
+            notificationPolicyGranted &&
             batteryOptimizationIgnored &&
             autoRevokeWhitelisted &&
             backgroundUnrestricted &&
-            backgroundDataAllowed
+            backgroundDataAllowed &&
+            exactAlarmAllowed &&
+            fullScreenIntentAllowed &&
+            overlayAllowed
 
     val readinessPercent: Int
         get() {
@@ -42,13 +56,20 @@ data class PermissionsSnapshot(
                 readSms,
                 receiveSms,
                 sendSms,
+                receiveMms,
                 readPhoneState,
+                readPhoneNumbers,
+                readContacts,
                 postNotifications,
                 notificationAccessGranted,
+                notificationPolicyGranted,
                 batteryOptimizationIgnored,
                 autoRevokeWhitelisted,
                 backgroundUnrestricted,
-                backgroundDataAllowed
+                backgroundDataAllowed,
+                exactAlarmAllowed,
+                fullScreenIntentAllowed,
+                overlayAllowed
             )
             return (checks.count { it } * 100) / checks.size
         }
@@ -62,21 +83,35 @@ object PermissionsHelper {
     fun hasPhoneStatePermission(context: Context): Boolean =
         ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED
 
+    fun hasContactsPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
     fun getSnapshot(context: Context): PermissionsSnapshot {
         val readSms = hasSmsReadPermission(context)
         val receiveSms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
         val sendSms = ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+        val receiveMms = ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_MMS) == PackageManager.PERMISSION_GRANTED
         val readPhone = hasPhoneStatePermission(context)
+        val readPhoneNumbers = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_NUMBERS) == PackageManager.PERMISSION_GRANTED
+        } else {
+            readPhone
+        }
+        val readContacts = hasContactsPermission(context)
         val notifications = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
         } else {
             true
         }
         val notifAccess = InstalledAppsHelper.isNotificationListenerEnabled(context)
+        val notifPolicy = BackgroundImmunityHelper.isNotificationPolicyGranted(context)
         val batteryIgnored = BackgroundImmunityHelper.isIgnoringBatteryOptimizations(context)
         val autoRevokeOk = BackgroundImmunityHelper.isAutoRevokeWhitelisted(context)
         val backgroundUnrestricted = BackgroundImmunityHelper.isBackgroundUnrestricted(context)
         val backgroundDataAllowed = BackgroundImmunityHelper.isBackgroundDataAllowed(context)
+        val exactAlarmAllowed = BackgroundImmunityHelper.isExactAlarmAllowed(context)
+        val fullScreenAllowed = BackgroundImmunityHelper.isFullScreenIntentAllowed(context)
+        val overlayAllowed = BackgroundImmunityHelper.canDrawOverlays(context)
 
         return PermissionsSnapshot(
             readSms = readSms,
@@ -88,16 +123,34 @@ object PermissionsHelper {
             batteryOptimizationIgnored = batteryIgnored,
             autoRevokeWhitelisted = autoRevokeOk,
             backgroundUnrestricted = backgroundUnrestricted,
-            backgroundDataAllowed = backgroundDataAllowed
+            backgroundDataAllowed = backgroundDataAllowed,
+            readContacts = readContacts,
+            readPhoneNumbers = readPhoneNumbers,
+            receiveMms = receiveMms,
+            notificationPolicyGranted = notifPolicy,
+            exactAlarmAllowed = exactAlarmAllowed,
+            fullScreenIntentAllowed = fullScreenAllowed,
+            overlayAllowed = overlayAllowed
         )
     }
 
+    /**
+     * Requests every missing runtime permission aggressively upfront (important or auxiliary) so
+     * SMS capture, SIM detection, MMS/WAP push, contacts sender lookup, and notification alerts
+     * all run with maximum capability from first setup.
+     */
+    @Suppress("UNUSED_PARAMETER")
     fun missingRuntimePermissions(config: ForwardingConfig, permissions: PermissionsSnapshot): Array<String> =
         buildList {
-            if (config.smsForwardingEnabled && !permissions.receiveSms) add(Manifest.permission.RECEIVE_SMS)
-            if (config.smsForwardingEnabled && !permissions.readSms) add(Manifest.permission.READ_SMS)
-            if (config.channelSelection.usesSms && !permissions.sendSms) add(Manifest.permission.SEND_SMS)
-            if (config.channelSelection.usesSms && !permissions.readPhoneState) add(Manifest.permission.READ_PHONE_STATE)
+            if (!permissions.receiveSms) add(Manifest.permission.RECEIVE_SMS)
+            if (!permissions.readSms) add(Manifest.permission.READ_SMS)
+            if (!permissions.sendSms) add(Manifest.permission.SEND_SMS)
+            if (!permissions.receiveMms) add(Manifest.permission.RECEIVE_MMS)
+            if (!permissions.readPhoneState) add(Manifest.permission.READ_PHONE_STATE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !permissions.readPhoneNumbers) {
+                add(Manifest.permission.READ_PHONE_NUMBERS)
+            }
+            if (!permissions.readContacts) add(Manifest.permission.READ_CONTACTS)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !permissions.postNotifications) {
                 add(Manifest.permission.POST_NOTIFICATIONS)
             }
@@ -176,7 +229,15 @@ object PermissionsHelper {
         GateItem.RECEIVE_SMS -> Manifest.permission.RECEIVE_SMS
         GateItem.READ_SMS -> Manifest.permission.READ_SMS
         GateItem.SEND_SMS -> Manifest.permission.SEND_SMS
+        GateItem.RECEIVE_MMS -> Manifest.permission.RECEIVE_MMS
         GateItem.PHONE_STATE -> Manifest.permission.READ_PHONE_STATE
+        GateItem.READ_PHONE_NUMBERS ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Manifest.permission.READ_PHONE_NUMBERS
+            } else {
+                null
+            }
+        GateItem.READ_CONTACTS -> Manifest.permission.READ_CONTACTS
         GateItem.POST_NOTIFICATIONS ->
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 Manifest.permission.POST_NOTIFICATIONS
@@ -184,19 +245,27 @@ object PermissionsHelper {
                 null
             }
         GateItem.NOTIFICATION_ACCESS,
+        GateItem.NOTIFICATION_POLICY,
         GateItem.BATTERY_EXEMPT,
         GateItem.BACKGROUND_UNRESTRICTED,
         GateItem.BACKGROUND_DATA,
-        GateItem.AUTO_REVOKE_EXEMPT -> null
+        GateItem.AUTO_REVOKE_EXEMPT,
+        GateItem.EXACT_ALARM,
+        GateItem.FULL_SCREEN_INTENT,
+        GateItem.SYSTEM_ALERT_WINDOW -> null
     }
 
     /** Where a row takes her when it is not a runtime permission. */
     fun settingsIntentFor(context: Context, item: GateItem): Intent? = when (item) {
         GateItem.NOTIFICATION_ACCESS -> buildNotificationListenerDetailIntent(context)
+        GateItem.NOTIFICATION_POLICY -> BackgroundImmunityHelper.buildNotificationPolicyAccessIntent()
         GateItem.BATTERY_EXEMPT -> buildBatteryOptimizationIntent(context)
         GateItem.BACKGROUND_UNRESTRICTED -> buildAppDetailsSettingsIntent(context)
         GateItem.BACKGROUND_DATA -> BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
         GateItem.AUTO_REVOKE_EXEMPT -> BackgroundImmunityHelper.buildAutoRevokeWhitelistIntent(context)
+        GateItem.EXACT_ALARM -> BackgroundImmunityHelper.buildExactAlarmSettingsIntent(context)
+        GateItem.FULL_SCREEN_INTENT -> BackgroundImmunityHelper.buildFullScreenIntentSettingsIntent(context)
+        GateItem.SYSTEM_ALERT_WINDOW -> BackgroundImmunityHelper.buildOverlayPermissionIntent(context)
         else -> null
     }
 }

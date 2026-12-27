@@ -3,7 +3,9 @@ package com.example.sms
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.PowerManager
 import android.provider.Telephony
+import androidx.room.withTransaction
 import com.example.HisnApplication
 import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
@@ -43,6 +45,9 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         if (grouped.isEmpty()) return
 
         val pendingResult = goAsync()
+        val powerMgr = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = powerMgr?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "hisn:sms_rx_wl")
+        runCatching { wakeLock?.acquire(25_000L) }
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 handleInbound(context, intent, grouped)
@@ -52,6 +57,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 // Keep receiver resilient, and report it on the diagnostics channel.
                 DiagnosticsReporter.report("sms_receiver", t)
             } finally {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 pendingResult.finish()
             }
         }
@@ -66,7 +72,7 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         val securityRepo = app.securityRepository
         val missedDao = app.database.missedInboundDao()
         val now = System.currentTimeMillis()
-        val subIdFromIntent = intent.getIntExtra("subscription", -1)
+        val subIdFromIntent = extractSubscriptionId(intent)
 
         // The configuration decides whether this shop is expecting forwarding at all, so it is read
         // first. If the vault cannot be opened there is nothing to decide from, and a shop whose
@@ -109,21 +115,37 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 subscriptionId = subIdFromIntent,
                 nowMs = now
             )
-            InboundOutcome.FORWARD -> captureFromInbox(context, app, config, now, subIdFromIntent)
+            InboundOutcome.FORWARD -> captureAndDispatch(
+                context = context,
+                app = app,
+                config = config,
+                grouped = grouped,
+                now = now,
+                hintSubId = subIdFromIntent,
+                forwardImmediately = true
+            )
             // Captured and kept, not sent: the queue drains when she switches forwarding on.
-            InboundOutcome.HELD -> captureFromInbox(context, app, config, now, subIdFromIntent)
+            InboundOutcome.HELD -> captureAndDispatch(
+                context = context,
+                app = app,
+                config = config,
+                grouped = grouped,
+                now = now,
+                hintSubId = subIdFromIntent,
+                forwardImmediately = false
+            )
         }
     }
 
-    private suspend fun captureFromInbox(
+    private suspend fun captureAndDispatch(
         context: Context,
         app: HisnApplication,
         config: ForwardingConfig,
+        grouped: Map<String, String>,
         now: Long,
-        hintSubId: Int
+        hintSubId: Int,
+        forwardImmediately: Boolean
     ) {
-        // Some default SMS apps (especially when open in foreground) commit to the provider after
-        // SMS_RECEIVED is delivered. Re-read progressively without writing a second identity.
         val insertedIds = mutableListOf<Long>()
         var written = SmsInboxCatchUp.run(
             context = context,
@@ -134,9 +156,8 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             hintSubId = hintSubId,
             insertedIds = insertedIds
         )
-        for (waitMs in PROVIDER_RECHECK_DELAYS_MS) {
-            if (written > 0) break
-            delay(waitMs)
+        if (written == 0 && insertedIds.isEmpty()) {
+            delay(INBOX_FAST_RECHECK_MS)
             written = SmsInboxCatchUp.run(
                 context = context,
                 securityRepo = app.securityRepository,
@@ -147,17 +168,38 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
                 insertedIds = insertedIds
             )
         }
-        SmsWatchdogJobService.schedule(context)
-        // The screen comes on for a captured message, after it is written and never before.
+        // Strict capture fallback: if the default SMS app or OEM provider delays writing to
+        // content://sms/inbox, has READ_SMS unavailable, just initialized watermark, or carries an
+        // older carrier timestamp, enqueue directly from the broadcast PDUs so ZERO messages drop.
+        if (written == 0 && insertedIds.isEmpty()) {
+            val pduMessages = buildPduMessages(grouped, hintSubId, now)
+            if (pduMessages.isNotEmpty()) {
+                written = app.database.withTransaction {
+                    InboundQueueWriter.write(
+                        config = config,
+                        messages = pduMessages,
+                        subId = hintSubId,
+                        dispatchDao = app.database.smsDispatchDao(),
+                        missedDao = app.database.missedInboundDao(),
+                        nowMs = now,
+                        ledgerDao = app.database.moneyLedgerDao(),
+                        insertedIds = insertedIds
+                    )
+                }
+            }
+        }
+
         if (written > 0) ScreenWake.wake(context)
-        // Send each new row now, in this same flow, one after another. Starting the service is for
-        // staying alive afterwards; it is not a delivery mechanism, and treating it as one is what
-        // made messages arrive in a clump. deliverNow does not queue behind a backlog.
-        SmsForwardService.startOrKick(context)
+        if (!forwardImmediately) return
+
+        // Dispatch freshly captured rows BEFORE kicking the background service so the fast immediate
+        // send doesn't queue behind a competing drain pass lock.
         if (insertedIds.isNotEmpty()) {
             val dispatcher = SmsDispatcher(context)
             for (id in insertedIds) runCatching { dispatcher.sendSingleDispatchNow(id) }
         }
+        SmsWatchdogJobService.schedule(context)
+        SmsForwardService.startOrKick(context)
     }
 
     /**
@@ -199,8 +241,33 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
         }
     }
 
-    private companion object {
-        val PROVIDER_RECHECK_DELAYS_MS = longArrayOf(400L, 600L, 800L, 1_000L, 1_200L)
-        const val MISSED_DEDUPE_WINDOW_MS = 60_000L
+    internal companion object {
+        private const val INBOX_FAST_RECHECK_MS = 250L
+        private const val MISSED_DEDUPE_WINDOW_MS = 60_000L
+
+        internal fun extractSubscriptionId(intent: Intent): Int {
+            val direct = intent.getIntExtra("subscription", -1)
+            if (direct >= 0) return direct
+            val extra = intent.getIntExtra("android.telephony.extra.SUBSCRIPTION_INDEX", -1)
+            if (extra >= 0) return extra
+            return intent.getIntExtra("simId", -1).takeIf { it >= 0 } ?: -1
+        }
+
+        internal fun buildPduMessages(
+            grouped: Map<String, String>,
+            subId: Int,
+            nowMs: Long
+        ): List<InboundQueueWriter.InboundMessage> {
+            var idx = 0
+            return grouped.entries.mapNotNull { (sender, body) ->
+                if (body.isBlank()) null
+                else InboundQueueWriter.InboundMessage(
+                    sender = sender,
+                    body = body,
+                    sourceSubscriptionId = subId,
+                    providerIdentity = "pdu:$nowMs:$subId:${idx++}"
+                )
+            }
+        }
     }
 }

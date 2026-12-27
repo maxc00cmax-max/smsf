@@ -56,15 +56,22 @@ class PermissionGatePolicyTest {
         assertEquals(
             listOf(
                 GateItem.NOTIFICATION_ACCESS,
+                GateItem.NOTIFICATION_POLICY,
                 GateItem.RECEIVE_SMS,
                 GateItem.READ_SMS,
                 GateItem.SEND_SMS,
+                GateItem.RECEIVE_MMS,
                 GateItem.PHONE_STATE,
+                GateItem.READ_PHONE_NUMBERS,
+                GateItem.READ_CONTACTS,
                 GateItem.POST_NOTIFICATIONS,
                 GateItem.BATTERY_EXEMPT,
                 GateItem.BACKGROUND_UNRESTRICTED,
                 GateItem.BACKGROUND_DATA,
-                GateItem.AUTO_REVOKE_EXEMPT
+                GateItem.AUTO_REVOKE_EXEMPT,
+                GateItem.EXACT_ALARM,
+                GateItem.FULL_SCREEN_INTENT,
+                GateItem.SYSTEM_ALERT_WINDOW
             ),
             items
         )
@@ -72,10 +79,16 @@ class PermissionGatePolicyTest {
 
     @Test
     fun theNotificationPermissionIsOnlyAskedForWhereItExists() {
-        val old = PermissionGatePolicy.rows(grantedAll(), sdkInt = 30).map { it.item }
+        val old = PermissionGatePolicy.rows(grantedAll(), sdkInt = 25).map { it.item }
         assertFalse(old.contains(GateItem.POST_NOTIFICATIONS))
-        val modern = PermissionGatePolicy.rows(grantedAll(), sdkInt = 33).map { it.item }
+        assertFalse(old.contains(GateItem.READ_PHONE_NUMBERS))
+        assertFalse(old.contains(GateItem.EXACT_ALARM))
+        assertFalse(old.contains(GateItem.FULL_SCREEN_INTENT))
+        val modern = PermissionGatePolicy.rows(grantedAll(), sdkInt = 34).map { it.item }
         assertTrue(modern.contains(GateItem.POST_NOTIFICATIONS))
+        assertTrue(modern.contains(GateItem.READ_PHONE_NUMBERS))
+        assertTrue(modern.contains(GateItem.EXACT_ALARM))
+        assertTrue(modern.contains(GateItem.FULL_SCREEN_INTENT))
     }
 
     @Test
@@ -120,10 +133,10 @@ class PermissionGatePolicyTest {
     }
 
     @Test
-    fun receivingSmsForTelegramDoesNotRequireOutboundOrNotificationAccess() {
+    fun startupRequestsNotificationAccessEvenBeforeChannelsAreToggledWhileAllowsForwardingStaysPerChannel() {
         val permissions = grantedAll().copy(sendSms = false, readPhoneState = false, notificationAccessGranted = false)
         val config = ForwardingConfig(channelSelection = ChannelSelection.TELEGRAM_ONLY)
-        assertTrue(PermissionGatePolicy.isComplete(PermissionGatePolicy.startupRows(permissions, sdkInt = 34, config)))
+        assertFalse(PermissionGatePolicy.isComplete(PermissionGatePolicy.startupRows(permissions, sdkInt = 34, config)))
         assertTrue(PermissionGatePolicy.allowsForwarding(config, permissions))
         assertFalse(PermissionGatePolicy.allowsForwarding(config, permissions.copy(readSms = false)))
         assertFalse(PermissionGatePolicy.allowsForwarding(config, permissions.copy(receiveSms = false)))
@@ -185,7 +198,14 @@ class PermissionGatePolicyTest {
             PermissionGatePolicy.rows(afterRuntime, sdkInt = 34)
         )
         assertTrue(step2 is com.example.sms.WizardStep.SettingsStep)
-        assertEquals(GateItem.BATTERY_EXEMPT, (step2 as com.example.sms.WizardStep.SettingsStep).row.item)
+        assertEquals(GateItem.NOTIFICATION_ACCESS, (step2 as com.example.sms.WizardStep.SettingsStep).row.item)
+
+        val afterNotifAccess = afterRuntime.copy(notificationAccessGranted = true)
+        val step3 = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(afterNotifAccess, sdkInt = 34)
+        )
+        assertTrue(step3 is com.example.sms.WizardStep.SettingsStep)
+        assertEquals(GateItem.BATTERY_EXEMPT, (step3 as com.example.sms.WizardStep.SettingsStep).row.item)
 
         val onlyNotifLeft = grantedAll().copy(notificationAccessGranted = false)
         val notifFirst = com.example.sms.PermissionWizardPolicy.nextStep(

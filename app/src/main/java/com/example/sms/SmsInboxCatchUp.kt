@@ -84,9 +84,9 @@ object SmsInboxCatchUp {
                 insertedIds = insertedIds
             )
         }
-        date = rows.last().date
-        id = rows.last().id
-        securityRepo.saveInboxPosition(date, id)
+        val nextDate = maxOf(date, rows.maxOf { it.date })
+        val nextId = if (id == Long.MAX_VALUE) rows.maxOf { it.id } else maxOf(id, rows.maxOf { it.id })
+        securityRepo.saveInboxPosition(nextDate, nextId)
         written
     }
 
@@ -175,13 +175,24 @@ object SmsInboxCatchUp {
         } else {
             arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE)
         }
+        val useIdAnchor = id in 1L until Long.MAX_VALUE
+        val selection = if (useIdAnchor) {
+            "(_id > ? OR ${Telephony.Sms.DATE} > ?)"
+        } else {
+            "${Telephony.Sms.DATE} > ?"
+        }
+        val selectionArgs = if (useIdAnchor) {
+            arrayOf(id.toString(), date.toString())
+        } else {
+            arrayOf(date.toString())
+        }
         return runCatching {
             context.contentResolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 projection,
-                "(${Telephony.Sms.DATE} > ? OR (${Telephony.Sms.DATE} = ? AND _id > ?))",
-                arrayOf(date.toString(), date.toString(), id.toString()),
-                "${Telephony.Sms.DATE} ASC, _id ASC"
+                selection,
+                selectionArgs,
+                "_id ASC, ${Telephony.Sms.DATE} ASC"
             )?.use { cursor ->
                 val rows = mutableListOf<InboxRow>()
                 while (rows.size < MAX_ROWS && cursor.moveToNext()) {

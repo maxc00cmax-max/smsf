@@ -26,8 +26,8 @@ interface SmsDispatchDao {
 
     /** The row that has been waiting longest, so a stuck queue can say why and for how long. */
     @Query(
-        "SELECT * FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') " +
-            "ORDER BY createdAtMs ASC, id ASC LIMIT :limit"
+        "SELECT * FROM sms_dispatches WHERE status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED') AND " +
+            TestRows.REAL_ROWS + " ORDER BY createdAtMs ASC, id ASC LIMIT :limit"
     )
     suspend fun oldestQueued(limit: Int): List<SmsDispatchEntity>
 

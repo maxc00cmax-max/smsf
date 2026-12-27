@@ -344,14 +344,15 @@ class SecurityRepository(
         // The notification listener cannot open the vault on every notification, so it reads this
         // plain snapshot instead. Writing it here, in the one place the configuration is saved,
         // keeps the two from drifting apart.
+        val packages = BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load())
         NotificationCapturePolicy.save(
             context = context,
             enabled = config.notificationForwardingEnabled,
-            packages = BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()),
+            packages = packages,
             // Capture everything unless she narrowed it: a source that silently skips apps is the
             // reason a notification never arrived and nothing said why.
             captureAll = config.notificationCaptureAll ||
-                BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()).isEmpty(),
+                (config.notificationForwardingEnabled && packages.isEmpty()),
             captureOngoing = config.notificationCaptureOngoing
         )
         return true
@@ -360,12 +361,14 @@ class SecurityRepository(
     /** Rewrites the plain capture snapshot from the encrypted configuration. Run at startup. */
     fun refreshNotificationCapturePolicy() {
         val config = getForwardingConfig()
+        val packages = BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load())
         NotificationCapturePolicy.save(
-            context,
-            config.notificationForwardingEnabled,
-            BotRoutingPolicy.effectiveAllowedPackages(config, destinationStore.load()),
-            config.notificationCaptureAll,
-            config.notificationCaptureOngoing
+            context = context,
+            enabled = config.notificationForwardingEnabled,
+            packages = packages,
+            captureAll = config.notificationCaptureAll ||
+                (config.notificationForwardingEnabled && packages.isEmpty()),
+            captureOngoing = config.notificationCaptureOngoing
         )
     }
 

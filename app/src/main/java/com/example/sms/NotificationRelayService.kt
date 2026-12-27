@@ -50,6 +50,10 @@ class NotificationRelayService : NotificationListenerService() {
             live = this
             EvidenceLedger.onListenerConnected(applicationContext)
             NotificationDedupeTracker.warm(applicationContext)
+            runCatching {
+                (applicationContext as? HisnApplication)?.securityRepository?.refreshNotificationCapturePolicy()
+            }
+            sweepActiveNotificationsAsync()
         }
     }
 
@@ -59,6 +63,14 @@ class NotificationRelayService : NotificationListenerService() {
         EvidenceLedger.onListenerDisconnected(applicationContext)
         rebindIfNeeded(applicationContext)
         super.onListenerDisconnected()
+    }
+
+    override fun onNotificationRankingUpdate(rankingMap: RankingMap?) {
+        FrameworkCallbackGuard.guard {
+            _isListenerConnected.value = true
+            live = this
+            EvidenceLedger.onListenerCallback(applicationContext)
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -114,13 +126,15 @@ class NotificationRelayService : NotificationListenerService() {
 
         val extras = notification.extras
         val publicExtras = notification.publicVersion?.extras
-        val title = extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim()
-            .ifBlank { publicExtras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty().trim() }
+        val title = NotificationMessageExtractor.extractBestTitle(extras, publicExtras)
         val conversationTitle = extras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty().trim()
             .ifBlank { publicExtras?.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString().orEmpty().trim() }
-        val messagingLines = extras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty()
+        val messagingLines = extras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }
+            ?.ifEmpty { publicExtras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty() }
+            .orEmpty()
         val fallbackBody = if (messagingLines.isEmpty()) {
-            extractBody(extras).ifBlank { extractBody(publicExtras) }
+            NotificationMessageExtractor.extractBody(extras, notification.tickerText)
+                .ifBlank { NotificationMessageExtractor.extractBody(publicExtras, notification.publicVersion?.tickerText) }
         } else ""
         val eventKey = item.key ?: "$pkg:${item.id}:${item.tag.orEmpty()}"
         val whenMs = notification.`when`
@@ -134,36 +148,69 @@ class NotificationRelayService : NotificationListenerService() {
                 return
             }
         } else {
-            NotificationGroupTracker.noteChild(groupKey, now, groupPreviewText)
+            val previewCombined = NotificationMatcher.extractNotificationText(title, groupPreviewText)
+            if (previewCombined.isNotBlank()) {
+                NotificationGroupTracker.noteChild(groupKey, now, groupPreviewText)
+            }
         }
 
         serviceScope.launch {
-            handleCaptured(
-                item = item,
-                eventKey = eventKey,
-                pkg = pkg,
-                title = title,
-                conversationTitle = conversationTitle,
-                fallbackBody = fallbackBody,
-                messagingLines = messagingLines,
-                whenMs = whenMs,
-                postedNowMs = now,
-                groupKey = groupKey,
-                isGroupSummary = isGroupSummary
-            )
+            val insertedIds = captureMutex.withLock {
+                captureToQueueLocked(
+                    item = item,
+                    eventKey = eventKey,
+                    pkg = pkg,
+                    title = title,
+                    conversationTitle = conversationTitle,
+                    fallbackBody = fallbackBody,
+                    messagingLines = messagingLines,
+                    whenMs = whenMs,
+                    postedNowMs = now,
+                    groupKey = groupKey
+                )
+            }
+            if (insertedIds.isNotEmpty()) {
+                dispatchCapturedIds(insertedIds)
+            }
         }
     }
 
-    /** Big text, MessagingStyle messages, plain text, text lines, then sub text. */
+    /** Big text, MessagingStyle messages, plain text, ticker, text lines, then summary/info/sub text. */
     private fun extractBody(extras: android.os.Bundle?): String =
         NotificationMessageExtractor.extractBody(extras)
 
     /**
-     * Everything after the text is in hand, off the listener thread. Every exit records why, so a
-     * notification that did not go out is visible in the app instead of vanishing.
+     * Sweeps currently active (and API 26+ snoozed) notifications from the status bar so alerts
+     * that landed during reboot, reconnect, or Doze are captured once through the dedupe gate.
+     */
+    fun sweepActiveNotificationsAsync(): Boolean {
+        serviceScope.launch {
+            FrameworkCallbackGuard.guard {
+                val active = runCatching { activeNotifications?.toList() }.getOrNull().orEmpty()
+                _activeNotificationCount.value = active.size
+                val snoozed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    runCatching { snoozedNotifications?.toList() }.getOrNull().orEmpty()
+                } else {
+                    emptyList()
+                }
+                val combined = (active + snoozed).distinctBy { it.key ?: "${it.packageName}:${it.id}:${it.tag.orEmpty()}" }
+                if (combined.isEmpty()) return@guard
+                val policy = NotificationCapturePolicy.load(applicationContext)
+                if (!policy.enabled) return@guard
+                for (sbn in orderActiveNotifications(combined)) {
+                    onNotificationPostedSafely(sbn)
+                }
+            }
+        }
+        return true
+    }
+
+    /**
+     * Enqueues a captured notification under [captureMutex] without holding the lock across slow
+     * HTTP network calls, so back-to-back notifications are never delayed or dropped.
      */
     @Suppress("LongMethod")
-    private suspend fun handleCaptured(
+    private suspend fun captureToQueueLocked(
         item: StatusBarNotification,
         eventKey: String,
         pkg: String,
@@ -173,14 +220,13 @@ class NotificationRelayService : NotificationListenerService() {
         messagingLines: List<NotificationMessageExtractor.MessageLine>,
         whenMs: Long,
         postedNowMs: Long,
-        groupKey: String,
-        isGroupSummary: Boolean
-    ) = captureMutex.withLock {
+        groupKey: String
+    ): List<Long> {
         val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
         val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_capture_wl")
-        runCatching { wakeLock?.acquire(20_000L) }
+        runCatching { wakeLock?.acquire(10_000L) }
         try {
-            val app = applicationContext as? HisnApplication ?: return@withLock
+            val app = applicationContext as? HisnApplication ?: return emptyList()
             NotificationDedupeTracker.warm(app, postedNowMs)
 
             // Resolve MessagingStyle delta INSIDE captureMutex so parallel updates cannot race.
@@ -188,7 +234,7 @@ class NotificationRelayService : NotificationListenerService() {
                 val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, postedNowMs)
                 if (deltaLines.isEmpty()) {
                     recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
-                    return@withLock
+                    return emptyList()
                 }
                 NotificationMessageExtractor.formatMessageLines(deltaLines)
             } else {
@@ -197,16 +243,7 @@ class NotificationRelayService : NotificationListenerService() {
             val combined = NotificationMatcher.extractNotificationText(title, body)
             if (combined.isBlank()) {
                 recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
-                return@withLock
-            }
-            // A child that is already inside a summary forwarded moments ago is the same event, not
-            // a new one: some apps post the summary first and the messages after it.
-            if (!isGroupSummary &&
-                NotificationGroupTracker.shouldSkipSummary(groupKey, postedNowMs).not() &&
-                combined.isBlank()
-            ) {
-                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "محتواه موجود في ملخص المجموعة")
-                return@withLock
+                return emptyList()
             }
 
             val preHash = com.example.data.DispatchIdentity.notificationKey(
@@ -216,7 +253,7 @@ class NotificationRelayService : NotificationListenerService() {
             )
             if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, preHash, whenMs, postedNowMs)) {
                 recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
-                return@withLock
+                return emptyList()
             }
 
             val securityRepo = app.securityRepository
@@ -225,13 +262,13 @@ class NotificationRelayService : NotificationListenerService() {
             val license = securityRepo.evaluateActiveLicense()
             if (license !is LicenseSessionState.ActiveUser) {
                 recordDecision(item, pkg, title, CaptureOutcome.LICENSE_INACTIVE, "")
-                return@withLock
+                return emptyList()
             }
 
             val audit = securityRepo.runSecurityAudit()
             if (audit.hasCriticalThreat) {
                 recordDecision(item, pkg, title, CaptureOutcome.SECURITY_BLOCKED, "")
-                return@withLock
+                return emptyList()
             }
 
             val appLabel = appLabel(pkg)
@@ -255,7 +292,7 @@ class NotificationRelayService : NotificationListenerService() {
             }
             if (blocked != null) {
                 recordDecision(item, pkg, title, blocked, "")
-                return@withLock
+                return emptyList()
             }
 
             val targets = InboundQueueWriter.targetsFor(config)
@@ -264,7 +301,7 @@ class NotificationRelayService : NotificationListenerService() {
             }
             if (matchingTargets.isEmpty()) {
                 recordDecision(item, pkg, title, CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name)
-                return@withLock
+                return emptyList()
             }
 
             val now = System.currentTimeMillis()
@@ -332,7 +369,7 @@ class NotificationRelayService : NotificationListenerService() {
                     CaptureOutcome.DUPLICATE_RECENT
                 }
                 recordDecision(item, pkg, title, reason, "")
-                return@withLock
+                return emptyList()
             }
 
             NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now, app)
@@ -355,14 +392,7 @@ class NotificationRelayService : NotificationListenerService() {
             // the capture is queued, never before: a screen lighting up for something that was then
             // dropped would be a lie.
             ScreenWake.wake(applicationContext)
-            // The first attempt happens here, in the same flow that captured the notification, one
-            // row after another. The queue is the safety net for a retry, never the delivery path:
-            // waiting for a service start or an alarm is what turned a day of messages into a burst.
-            SmsForwardService.startOrKick(applicationContext)
-            if (insertedIds.isNotEmpty()) {
-                val dispatcher = SmsDispatcher(applicationContext)
-                for (id in insertedIds) runCatching { dispatcher.sendSingleDispatchNow(id) }
-            }
+            return insertedIds
         } catch (ce: CancellationException) {
             throw ce
         } catch (t: Throwable) {
@@ -373,6 +403,25 @@ class NotificationRelayService : NotificationListenerService() {
                 CaptureOutcome.CAPTURE_ERROR,
                 t.javaClass.simpleName.ifBlank { "error" }
             )
+            return emptyList()
+        } finally {
+            runCatching {
+                if (wakeLock?.isHeld == true) wakeLock.release()
+            }
+        }
+    }
+
+    private suspend fun dispatchCapturedIds(insertedIds: List<Long>) {
+        val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+        val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_dispatch_wl")
+        runCatching { wakeLock?.acquire(25_000L) }
+        try {
+            val dispatcher = SmsDispatcher(applicationContext)
+            for (id in insertedIds) {
+                runCatching { dispatcher.sendSingleDispatchNow(id) }
+            }
+            SmsWatchdogJobService.schedule(applicationContext)
+            SmsForwardService.startOrKick(applicationContext)
         } finally {
             runCatching {
                 if (wakeLock?.isHeld == true) wakeLock.release()
@@ -493,8 +542,22 @@ class NotificationRelayService : NotificationListenerService() {
         private val _isListenerConnected = MutableStateFlow(false)
         val isListenerConnected: StateFlow<Boolean> = _isListenerConnected.asStateFlow()
 
+        private val _activeNotificationCount = MutableStateFlow(0)
+        val activeNotificationCount: StateFlow<Int> = _activeNotificationCount.asStateFlow()
+
         private val _recentPreviews = MutableStateFlow<List<CapturedNotificationPreview>>(emptyList())
         val recentPreviews: StateFlow<List<CapturedNotificationPreview>> = _recentPreviews.asStateFlow()
+
+        /** Processes non-summary children first, oldest to newest, then group summaries. */
+        internal fun orderActiveNotifications(items: List<StatusBarNotification>): List<StatusBarNotification> =
+            items.sortedWith(
+                compareBy<StatusBarNotification>(
+                    { ((it.notification?.flags ?: 0) and Notification.FLAG_GROUP_SUMMARY) != 0 },
+                    { it.postTime }
+                )
+            )
+
+        fun sweepIfConnected(): Boolean = live?.sweepActiveNotificationsAsync() ?: false
 
         fun rebindIfNeeded(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

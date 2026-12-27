@@ -113,7 +113,7 @@ fun PermissionsGateScreen(
                 context = context,
                 primary = intent,
                 batteryFallback = row.item == GateItem.BATTERY_EXEMPT,
-                notificationListFallback = row.item == GateItem.NOTIFICATION_ACCESS
+                notificationListFallback = row.item == GateItem.NOTIFICATION_ACCESS || row.item == GateItem.NOTIFICATION_POLICY
             )
         }
     }

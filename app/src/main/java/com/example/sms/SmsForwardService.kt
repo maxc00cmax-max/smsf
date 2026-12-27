@@ -121,10 +121,13 @@ class SmsForwardService : Service() {
                 if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && config.isForwardingEnabled) {
                     registerSmsInboxObserver()
                     if (config.notificationForwardingEnabled &&
-                        !NotificationRelayService.isListenerConnected.value &&
                         PermissionsHelper.getSnapshot(app).notificationAccessGranted
                     ) {
-                        NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                        if (NotificationRelayService.isListenerConnected.value) {
+                            NotificationRelayService.sweepIfConnected()
+                        } else {
+                            NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                        }
                     }
                     runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
                     refreshNotificationAsync()
@@ -490,10 +493,13 @@ class SmsForwardService : Service() {
                     pruneRetainedBodiesIfDue(config, now)
                     runInboxCatchUpIfDue(app, config, now)
                     if (config.notificationForwardingEnabled &&
-                        !NotificationRelayService.isListenerConnected.value &&
                         PermissionsHelper.getSnapshot(app).notificationAccessGranted
                     ) {
-                        NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                        if (NotificationRelayService.isListenerConnected.value) {
+                            NotificationRelayService.sweepIfConnected()
+                        } else {
+                            NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                        }
                     }
                     if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
                         lastHealthCheckAtMs = now
@@ -700,16 +706,16 @@ class SmsForwardService : Service() {
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
         private const val NOTIFICATION_ID = 4401
-        private const val LOOP_INTERVAL_MS = 45_000L
+        private const val LOOP_INTERVAL_MS = 15_000L
         private const val IDLE_LOOP_INTERVAL_MS = 5L * 60L * 1000L
-        private const val NETWORK_SETTLE_DELAY_MS = 1_200L
-        private const val SMS_OBSERVER_DEBOUNCE_MS = 350L
+        private const val NETWORK_SETTLE_DELAY_MS = 800L
+        private const val SMS_OBSERVER_DEBOUNCE_MS = 150L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
         private const val INBOX_CATCH_UP_INTERVAL_MS = 5L * 60L * 1000L
         private const val HEALTH_CHECK_INTERVAL_MS = 60_000L
         private const val MONEY_BOT_SYNC_MS = 30_000L
 
-        /** Backs off to 5 minutes when the queue is empty (< 24 wakeups/hour) and runs at 45s when active. */
+        /** Backs off to 5 minutes when the queue is empty (< 24 wakeups/hour) and runs at 15s when active. */
         internal fun nextLoopDelayMs(queuedCount: Int): Long =
             if (queuedCount > 0) LOOP_INTERVAL_MS else IDLE_LOOP_INTERVAL_MS
 

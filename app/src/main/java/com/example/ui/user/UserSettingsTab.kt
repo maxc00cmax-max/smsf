@@ -31,23 +31,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.BatteryChargingFull
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DoNotDisturbOff
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.NetworkCheck
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PhoneAndroid
+import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sms
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Warning
@@ -102,11 +107,13 @@ import com.example.data.NotificationFormatMode
 import com.example.data.NotificationRuleDraft
 import com.example.data.SectionMatchMode
 import com.example.data.TelegramConnectRoute
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.DiagnosticAction
 import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
+import com.example.sms.NotificationRelayService
 import com.example.sms.PermissionsHelper
 import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SettingsChangeDiagnostic
@@ -736,7 +743,9 @@ internal fun CompactDestinationsCard(
                 Text(stringResource(R.string.settings_add_bot_action), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
             }
 
-            val enabledTelegramCount = destinations.count { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+            val enabledTelegram = destinations.filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+            val enabledTelegramCount = enabledTelegram.size
+            val distinctChatCount = enabledTelegram.map { it.chatId.trim().ifBlank { it.id } }.distinct().size
             if (onTestTelegram != null && enabledTelegramCount > 0) {
                 OutlinedButton(
                     onClick = onTestTelegram,
@@ -760,12 +769,11 @@ internal fun CompactDestinationsCard(
                     }
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (state.isTestingTelegram) {
-                            stringResource(R.string.settings_testing_channel)
-                        } else if (enabledTelegramCount >= 2) {
-                            "اختبار كل البوتات ($enabledTelegramCount)"
-                        } else {
-                            stringResource(R.string.settings_test_channel)
+                        text = when {
+                            state.isTestingTelegram -> stringResource(R.string.settings_testing_channel)
+                            distinctChatCount >= 2 -> "اختبار كل القنوات ($distinctChatCount)"
+                            enabledTelegramCount >= 2 -> "اختبار مجموعة التوزيع ($enabledTelegramCount بوت)"
+                            else -> stringResource(R.string.settings_test_channel)
                         },
                         color = EmeraldBright,
                         style = MaterialTheme.typography.labelLarge
@@ -877,21 +885,29 @@ internal fun CompactPermissionsCard(
             )
 
             AnimatedVisibility(visible = expanded) {
+                val activeNotifs by NotificationRelayService.activeNotificationCount.collectAsStateWithLifecycle()
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
+                        CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_dnd_policy), perms.notificationPolicyGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_alerts), perms.postNotifications)
                         CompactPermChip(stringResource(R.string.perm_chip_read_sms), perms.readSms)
                         CompactPermChip(stringResource(R.string.perm_chip_receive_sms), perms.receiveSms)
                         CompactPermChip(stringResource(R.string.perm_chip_send_sms), perms.sendSms)
+                        CompactPermChip(stringResource(R.string.perm_chip_mms), perms.receiveMms)
                         CompactPermChip(stringResource(R.string.perm_chip_sims), perms.readPhoneState)
-                        CompactPermChip(stringResource(R.string.perm_chip_alerts), perms.postNotifications)
-                        CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_phone_numbers), perms.readPhoneNumbers)
+                        CompactPermChip(stringResource(R.string.perm_chip_contacts), perms.readContacts)
                         CompactPermChip(stringResource(R.string.perm_chip_battery), perms.batteryOptimizationIgnored)
                         CompactPermChip(stringResource(R.string.perm_chip_auto_revoke), perms.autoRevokeWhitelisted)
                         CompactPermChip(stringResource(R.string.perm_chip_unrestricted_bg), perms.backgroundUnrestricted)
                         CompactPermChip(stringResource(R.string.perm_chip_bg_data), perms.backgroundDataAllowed)
+                        CompactPermChip(stringResource(R.string.perm_chip_exact_alarm), perms.exactAlarmAllowed)
+                        CompactPermChip(stringResource(R.string.perm_chip_full_screen), perms.fullScreenIntentAllowed)
+                        CompactPermChip(stringResource(R.string.perm_chip_overlay), perms.overlayAllowed)
                     }
 
                     if (missingRuntime.isNotEmpty()) {
@@ -905,11 +921,16 @@ internal fun CompactPermissionsCard(
                                 .heightIn(min = 48.dp)
                                 .testTag("request_all_permissions_button")
                         ) {
-                            Text(stringResource(R.string.settings_grant_phone_permissions), style = MaterialTheme.typography.labelLarge)
+                            Icon(Icons.Filled.Security, null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                stringResource(R.string.settings_grant_phone_permissions, missingRuntime.size),
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
 
-                    if (config.notificationForwardingEnabled && !perms.notificationAccessGranted) {
+                    if (!perms.notificationAccessGranted) {
                         OutlinedButton(
                             onClick = {
                                 PermissionsHelper.openSettingsWithFallback(
@@ -936,6 +957,140 @@ internal fun CompactPermissionsCard(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { NotificationRelayService.sweepIfConnected() },
+                            border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("sweep_active_notifications_button")
+                        ) {
+                            Icon(Icons.Filled.Sync, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                stringResource(R.string.settings_sweep_active_notifs, activeNotifs),
+                                color = EmeraldBright,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    if (!perms.notificationPolicyGranted || !perms.overlayAllowed) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!perms.notificationPolicyGranted) {
+                                OutlinedButton(
+                                    onClick = {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildNotificationPolicyAccessIntent(),
+                                            notificationListFallback = true
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("dnd_policy_button")
+                                ) {
+                                    Icon(Icons.Filled.DoNotDisturbOff, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        stringResource(R.string.perm_chip_dnd_policy),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!perms.overlayAllowed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildOverlayPermissionIntent(context)
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("overlay_permission_button")
+                                ) {
+                                    Icon(Icons.Filled.Layers, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        stringResource(R.string.perm_chip_overlay),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!perms.exactAlarmAllowed || !perms.fullScreenIntentAllowed) {
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (!perms.exactAlarmAllowed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildExactAlarmSettingsIntent(context)
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("exact_alarm_button")
+                                ) {
+                                    Icon(Icons.Filled.Alarm, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        stringResource(R.string.perm_chip_exact_alarm),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (!perms.fullScreenIntentAllowed) {
+                                OutlinedButton(
+                                    onClick = {
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildFullScreenIntentSettingsIntent(context)
+                                        )
+                                    },
+                                    border = BorderStroke(1.dp, AmberAccent),
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("full_screen_intent_button")
+                                ) {
+                                    Icon(Icons.Filled.ScreenLockPortrait, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        stringResource(R.string.perm_chip_full_screen),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -2216,9 +2371,10 @@ internal fun CompactTelegramChannelCard(
             }
 
             if (cfg.channelSelection.usesTelegram) {
+                val distinctChats = enabledBots.map { it.chatId.trim().ifBlank { it.id } }.distinct().size
                 val statusText = when {
                     enabledBots.size >= 2 ->
-                        "متصل — ${enabledBots.size} بوت نشط (التوزيع والاختبار للجميع)"
+                        "متصل — ${enabledBots.size} بوت نشط (توزيع تلقائي وتحويل فوري)"
                     enabledBots.size == 1 ->
                         stringResource(R.string.settings_telegram_connected, enabledBots.first().displayLabel())
                     allTelegramBots.isNotEmpty() ->
@@ -2253,12 +2409,11 @@ internal fun CompactTelegramChannelCard(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(
-                            text = if (state.isTestingTelegram) {
-                                stringResource(R.string.settings_testing_channel)
-                            } else if (enabledBots.size >= 2) {
-                                "اختبار كل البوتات (${enabledBots.size})"
-                            } else {
-                                stringResource(R.string.settings_test_channel)
+                            text = when {
+                                state.isTestingTelegram -> stringResource(R.string.settings_testing_channel)
+                                distinctChats >= 2 -> "اختبار كل القنوات ($distinctChats)"
+                                enabledBots.size >= 2 -> "اختبار مجموعة التوزيع (${enabledBots.size} بوت)"
+                                else -> stringResource(R.string.settings_test_channel)
                             },
                             color = EmeraldBright,
                             style = MaterialTheme.typography.labelLarge

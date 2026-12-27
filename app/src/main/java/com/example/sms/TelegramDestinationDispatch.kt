@@ -208,7 +208,31 @@ internal object TelegramDestinationDispatch {
      * test line in that conversation once per bot.
      */
     fun onePerChat(bots: List<DispatchDestination>): List<DispatchDestination> =
-        bots.distinctBy { it.telegramCredentials()?.chatId ?: it.id }
+        bots.distinctBy { it.telegramCredentials()?.chatId?.trim() ?: it.id }
+
+    /**
+     * Picks one bot per chat for "test all", rotating fairly across healthy bots sharing a card
+     * so 1 bot, 2 bots, or 7 bots all get exercised across repeated tests while still sending only
+     * one test message per chat conversation.
+     */
+    fun selectOnePerChatForTest(
+        bots: List<DispatchDestination>,
+        pool: BotPoolCoordinator = BotPoolCoordinator.shared,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<DispatchDestination> {
+        if (bots.size <= 1) return bots
+        return bots
+            .groupBy { it.telegramCredentials()?.chatId?.trim().orEmpty().ifBlank { it.id } }
+            .values
+            .map { chatBots ->
+                if (chatBots.size <= 1) {
+                    chatBots.first()
+                } else {
+                    val chatKey = chatBots.first().chatId.trim().ifBlank { chatBots.first().id }
+                    pool.orderedCandidates(chatBots, chatKey, nowMs).first()
+                }
+            }
+    }
 
     /** The raw reason behind a failed send, for logging and for the sentence she reads. */
     fun reasonOf(result: ChannelSendResult): String = when (result) {

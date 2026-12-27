@@ -72,10 +72,11 @@ class BotPoolCoordinator {
 
     /**
      * Orders candidate bots sharing the same [chatId] in circular round-robin sequence, putting
-     * currently healthy bots first. Healthy bots are filtered BEFORE applying the modulo so
-     * disabling or cooling down some bots never double-loads one remaining bot. If every bot is
-     * temporarily cooling down, the one closest to expiry is tried first. Permanently disabled
-     * bots are kept last only when no healthy or cooling bot exists.
+     * currently healthy bots first and any temporarily cooling bots after them as a last-resort
+     * failover fallback if every healthy bot fails. Healthy bots are filtered BEFORE applying the
+     * modulo so disabling or cooling down some bots never double-loads one remaining bot. If every
+     * bot is temporarily cooling down, the one closest to expiry is tried first. Permanently
+     * disabled bots are tried last only when no healthy or cooling bot exists.
      */
     fun orderedCandidates(
         candidates: List<DispatchDestination>,
@@ -86,14 +87,15 @@ class BotPoolCoordinator {
         val chatKey = chatId.trim()
         val stable = candidates.sortedBy { it.id }
         val healthyPool = stable.filter { isAvailable(it.id, nowMs) }
-        if (healthyPool.isNotEmpty()) {
-            val start = nextRoundRobinIndex(chatKey, healthyPool.size)
-            return List(healthyPool.size) { offset -> healthyPool[(start + offset) % healthyPool.size] }
-        }
         val cooling = stable.filter {
             val h = healthByBotId[it.id]
             h != null && !h.permanentlyDisabled && nowMs < h.openUntilMs
         }.sortedBy { healthByBotId[it.id]?.openUntilMs ?: Long.MAX_VALUE }
+        if (healthyPool.isNotEmpty()) {
+            val start = nextRoundRobinIndex(chatKey, healthyPool.size)
+            val orderedHealthy = List(healthyPool.size) { offset -> healthyPool[(start + offset) % healthyPool.size] }
+            return if (cooling.isEmpty()) orderedHealthy else orderedHealthy + cooling
+        }
         if (cooling.isNotEmpty()) return cooling
         val start = nextRoundRobinIndex(chatKey, stable.size)
         return List(stable.size) { offset -> stable[(start + offset) % stable.size] }

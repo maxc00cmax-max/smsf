@@ -163,6 +163,18 @@ fun LazyListScope.userHeroSection(
                             onClick = {
                                 val perms = state.permissions
                                 when {
+                                    !perms.notificationAccessGranted ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                                            notificationListFallback = true
+                                        )
+                                    !perms.notificationPolicyGranted ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildNotificationPolicyAccessIntent(),
+                                            notificationListFallback = true
+                                        )
                                     !perms.batteryOptimizationIgnored ->
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
@@ -173,6 +185,21 @@ fun LazyListScope.userHeroSection(
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        )
+                                    !perms.overlayAllowed ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildOverlayPermissionIntent(context)
+                                        )
+                                    !perms.exactAlarmAllowed ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildExactAlarmSettingsIntent(context)
+                                        )
+                                    !perms.fullScreenIntentAllowed ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildFullScreenIntentSettingsIntent(context)
                                         )
                                     else ->
                                         PermissionsHelper.openSettingsWithFallback(

@@ -11,15 +11,22 @@ import com.example.data.ForwardingConfig
  */
 enum class GateItem {
     NOTIFICATION_ACCESS,
+    NOTIFICATION_POLICY,
     RECEIVE_SMS,
     READ_SMS,
     SEND_SMS,
+    RECEIVE_MMS,
     PHONE_STATE,
+    READ_PHONE_NUMBERS,
+    READ_CONTACTS,
     POST_NOTIFICATIONS,
     BATTERY_EXEMPT,
     BACKGROUND_UNRESTRICTED,
     BACKGROUND_DATA,
-    AUTO_REVOKE_EXEMPT
+    AUTO_REVOKE_EXEMPT,
+    EXACT_ALARM,
+    FULL_SCREEN_INTENT,
+    SYSTEM_ALERT_WINDOW
 }
 
 data class GateRow(
@@ -35,22 +42,12 @@ data class GateRow(
 object PermissionGatePolicy {
 
     /**
-     * @param sdkInt the phone's API level, so POST_NOTIFICATIONS only appears where it exists. On
-     * older phones the permission does not exist and asking for it would be a lie.
+     * Startup gate proactively asks for deep notification access, DND policy, runtime SMS/SIM/contacts,
+     * and anti-sleep/wake permissions upfront (with a skip option on the screen if any extra is optional).
      */
-    /** The first screen leaves optional source and outbound permissions to their settings. */
+    @Suppress("UNUSED_PARAMETER")
     fun startupRows(permissions: PermissionsSnapshot, sdkInt: Int, config: ForwardingConfig): List<GateRow> =
-        rows(permissions, sdkInt).filter { row ->
-            when (row.item) {
-                GateItem.READ_SMS, GateItem.RECEIVE_SMS -> config.smsForwardingEnabled
-                GateItem.NOTIFICATION_ACCESS, GateItem.SEND_SMS, GateItem.PHONE_STATE -> false
-                GateItem.POST_NOTIFICATIONS,
-                GateItem.BATTERY_EXEMPT,
-                GateItem.BACKGROUND_UNRESTRICTED,
-                GateItem.BACKGROUND_DATA,
-                GateItem.AUTO_REVOKE_EXEMPT -> true
-            }
-        }
+        rows(permissions, sdkInt)
 
     fun allowsForwarding(config: ForwardingConfig, permissions: PermissionsSnapshot): Boolean =
         (!config.smsForwardingEnabled || (permissions.readSms && permissions.receiveSms)) &&
@@ -58,13 +55,22 @@ object PermissionGatePolicy {
             (!config.needsSmsSendPermission || (permissions.sendSms && permissions.readPhoneState))
 
     fun rows(permissions: PermissionsSnapshot, sdkInt: Int): List<GateRow> {
-        val rows = ArrayList<GateRow>(7)
+        val rows = ArrayList<GateRow>(17)
         rows.add(
             GateRow(
                 item = GateItem.NOTIFICATION_ACCESS,
                 titleArabic = "الوصول إلى الإشعارات",
-                whyArabic = "بدونها لا يقرأ التطبيق إشعارات التطبيقات الأخرى.",
+                whyArabic = "لقراءة إشعارات كل التطبيقات وسحب النشطة منها فوراً.",
                 granted = permissions.notificationAccessGranted,
+                required = true
+            )
+        )
+        rows.add(
+            GateRow(
+                item = GateItem.NOTIFICATION_POLICY,
+                titleArabic = "سياسة عدم الإزعاج والإشعارات",
+                whyArabic = "لتجاوز وضع عدم الإزعاج وضمان وصول التنبيهات الحساسة.",
+                granted = permissions.notificationPolicyGranted,
                 required = true
             )
         )
@@ -97,10 +103,39 @@ object PermissionGatePolicy {
         )
         rows.add(
             GateRow(
+                item = GateItem.RECEIVE_MMS,
+                titleArabic = "رسائل الوسائط و Push",
+                whyArabic = "لاعتراض رسائل الدفع والوسائط الواردة عبر الشبكة.",
+                granted = permissions.receiveMms,
+                required = true
+            )
+        )
+        rows.add(
+            GateRow(
                 item = GateItem.PHONE_STATE,
                 titleArabic = "معلومات الشريحة",
-                whyArabic = "لمعرفة الشريحة التي ستُرسل منها الرسائل.",
+                whyArabic = "لمعرفة الشريحة التي استقبلت أو ستُرسل منها.",
                 granted = permissions.readPhoneState,
+                required = true
+            )
+        )
+        if (sdkInt >= 26) {
+            rows.add(
+                GateRow(
+                    item = GateItem.READ_PHONE_NUMBERS,
+                    titleArabic = "أرقام الشرائح",
+                    whyArabic = "لتحديد أرقام الشرائح بدقة على أندرويد الحديث.",
+                    granted = permissions.readPhoneNumbers,
+                    required = true
+                )
+            )
+        }
+        rows.add(
+            GateRow(
+                item = GateItem.READ_CONTACTS,
+                titleArabic = "جهات الاتصال",
+                whyArabic = "لإظهار اسم المرسل المحفوظ بجانب الرقم.",
+                granted = permissions.readContacts,
                 required = true
             )
         )
@@ -109,7 +144,7 @@ object PermissionGatePolicy {
                 GateRow(
                     item = GateItem.POST_NOTIFICATIONS,
                     titleArabic = "إشعارات التطبيق",
-                    whyArabic = "ليظهر إشعار الخدمة التي تعمل في الخلفية.",
+                    whyArabic = "ليظهر إشعار الخدمة المستمرة وتنبيهات الأعطال.",
                     granted = permissions.postNotifications,
                     required = true
                 )
@@ -155,6 +190,37 @@ object PermissionGatePolicy {
                 )
             )
         }
+        if (sdkInt >= 31) {
+            rows.add(
+                GateRow(
+                    item = GateItem.EXACT_ALARM,
+                    titleArabic = "المنبّهات الدقيقة بالخلفية",
+                    whyArabic = "لإعادة تنشيط الخدمة ومراقب الإشعارات في وقتها أثناء السكون.",
+                    granted = permissions.exactAlarmAllowed,
+                    required = true
+                )
+            )
+        }
+        if (sdkInt >= 34) {
+            rows.add(
+                GateRow(
+                    item = GateItem.FULL_SCREEN_INTENT,
+                    titleArabic = "إيقاظ الشاشة والتنبيه الفوري",
+                    whyArabic = "لإضاءة الشاشة فور التقاط رسالة أو إشعار مهم.",
+                    granted = permissions.fullScreenIntentAllowed,
+                    required = true
+                )
+            )
+        }
+        rows.add(
+            GateRow(
+                item = GateItem.SYSTEM_ALERT_WINDOW,
+                titleArabic = "الظهور فوق التطبيقات",
+                whyArabic = "لمنع النظام من حظر التشغيل الخلفي وإيقاظ الشاشة.",
+                granted = permissions.overlayAllowed,
+                required = true
+            )
+        )
         return rows
     }
 
@@ -201,8 +267,9 @@ sealed interface WizardStep {
 
 /**
  * Sequential one-tap setup order:
- * 1) Batch all missing runtime permissions (SMS / SIM / app notifications).
- * 2) Walk anti-sleep settings one by one (battery, background, data saver, auto-revoke).
+ * 1) Batch all missing runtime permissions (SMS / MMS / SIM / Phone Numbers / Contacts / Alerts).
+ * 2) Walk deep system settings one by one (Notification Access, Notification Policy/DND, Battery,
+ *    Background, Data Saver, Auto-Revoke, Exact Alarm, Full-Screen Intent, Overlay).
  * 3) For notification access on Android 13+: open the toggle first so the user triggers the
  *    system "Restricted setting" notice, then offer App Info to unlock it on the next tap.
  */
@@ -212,16 +279,23 @@ object PermissionWizardPolicy {
         GateItem.RECEIVE_SMS,
         GateItem.READ_SMS,
         GateItem.SEND_SMS,
+        GateItem.RECEIVE_MMS,
         GateItem.PHONE_STATE,
+        GateItem.READ_PHONE_NUMBERS,
+        GateItem.READ_CONTACTS,
         GateItem.POST_NOTIFICATIONS
     )
 
     private val settingsOrder = listOf(
+        GateItem.NOTIFICATION_ACCESS,
+        GateItem.NOTIFICATION_POLICY,
         GateItem.BATTERY_EXEMPT,
         GateItem.BACKGROUND_UNRESTRICTED,
         GateItem.BACKGROUND_DATA,
         GateItem.AUTO_REVOKE_EXEMPT,
-        GateItem.NOTIFICATION_ACCESS
+        GateItem.EXACT_ALARM,
+        GateItem.FULL_SCREEN_INTENT,
+        GateItem.SYSTEM_ALERT_WINDOW
     )
 
     fun isRuntime(item: GateItem): Boolean = item in runtimeOrder
