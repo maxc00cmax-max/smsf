@@ -23,6 +23,7 @@ class DispatchDestinationStore(private val vault: VaultStore) {
     @Synchronized
     fun save(destinations: List<DispatchDestination>) {
         vault.putString(DESTINATIONS_PREF, encode(destinations))
+        vault.flushWrites()
     }
 
     /** Adds or replaces one destination and returns the whole list. */

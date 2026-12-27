@@ -39,12 +39,43 @@ class BotPoolCoordinator {
     private val healthByBotId = ConcurrentHashMap<String, BotHealth>()
     private val roundRobinByChat = ConcurrentHashMap<String, AtomicInteger>()
     private val lastAlertKeyAtMs = ConcurrentHashMap<String, Long>()
+    @Volatile private var cursorReader: ((String) -> Int)? = null
+    @Volatile private var cursorWriter: ((String, Int) -> Unit)? = null
+
+    /** Attaches optional persistent storage for per-pool round-robin cursors across process restarts. */
+    fun attachCursorStore(read: (String) -> Int, write: (String, Int) -> Unit) {
+        cursorReader = read
+        cursorWriter = write
+    }
+
+    /** Persists round-robin pool indexes in lightweight SharedPreferences on Android. */
+    fun attachPersistence(context: android.content.Context) {
+        val prefs = context.applicationContext.getSharedPreferences(CURSOR_PREFS_NAME, android.content.Context.MODE_PRIVATE)
+        attachCursorStore(
+            read = { key -> prefs.getInt(key, 0) },
+            write = { key, value -> prefs.edit().putInt(key, value).apply() }
+        )
+    }
+
+    private fun nextRoundRobinIndex(chatKey: String, poolSize: Int): Int {
+        val counter = roundRobinByChat.getOrPut(chatKey) {
+            AtomicInteger(cursorReader?.invoke(chatKey) ?: 0)
+        }
+        val raw = counter.getAndIncrement()
+        val nextStored = (raw + 1) and 0x3FFFFFFF
+        if (raw >= 0x3FFFFFFF) {
+            counter.set(nextStored)
+        }
+        cursorWriter?.invoke(chatKey, nextStored)
+        return Math.floorMod(raw, poolSize)
+    }
 
     /**
-     * Orders candidate bots sharing the same [chatId] in round-robin sequence, putting currently
-     * healthy bots first. If every bot is temporarily cooling down, the one closest to expiry is
-     * tried first rather than stranding the message silently. Permanently disabled bots are kept
-     * last only when no healthy bot exists.
+     * Orders candidate bots sharing the same [chatId] in circular round-robin sequence, putting
+     * currently healthy bots first. Healthy bots are filtered BEFORE applying the modulo so
+     * disabling or cooling down some bots never double-loads one remaining bot. If every bot is
+     * temporarily cooling down, the one closest to expiry is tried first. Permanently disabled
+     * bots are kept last only when no healthy or cooling bot exists.
      */
     fun orderedCandidates(
         candidates: List<DispatchDestination>,
@@ -52,23 +83,20 @@ class BotPoolCoordinator {
         nowMs: Long
     ): List<DispatchDestination> {
         if (candidates.size <= 1) return candidates
+        val chatKey = chatId.trim()
         val stable = candidates.sortedBy { it.id }
-        val start = Math.floorMod(
-            roundRobinByChat.getOrPut(chatId) { AtomicInteger(0) }.getAndIncrement(),
-            stable.size
-        )
-        val rotated = List(stable.size) { offset -> stable[(start + offset) % stable.size] }
-        val healthy = rotated.filter { isAvailable(it.id, nowMs) }
-        val cooling = rotated.filter {
+        val healthyPool = stable.filter { isAvailable(it.id, nowMs) }
+        if (healthyPool.isNotEmpty()) {
+            val start = nextRoundRobinIndex(chatKey, healthyPool.size)
+            return List(healthyPool.size) { offset -> healthyPool[(start + offset) % healthyPool.size] }
+        }
+        val cooling = stable.filter {
             val h = healthByBotId[it.id]
             h != null && !h.permanentlyDisabled && nowMs < h.openUntilMs
         }.sortedBy { healthByBotId[it.id]?.openUntilMs ?: Long.MAX_VALUE }
-        val dead = rotated.filter { healthByBotId[it.id]?.permanentlyDisabled == true }
-        return when {
-            healthy.isNotEmpty() -> healthy
-            cooling.isNotEmpty() -> cooling
-            else -> dead
-        }
+        if (cooling.isNotEmpty()) return cooling
+        val start = nextRoundRobinIndex(chatKey, stable.size)
+        return List(stable.size) { offset -> stable[(start + offset) % stable.size] }
     }
 
     fun isAvailable(botId: String, nowMs: Long): Boolean {
@@ -169,6 +197,7 @@ class BotPoolCoordinator {
         const val MIN_RATE_LIMIT_MS = 5_000L
         const val MAX_RATE_LIMIT_MS = 60L * 60L * 1000L
         const val IMMEDIATE_ALERT_THROTTLE_MS = 60_000L
+        private const val CURSOR_PREFS_NAME = "hisn_bot_pool_rr"
 
         /** Process-wide shared pool so retries, restarts, and manual saves share the same health state. */
         val shared: BotPoolCoordinator = BotPoolCoordinator()

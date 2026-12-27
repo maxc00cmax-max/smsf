@@ -132,19 +132,29 @@ data class DispatchDestination(
             phone = phone
         )
 
+        /** Strips whitespace and invisible Unicode bidi/zero-width marks copied from Telegram. */
+        fun cleanTelegramInput(raw: String): String =
+            raw.replace(INVISIBLE_TELEGRAM_CHARS, "").trim()
+
+        private val INVISIBLE_TELEGRAM_CHARS = Regex("[\\u200B-\\u200F\\u202A-\\u202E\\u2060\\u2066-\\u2069\\uFEFF]")
+
         /** A destination binds both the Telegram bot account and the chat. Token rotation keeps the ID. */
         fun telegram(
             botToken: String,
             chatId: String,
             label: String = "",
             chatTitle: String = ""
-        ): DispatchDestination = DispatchDestination(
-            id = "tg-${botToken.trim().substringBefore(':')}-${chatId.trim()}",
-            kind = DestinationKind.TELEGRAM,
-            label = label,
-            botToken = botToken.trim(),
-            chatId = chatId.trim(),
-            chatTitle = chatTitle
-        )
+        ): DispatchDestination {
+            val cleanToken = cleanTelegramInput(botToken)
+            val cleanChat = cleanTelegramInput(chatId)
+            return DispatchDestination(
+                id = "tg-${cleanToken.substringBefore(':')}-$cleanChat",
+                kind = DestinationKind.TELEGRAM,
+                label = label.trim(),
+                botToken = cleanToken,
+                chatId = cleanChat,
+                chatTitle = chatTitle.trim()
+            )
+        }
     }
 }

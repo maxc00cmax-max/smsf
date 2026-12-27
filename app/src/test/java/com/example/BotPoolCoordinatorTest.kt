@@ -326,4 +326,163 @@ class BotPoolCoordinatorTest {
         assertEquals(fourBots[2].id, failed.bot.id)
         assertEquals(ChannelSendResult.CredentialInvalid("token_rejected"), failed.result)
     }
+
+    @Test
+    fun `seven bots in one card distribute fourteen notifications evenly two each with zero duplicates`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val sevenBots = (1..7).map { i ->
+            DispatchDestination.telegram(botToken = "100$i:tok$i", chatId = "-100777", label = "بوت $i")
+        }
+        val cfg = config(sevenBots)
+        val counts = mutableMapOf<String, Int>()
+
+        for (msg in 1..14) {
+            val res = TelegramDestinationDispatch.sendWithPool(
+                row(id = msg.toLong(), destinationId = sevenBots.first().id, createdAtMs = now + msg),
+                cfg,
+                pool,
+                now + msg
+            ) { creds ->
+                counts[creds.botToken] = (counts[creds.botToken] ?: 0) + 1
+                ChannelSendResult.Accepted
+            }
+            assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        }
+
+        assertEquals(7, counts.size)
+        assertTrue(counts.values.all { it == 2 })
+    }
+
+    @Test
+    fun `circular failover wraps from last bot back to first bot and skips chat_not_found`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val sevenBots = (1..7).map { i ->
+            DispatchDestination.telegram(botToken = "200$i:tok$i", chatId = "-100777", label = "بوت $i")
+        }
+        val cfg = config(sevenBots)
+
+        // Advance cursor to index 4 (5th bot).
+        repeat(4) { i ->
+            TelegramDestinationDispatch.sendWithPool(row(i.toLong() + 1L, sevenBots.first().id), cfg, pool, now) {
+                ChannelSendResult.Accepted
+            }
+        }
+
+        val attemptedOrder = mutableListOf<String>()
+        val targetBot = sevenBots[2] // 3rd bot — reached only after wrapping 5 -> 6 -> 7 -> 1 -> 2 -> 3
+        val res = TelegramDestinationDispatch.sendWithPool(row(50L, sevenBots.first().id), cfg, pool, now + 10_000L) { creds ->
+            attemptedOrder += creds.botToken
+            when (creds.botToken) {
+                sevenBots[4].botToken -> ChannelSendResult.Rejected("chat_not_found")
+                sevenBots[5].botToken -> ChannelSendResult.Retry("rate_limited", 20_000L)
+                sevenBots[6].botToken -> ChannelSendResult.CredentialInvalid("bot_blocked")
+                sevenBots[0].botToken -> ChannelSendResult.Rejected("chat_migrated")
+                sevenBots[1].botToken -> ChannelSendResult.Retry("rate_limited", 15_000L)
+                targetBot.botToken -> ChannelSendResult.Accepted
+                else -> error("unexpected bot ${creds.botToken}")
+            }
+        }
+
+        assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        assertEquals(
+            listOf(
+                sevenBots[4].botToken,
+                sevenBots[5].botToken,
+                sevenBots[6].botToken,
+                sevenBots[0].botToken,
+                sevenBots[1].botToken,
+                targetBot.botToken
+            ),
+            attemptedOrder
+        )
+        assertEquals(targetBot.id, res.rescuedByBot?.id)
+    }
+
+    @Test
+    fun `disabling two of seven bots still distributes evenly across remaining five healthy bots`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val sevenBots = (1..7).mapIndexed { idx, i ->
+            DispatchDestination.telegram(botToken = "300$i:tok$i", chatId = "-100888", label = "بوت $i")
+                .copy(enabled = idx !in setOf(0, 3))
+        }
+        val cfg = config(sevenBots)
+        val counts = mutableMapOf<String, Int>()
+
+        for (msg in 1..10) {
+            val res = TelegramDestinationDispatch.sendWithPool(
+                row(id = msg.toLong(), destinationId = sevenBots[1].id, createdAtMs = now + msg),
+                cfg,
+                pool,
+                now + msg
+            ) { creds ->
+                counts[creds.botToken] = (counts[creds.botToken] ?: 0) + 1
+                ChannelSendResult.Accepted
+            }
+            assertEquals(ChannelSendResult.Accepted, res.finalResult)
+        }
+
+        assertEquals(5, counts.size)
+        assertTrue(counts.values.all { it == 2 })
+    }
+
+    @Test
+    fun `two cards with different chat ids collapse to one row each and rotate independently`() = runBlocking {
+        val pool = BotPoolCoordinator()
+        val cardOne = (1..3).map { i ->
+            DispatchDestination.telegram(botToken = "400$i:tok$i", chatId = "-100111", label = "كارت1-$i")
+        }
+        val cardTwo = (1..4).map { i ->
+            DispatchDestination.telegram(botToken = "500$i:tok$i", chatId = " -100222 ", label = "كارت2-$i")
+        }
+        val all = cardOne + cardTwo
+        val cfg = config(all)
+
+        val collapsed = TelegramDestinationDispatch.collapseByChatPool(all)
+        assertEquals(2, collapsed.size)
+
+        val cardOneHits = mutableMapOf<String, Int>()
+        val cardTwoHits = mutableMapOf<String, Int>()
+        for (i in 1..12) {
+            TelegramDestinationDispatch.sendWithPool(row(i.toLong(), collapsed[0].id), cfg, pool, now + i) { creds ->
+                cardOneHits[creds.botToken] = (cardOneHits[creds.botToken] ?: 0) + 1
+                ChannelSendResult.Accepted
+            }
+            TelegramDestinationDispatch.sendWithPool(row(100L + i, collapsed[1].id), cfg, pool, now + i) { creds ->
+                cardTwoHits[creds.botToken] = (cardTwoHits[creds.botToken] ?: 0) + 1
+                ChannelSendResult.Accepted
+            }
+        }
+
+        assertEquals(3, cardOneHits.size)
+        assertTrue(cardOneHits.values.all { it == 4 })
+        assertEquals(4, cardTwoHits.size)
+        assertTrue(cardTwoHits.values.all { it == 3 })
+    }
+
+    @Test
+    fun `cleanTelegramInput strips invisible bidi marks and persisted cursor survives restart`() {
+        val dirty = DispatchDestination.telegram(
+            botToken = "\u200E123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345\u200F",
+            chatId = "\u2066-100555\u2069 ",
+            label = " بوت ١ "
+        )
+        assertEquals("123456:ABCDEFGHIJKLMNOPQRSTUVWXYZ12345", dirty.botToken)
+        assertEquals("-100555", dirty.chatId)
+        assertEquals("tg-123456--100555", dirty.id)
+
+        val persisted = mutableMapOf<String, Int>()
+        val bots = (1..3).map { i ->
+            DispatchDestination.telegram(botToken = "600$i:tok$i", chatId = "-100555", label = "ب$i")
+        }
+        val pool1 = BotPoolCoordinator().apply {
+            attachCursorStore(read = { persisted[it] ?: 0 }, write = { k, v -> persisted[k] = v })
+        }
+        val firstPick = pool1.orderedCandidates(bots, "-100555", now).first().id
+
+        val poolAfterRestart = BotPoolCoordinator().apply {
+            attachCursorStore(read = { persisted[it] ?: 0 }, write = { k, v -> persisted[k] = v })
+        }
+        val secondPick = poolAfterRestart.orderedCandidates(bots, "-100555", now).first().id
+        assertFalse(firstPick == secondPick)
+    }
 }

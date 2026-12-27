@@ -26,6 +26,7 @@ class HisnApplication : Application() {
         // boot with nothing recorded, which is the one thing the handler exists to prevent.
         runCatching { com.example.core.CrashGuard.install(this) }
         runCatching { createNotificationChannels() }
+        runCatching { com.example.sms.BotPoolCoordinator.shared.attachPersistence(this) }
         // An install that upgrades keeps its configuration in the vault; this refreshes the plain
         // snapshot the notification listener reads, so an upgrade cannot leave it stale.
         runCatching { securityRepository.refreshNotificationCapturePolicy() }

@@ -37,7 +37,7 @@ class BootAndTimeReceiver : BroadcastReceiver() {
                             saveConfig = { repo.saveForwardingConfig(it, com.example.data.SaveOrigin.INTERNAL) }
                         ).enforce()
                         if (expiryMessage != null) {
-                            runCatching { AppHealthReporter.notifyAllEnabledBots(context, expiryMessage) }
+                            runCatching { AppHealthReporter.notifyPoolsOnce(context, expiryMessage) }
                         }
                         val license = repo.evaluateActiveLicense()
                         val audit = repo.runSecurityAudit()

@@ -113,7 +113,7 @@ class SmsForwardService : Service() {
                     saveConfig = { repo.saveForwardingConfig(it, SaveOrigin.INTERNAL) }
                 ).enforce()
                 if (expiryMessage != null) {
-                    runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
+                    runCatching { AppHealthReporter.notifyPoolsOnce(this@SmsForwardService, expiryMessage) }
                 }
                 val config = repo.getForwardingConfig()
                 val license = repo.evaluateActiveLicense()
@@ -453,7 +453,7 @@ class SmsForwardService : Service() {
                     val now = System.currentTimeMillis()
 
                     if (expiryMessage != null) {
-                        runCatching { AppHealthReporter.notifyAllEnabledBots(this@SmsForwardService, expiryMessage) }
+                        runCatching { AppHealthReporter.notifyPoolsOnce(this@SmsForwardService, expiryMessage) }
                     }
 
                     if (license !is LicenseSessionState.ActiveUser ||

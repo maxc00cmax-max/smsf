@@ -1372,7 +1372,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 if (previouslyEnabled != persisted.isForwardingEnabled) {
                     viewModelScope.launch(Dispatchers.IO) {
-                        com.example.sms.AppHealthReporter.notifyAllEnabledBots(
+                        com.example.sms.AppHealthReporter.notifyPoolsOnce(
                             app,
                             com.example.sms.AppHealthReporter.buildServiceStateMessage(persisted.isForwardingEnabled)
                         )
@@ -1450,34 +1450,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             when (outcome) {
                 is TelegramDirectConnector.Outcome.Connected -> {
                     val credentials = outcome.credentials
-                    withContext(Dispatchers.IO) {
+                    val newDest = DispatchDestination.telegram(
+                        botToken = credentials.botToken,
+                        chatId = credentials.chatId,
+                        label = credentials.destinationLabel(),
+                        chatTitle = credentials.chatTitle
+                    )
+                    val saveOutcome = withContext(Dispatchers.IO) {
                         app.telegramCredentials.save(credentials)
-                        // Also add/update inside destinationStore so multi-bot setups never lose previous bots.
-                        SmsDispatcher.withDestinationMutation {
-                            securityRepo.destinationStore.upsert(
-                                DispatchDestination.telegram(
-                                    botToken = credentials.botToken,
-                                    chatId = credentials.chatId,
-                                    label = credentials.destinationLabel(),
-                                    chatTitle = credentials.chatTitle
-                                )
-                            )
+                        val result = SmsDispatcher.withDestinationMutation {
+                            val before = securityRepo.destinationStore.load()
+                            val existed = before.any { it.id == newDest.id }
+                            securityRepo.destinationStore.upsert(newDest)
+                            val after = securityRepo.destinationStore.load()
+                            val persisted = after.any { it.id == newDest.id && it.botToken == newDest.botToken }
+                            val tgCount = after.count { it.kind == DestinationKind.TELEGRAM }
+                            Triple(persisted, existed, tgCount)
                         }
                         val cfg = securityRepo.getForwardingConfig()
                         if (!cfg.channelSelection.usesTelegram) {
                             val nextChannel = if (cfg.isSmsTargetReady) ChannelSelection.BOTH else ChannelSelection.TELEGRAM_ONLY
                             securityRepo.saveForwardingConfig(cfg.copy(channelSelection = nextChannel), SaveOrigin.INTERNAL)
                         }
+                        result
                     }
-                    applyTelegramState(
-                        connected = true,
-                        label = credentials.destinationLabel(),
-                        botUsername = credentials.botUsername,
-                        startLink = buildStartLink(credentials.botUsername),
-                        message = "تم ربط المحادثة وإضافتها لقائمة البوتات وإرسال رسالة تأكيد"
-                    )
-                    _uiState.update { it.copy(telegramCandidates = emptyList()) }
-                    refreshAfterDestinationChange("تم ربط البوت وإضافته للوجهات")
+                    val (persisted, existed, tgCount) = saveOutcome
+                    val statusMsg = when {
+                        !persisted -> "تعذر حفظ البوت على الجهاز — أعد المحاولة"
+                        existed -> "هذا البوت موجود بالفعل في نفس المحادثة وتم تحديثه ($tgCount بوت) — لإضافة بوت جديد استخدم توكن مختلف"
+                        else -> "تم ربط البوت وإضافته للوجهات بنجاح (الإجمالي: $tgCount بوت)"
+                    }
+                    if (persisted) {
+                        applyTelegramState(
+                            connected = true,
+                            label = credentials.destinationLabel(),
+                            botUsername = credentials.botUsername,
+                            startLink = buildStartLink(credentials.botUsername),
+                            message = statusMsg
+                        )
+                        _uiState.update { it.copy(telegramCandidates = emptyList()) }
+                    } else {
+                        _uiState.update { it.copy(telegramStatusMessage = statusMsg, statusBannerMessage = statusMsg) }
+                    }
+                    refreshAfterDestinationChange(statusMsg)
                 }
 
                 is TelegramDirectConnector.Outcome.NeedsSelection -> {
@@ -1792,7 +1807,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val message = when (outcome) {
                     is TelegramDirectConnector.Outcome.Connected -> {
-                        withContext(Dispatchers.IO) {
+                        val saveOutcome = withContext(Dispatchers.IO) {
                             val credentials = outcome.credentials
                             val newDest = DispatchDestination.telegram(
                                 botToken = credentials.botToken,
@@ -1808,15 +1823,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 notificationPackageFilter = command.notificationPackageFilter,
                                 notificationPatternFilter = command.notificationPatternFilter.trim()
                             )
-                            SmsDispatcher.withDestinationMutation {
+                            val result = SmsDispatcher.withDestinationMutation {
+                                val before = app.securityRepository.destinationStore.load()
+                                val existed = before.any { it.id == newDest.id }
                                 app.securityRepository.destinationStore.upsert(newDest)
+                                val after = app.securityRepository.destinationStore.load()
+                                val persisted = after.any { it.id == newDest.id && it.botToken == newDest.botToken }
+                                val tgCount = after.count { it.kind == DestinationKind.TELEGRAM }
+                                Triple(persisted, existed, tgCount)
                             }
-                            syncConfigForBotRouting(newDest)
+                            if (result.first) {
+                                syncConfigForBotRouting(newDest)
+                            }
+                            result
                         }
-                        if (command.notificationPackageFilter.isNotEmpty()) {
-                            "تمت إضافة البوت وربطه بـ ${command.notificationPackageFilter.size} تطبيق بنجاح"
-                        } else {
-                            "تمت إضافة البوت إلى قائمة الوجهات بنجاح"
+                        val (persisted, existed, tgCount) = saveOutcome
+                        when {
+                            !persisted -> "تعذر حفظ البوت على الجهاز — أعد المحاولة"
+                            existed -> "هذا البوت موجود بالفعل في نفس المحادثة وتم تحديث إعداداته ($tgCount بوت) — لإضافة بوت جديد استخدم توكن مختلف"
+                            command.notificationPackageFilter.isNotEmpty() ->
+                                "تمت إضافة البوت وربطه بـ ${command.notificationPackageFilter.size} تطبيق بنجاح (الإجمالي: $tgCount بوت)"
+                            else -> "تمت إضافة البوت بنجاح (الإجمالي: $tgCount بوت)"
                         }
                     }
 
@@ -1873,10 +1900,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private suspend fun failUnsentForDestination(id: String) {
+        val now = System.currentTimeMillis()
+        val allDestinations = securityRepo.destinationStore.load()
+        val target = allDestinations.firstOrNull { it.id == id }
+        val poolReplacement = if (target != null && target.kind == DestinationKind.TELEGRAM && target.chatId.isNotBlank()) {
+            val chatKey = target.chatId.trim()
+            allDestinations.firstOrNull {
+                it.id != id &&
+                    it.kind == DestinationKind.TELEGRAM &&
+                    it.enabled &&
+                    it.isComplete &&
+                    it.chatId.trim() == chatKey
+            }
+        } else {
+            null
+        }
+        if (poolReplacement != null) {
+            dispatchDao.reassignUnsentDestination(
+                oldDestinationId = id,
+                newDestinationId = poolReplacement.id,
+                newDestinationLabel = poolReplacement.displayLabel(),
+                now = now
+            )
+            return
+        }
         dispatchDao.failUnsentForDestination(
             id,
             SmsDispatcher.reasonArabic(DispatchChannelNames.SMS, "destination_unavailable"),
-            System.currentTimeMillis()
+            now
         )
     }
 

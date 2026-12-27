@@ -313,6 +313,35 @@ object AppHealthReporter {
     }
 
     /**
+     * Sends [text] ONCE per Telegram chatId pool using circular round-robin and failover across
+     * enabled bots in that pool, so automatic alerts never spam every bot in the same card.
+     */
+    suspend fun notifyPoolsOnce(
+        context: Context,
+        text: String,
+        transport: TelegramBotTransport = TelegramBotHttpTransport()
+    ): Int = withContext(Dispatchers.IO) {
+        val app = context.applicationContext as HisnApplication
+        val bots = app.securityRepository.destinationStore.load()
+            .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+        if (bots.isEmpty()) return@withContext 0
+        val pools = bots.groupBy { it.chatId.trim().ifBlank { it.id } }
+        val nowMs = System.currentTimeMillis()
+        var deliveredPools = 0
+        for ((chatKey, poolBots) in pools) {
+            val ordered = BotPoolCoordinator.shared.orderedCandidates(poolBots, chatKey, nowMs)
+            for (bot in ordered) {
+                if (notifyDestination(bot, text, transport)) {
+                    BotPoolCoordinator.shared.recordSuccess(bot.id, nowMs)
+                    deliveredPools++
+                    break
+                }
+            }
+        }
+        deliveredPools
+    }
+
+    /**
      * Sends an immediate status alert through the first healthy enabled Telegram bot, preferring
      * bots other than [excludeBotToken] so a dead/blocked bot cannot hide its own failure alert.
      */
@@ -364,10 +393,7 @@ object AppHealthReporter {
             else -> ""
         }
         val text = prefix + snapshot.reportArabic
-        var sentAny = false
-        for (bot in bots) {
-            if (notifyDestination(bot, text, transport)) sentAny = true
-        }
+        val sentAny = notifyPoolsOnce(app, text, transport) > 0
         if (sentAny) {
             prefs.edit()
                 .putString(KEY_LAST_SIGNATURE, snapshot.signature)

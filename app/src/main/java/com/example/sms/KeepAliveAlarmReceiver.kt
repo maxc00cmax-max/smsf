@@ -34,7 +34,7 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
                     saveConfig = { repo.saveForwardingConfig(it, com.example.data.SaveOrigin.INTERNAL) }
                 ).enforce()
                 if (expiryMessage != null) {
-                    runCatching { AppHealthReporter.notifyAllEnabledBots(app, expiryMessage) }
+                    runCatching { AppHealthReporter.notifyPoolsOnce(app, expiryMessage) }
                 }
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()

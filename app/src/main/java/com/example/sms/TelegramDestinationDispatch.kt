@@ -62,8 +62,9 @@ internal object TelegramDestinationDispatch {
                 recoveredBot = null
             )
 
-        val sameChatPool = enabledTelegram.filter { it.chatId == primary.chatId }
-        val ordered = pool.orderedCandidates(sameChatPool, primary.chatId, nowMs)
+        val primaryChat = primary.chatId.trim()
+        val sameChatPool = enabledTelegram.filter { it.chatId.trim() == primaryChat }
+        val ordered = pool.orderedCandidates(sameChatPool, primaryChat, nowMs)
         val failures = mutableListOf<FailedAttempt>()
 
         for (candidate in ordered) {
@@ -125,8 +126,13 @@ internal object TelegramDestinationDispatch {
                 }
 
                 is ChannelSendResult.Rejected -> {
-                    if (result.reason == "chat_not_found" || result.reason == "chat_migrated") {
+                    val botSpecificRejection =
+                        result.reason == "chat_not_found" || result.reason == "chat_migrated"
+                    if (botSpecificRejection) {
                         pool.recordPermanentFailure(candidate.id, result.reason, nowMs)
+                        failures += FailedAttempt(candidate, result)
+                        // Definite non-delivery for this bot — try the next bot in the circular pool.
+                        continue
                     }
                     failures += FailedAttempt(candidate, result)
                     return PoolDispatchResult(

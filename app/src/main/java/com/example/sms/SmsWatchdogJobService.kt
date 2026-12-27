@@ -34,7 +34,7 @@ class SmsWatchdogJobService : JobService() {
                     saveConfig = { repo.saveForwardingConfig(it, com.example.data.SaveOrigin.INTERNAL) }
                 ).enforce()
                 if (expiryMessage != null) {
-                    runCatching { AppHealthReporter.notifyAllEnabledBots(applicationContext, expiryMessage) }
+                    runCatching { AppHealthReporter.notifyPoolsOnce(applicationContext, expiryMessage) }
                 }
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()

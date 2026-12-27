@@ -267,6 +267,21 @@ interface SmsDispatchDao {
     )
     suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long): Int
 
+    /** Hands pending pool messages to another enabled bot in the same chat pool when one bot is turned off. */
+    @Query(
+        """
+        UPDATE sms_dispatches
+        SET destinationId = :newDestinationId, destinationLabel = :newDestinationLabel, updatedAtMs = :now
+        WHERE destinationId = :oldDestinationId AND status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')
+        """
+    )
+    suspend fun reassignUnsentDestination(
+        oldDestinationId: String,
+        newDestinationId: String,
+        newDestinationLabel: String,
+        now: Long
+    ): Int
+
     @Query("DELETE FROM sms_dispatches WHERE status IN ('SENT', 'DELIVERED', 'SENT_UNCONFIRMED', 'SUPPRESSED', 'FAILED')")
     suspend fun clearAll()
 }

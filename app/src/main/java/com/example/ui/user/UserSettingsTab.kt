@@ -529,6 +529,7 @@ internal fun CompactDestinationsCard(
                         resetAddBotForm()
                         showAddBot = false
                     },
+                    enabled = !state.isTestingTelegram && newBotToken.isNotBlank(),
                     modifier = Modifier
                         .heightIn(min = 48.dp)
                         .testTag("confirm_add_bot_button")
@@ -664,7 +665,11 @@ internal fun CompactDestinationsCard(
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = "${activeInPool}×",
+                                    text = if (activeInPool == poolBots.size) {
+                                        if (activeInPool >= 2) "${activeInPool}× توزيع" else "${activeInPool}×"
+                                    } else {
+                                        "$activeInPool/${poolBots.size}"
+                                    },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (activeInPool >= 2) EmeraldBright else TextSecondary,
                                     maxLines = 1,

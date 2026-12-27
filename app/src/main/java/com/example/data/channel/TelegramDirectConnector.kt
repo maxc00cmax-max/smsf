@@ -36,7 +36,7 @@ class TelegramDirectConnector(
     }
 
     suspend fun connect(botToken: String, chatId: String = ""): Outcome = withContext(Dispatchers.IO) {
-        val token = botToken.trim()
+        val token = com.example.data.DispatchDestination.cleanTelegramInput(botToken)
         if (!BOT_TOKEN_PATTERN.matches(token)) {
             return@withContext Outcome.Failed("صيغة توكن البوت غير صحيحة — انسخه كاملاً من BotFather")
         }
@@ -50,7 +50,7 @@ class TelegramDirectConnector(
             }
             val botUsername = parseBotUsername(me.body) ?: ""
 
-            var target = chatId.trim()
+            var target = com.example.data.DispatchDestination.cleanTelegramInput(chatId)
             var chosen: TelegramChatCandidate? = null
             if (target.isEmpty()) {
                 val updates = call("https://api.telegram.org/bot$token/getUpdates?limit=100", null)

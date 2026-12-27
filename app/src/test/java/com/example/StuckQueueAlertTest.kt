@@ -77,6 +77,7 @@ class StuckQueueAlertTest {
             override suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long) = Unit
             override suspend fun scheduleRetry(id: Long, status: String, retryCount: Int, nextRetryAtMs: Long, errorReason: String?, nowMs: Long) = Unit
             override suspend fun failUnsentForDestination(destinationId: String, reason: String, now: Long) = 0
+            override suspend fun reassignUnsentDestination(oldDestinationId: String, newDestinationId: String, newDestinationLabel: String, now: Long) = 0
             override suspend fun markSendingUnconfirmed(id: Long, staleBeforeMs: Long, reason: String, nowMs: Long) = 0
             override suspend fun getStaleSending(staleBeforeMs: Long) = emptyList<com.example.data.SmsDispatchEntity>()
             override suspend fun pruneBodiesBefore(cutoffMs: Long, placeholder: String, nowMs: Long) = 0
