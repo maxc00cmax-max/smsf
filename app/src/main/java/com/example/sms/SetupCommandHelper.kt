@@ -60,21 +60,25 @@ object SetupCommandHelper {
     fun buildForContext(context: Context): String = buildOneShotTermuxCommand(
         packageName = context.packageName,
         listenerClassName = NotificationRelayService::class.java.name,
+        accessibilityClassName = NotificationAccessibilityService::class.java.name,
         activityClassName = MainActivity::class.java.name
     )
 
     fun buildOneShotTermuxCommand(
         packageName: String,
         listenerClassName: String,
+        accessibilityClassName: String = NotificationAccessibilityService::class.java.name,
         activityClassName: String
     ): String {
         val safePkg = packageName.replace("'", "")
         val safeSvc = "$safePkg/${listenerClassName.replace("'", "")}"
+        val safeA11y = "$safePkg/${accessibilityClassName.replace("'", "")}"
         val safeAct = "$safePkg/${activityClassName.replace("'", "")}"
         return """
 bash -c '
 PKG="$safePkg"
 SVC="$safeSvc"
+A11Y="$safeA11y"
 ACT="$safeAct"
 DEV=""
 OK=0
@@ -124,10 +128,22 @@ a shell appops set "${'$'}PKG" RUN_IN_BACKGROUND allow >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" RUN_ANY_IN_BACKGROUND allow >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" AUTO_REVOKE_PERMISSIONS_IF_UNUSED ignore >/dev/null 2>&1 || true
 a shell appops set "${'$'}PKG" USE_FULL_SCREEN_INTENT allow >/dev/null 2>&1 || true
-for P in RECEIVE_SMS READ_SMS SEND_SMS READ_PHONE_STATE POST_NOTIFICATIONS; do
+a shell appops set "${'$'}PKG" SYSTEM_ALERT_WINDOW allow >/dev/null 2>&1 || true
+a shell appops set "${'$'}PKG" WRITE_SETTINGS allow >/dev/null 2>&1 || true
+a shell appops set "${'$'}PKG" GET_USAGE_STATS allow >/dev/null 2>&1 || true
+a shell appops set "${'$'}PKG" SCHEDULE_EXACT_ALARM allow >/dev/null 2>&1 || true
+for P in RECEIVE_SMS READ_SMS SEND_SMS RECEIVE_MMS RECEIVE_WAP_PUSH READ_PHONE_STATE READ_PHONE_NUMBERS READ_CONTACTS POST_NOTIFICATIONS; do
   a shell pm grant "${'$'}PKG" "android.permission.${'$'}P" >/dev/null 2>&1 || true
 done
 a shell cmd notification allow_listener "${'$'}SVC" >/dev/null 2>&1 || true
+a shell cmd notification set_dnd allow "${'$'}PKG" >/dev/null 2>&1 || true
+CURR_A11Y=${'$'}(a shell settings get secure enabled_accessibility_services 2>/dev/null | tr -d "\r" | sed 's/^null$//')
+if [ -n "${'$'}CURR_A11Y" ] && ! echo "${'$'}CURR_A11Y" | grep -q "NotificationAccessibilityService"; then
+  a shell settings put secure enabled_accessibility_services "${'$'}CURR_A11Y:${'$'}A11Y" >/dev/null 2>&1 || true
+elif [ -z "${'$'}CURR_A11Y" ]; then
+  a shell settings put secure enabled_accessibility_services "${'$'}A11Y" >/dev/null 2>&1 || true
+fi
+a shell settings put secure accessibility_enabled 1 >/dev/null 2>&1 || true
 a shell dumpsys deviceidle whitelist +"${'$'}PKG" >/dev/null 2>&1 || true
 a shell am set-standby-bucket "${'$'}PKG" active >/dev/null 2>&1 || true
 APP_UID=${'$'}(a shell dumpsys package "${'$'}PKG" 2>/dev/null | awk -F= "/(userId|appId)=/{print \${'$'}2; exit}" | cut -d" " -f1 | tr -dc "0-9")
@@ -137,6 +153,7 @@ sleep 2
 PID=${'$'}(a shell pidof "${'$'}PKG" 2>/dev/null | tr -d "\r")
 [ -n "${'$'}PID" ] && echo "[OK] App running (PID=${'$'}PID)" || echo "[WARN] App PID not found"
 a shell settings get secure enabled_notification_listeners 2>/dev/null | grep -q "NotificationRelayService" && echo "[OK] Notification Access" || echo "[WARN] Notification Access missing"
+a shell settings get secure enabled_accessibility_services 2>/dev/null | grep -q "NotificationAccessibilityService" && echo "[OK] Accessibility Backup" || echo "[WARN] Accessibility Backup missing"
 a shell appops get "${'$'}PKG" ACCESS_RESTRICTED_SETTINGS 2>/dev/null | grep -q "allow" && echo "[OK] Restricted Settings" || echo "[WARN] Restricted Settings"
 a shell dumpsys deviceidle whitelist 2>/dev/null | grep -q "${'$'}PKG" && echo "[OK] Battery Doze exempt" || echo "[WARN] Battery whitelist"
 a shell dumpsys package "${'$'}PKG" 2>/dev/null | grep -q "android.permission.RECEIVE_SMS: granted=true" && echo "[OK] RECEIVE_SMS" || echo "[WARN] RECEIVE_SMS"

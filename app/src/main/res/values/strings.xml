@@ -16,6 +16,8 @@
     <string name="alert_channel_name">تنبيهات فشل الإرسال</string>
     <string name="alert_channel_desc">تنبيه فوري بالصوت والاهتزاز</string>
     <string name="notif_listener_label">حصن الرسائل - قراءة الإشعارات</string>
+    <string name="notif_accessibility_label">حصن الرسائل - الالتقاط الاحتياطي للإشعارات</string>
+    <string name="notif_accessibility_desc">يلتقط إشعارات التطبيقات والتنبيهات المنبثقة كمحرك احتياطي عند إغلاق النظام لقارئ الإشعارات الأساسي.</string>
     <string name="capability_card_title">القدرات الأربع</string>
     <string name="capability_card_subtitle">كل قدرة بمفتاحها وحالتها الآن. الحالة تخبرك إن كانت تعمل فعلاً، لا إن كان المفتاح مفتوحاً فقط.</string>
     <string name="capability_notifications">قراءة الإشعارات من شريط الهاتف</string>
@@ -108,7 +110,10 @@
     <string name="perm_chip_contacts">جهات الاتصال</string>
     <string name="perm_chip_alerts">التنبيهات</string>
     <string name="perm_chip_notification_access">الستارة</string>
+    <string name="perm_chip_accessibility">الالتقاط الاحتياطي</string>
     <string name="perm_chip_dnd_policy">سياسة الإشعارات</string>
+    <string name="perm_chip_usage_stats">سجل الاستخدام</string>
+    <string name="perm_chip_write_settings">تعديل النظام</string>
     <string name="perm_chip_full_screen">تنبيه الشاشة</string>
     <string name="perm_chip_overlay">الظهور فوق التطبيقات</string>
     <string name="perm_chip_exact_alarm">المنبّه الدقيق</string>
@@ -118,6 +123,7 @@
     <string name="perm_chip_bg_data">بيانات الخلفية</string>
     <string name="settings_grant_phone_permissions">منح جميع صلاحيات الهاتف والرسائل (%1$d)</string>
     <string name="settings_grant_notification_access">تفعيل إذن إشعارات الستارة</string>
+    <string name="settings_grant_accessibility_access">تفعيل المحرك الاحتياطي لإمكانية الوصول</string>
     <string name="settings_sweep_active_notifs">سحب الإشعارات النشطة الآن (%1$d)</string>
     <string name="settings_battery_restrictions">قيود البطارية</string>
     <string name="settings_auto_start">تشغيل تلقائي (%1$s)</string>

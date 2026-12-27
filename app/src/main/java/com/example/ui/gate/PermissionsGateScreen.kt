@@ -33,6 +33,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,6 +122,22 @@ fun PermissionsGateScreen(
     val wizardStep = PermissionWizardPolicy.nextStep(rows, triedNotificationAccess)
     val completedCount = PermissionWizardPolicy.completedCount(rows)
     val totalCount = rows.size.coerceAtLeast(1)
+    var autoPromptedRuntime by rememberSaveable { mutableStateOf(false) }
+
+    LaunchedEffect(rows) {
+        if (!autoPromptedRuntime) {
+            val missingPerms = rows
+                .filter { it.needsAction }
+                .mapNotNull { PermissionsHelper.runtimePermissionFor(it.item) }
+                .distinct()
+            if (missingPerms.isNotEmpty()) {
+                autoPromptedRuntime = true
+                batchPermissionLauncher.launch(missingPerms.toTypedArray())
+            } else {
+                autoPromptedRuntime = true
+            }
+        }
+    }
 
     fun runWizardStep(step: WizardStep) {
         when (step) {

@@ -30,14 +30,14 @@ class ExampleRobolectricTest {
         )
         assertTrue(partial.allSmsCoreGranted)
         assertFalse(partial.allSystemImmunityGranted)
-        assertEquals(76, partial.readinessPercent)
+        assertEquals(80, partial.readinessPercent)
 
         val almostFull = partial.copy(
             batteryOptimizationIgnored = true,
             autoRevokeWhitelisted = true
         )
         assertFalse(almostFull.allSystemImmunityGranted)
-        assertEquals(88, almostFull.readinessPercent)
+        assertEquals(90, almostFull.readinessPercent)
 
         val full = almostFull.copy(
             backgroundUnrestricted = true,

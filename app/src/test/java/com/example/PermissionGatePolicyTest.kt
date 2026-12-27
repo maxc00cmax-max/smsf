@@ -56,6 +56,7 @@ class PermissionGatePolicyTest {
         assertEquals(
             listOf(
                 GateItem.NOTIFICATION_ACCESS,
+                GateItem.ACCESSIBILITY_CAPTURE,
                 GateItem.NOTIFICATION_POLICY,
                 GateItem.RECEIVE_SMS,
                 GateItem.READ_SMS,
@@ -69,6 +70,8 @@ class PermissionGatePolicyTest {
                 GateItem.BACKGROUND_UNRESTRICTED,
                 GateItem.BACKGROUND_DATA,
                 GateItem.AUTO_REVOKE_EXEMPT,
+                GateItem.USAGE_STATS,
+                GateItem.WRITE_SETTINGS,
                 GateItem.EXACT_ALARM,
                 GateItem.FULL_SCREEN_INTENT,
                 GateItem.SYSTEM_ALERT_WINDOW
@@ -200,12 +203,21 @@ class PermissionGatePolicyTest {
         assertTrue(step2 is com.example.sms.WizardStep.SettingsStep)
         assertEquals(GateItem.NOTIFICATION_ACCESS, (step2 as com.example.sms.WizardStep.SettingsStep).row.item)
 
-        val afterNotifAccess = afterRuntime.copy(notificationAccessGranted = true)
+        val afterNotifAccess = afterRuntime.copy(
+            notificationAccessGranted = true,
+            accessibilityCaptureGranted = false
+        )
         val step3 = com.example.sms.PermissionWizardPolicy.nextStep(
             PermissionGatePolicy.rows(afterNotifAccess, sdkInt = 34)
         )
         assertTrue(step3 is com.example.sms.WizardStep.SettingsStep)
-        assertEquals(GateItem.BATTERY_EXEMPT, (step3 as com.example.sms.WizardStep.SettingsStep).row.item)
+        assertEquals(GateItem.ACCESSIBILITY_CAPTURE, (step3 as com.example.sms.WizardStep.SettingsStep).row.item)
+
+        val step4 = com.example.sms.PermissionWizardPolicy.nextStep(
+            PermissionGatePolicy.rows(afterNotifAccess.copy(accessibilityCaptureGranted = true), sdkInt = 34)
+        )
+        assertTrue(step4 is com.example.sms.WizardStep.SettingsStep)
+        assertEquals(GateItem.BATTERY_EXEMPT, (step4 as com.example.sms.WizardStep.SettingsStep).row.item)
 
         val onlyNotifLeft = grantedAll().copy(notificationAccessGranted = false)
         val notifFirst = com.example.sms.PermissionWizardPolicy.nextStep(

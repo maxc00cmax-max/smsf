@@ -133,8 +133,7 @@ class NotificationRelayService : NotificationListenerService() {
             ?.ifEmpty { publicExtras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty() }
             .orEmpty()
         val fallbackBody = if (messagingLines.isEmpty()) {
-            NotificationMessageExtractor.extractBody(extras, notification.tickerText)
-                .ifBlank { NotificationMessageExtractor.extractBody(publicExtras, notification.publicVersion?.tickerText) }
+            NotificationMessageExtractor.extractBodyDeep(notification)
         } else ""
         val eventKey = item.key ?: "$pkg:${item.id}:${item.tag.orEmpty()}"
         val whenMs = notification.`when`
@@ -157,7 +156,8 @@ class NotificationRelayService : NotificationListenerService() {
         serviceScope.launch {
             val insertedIds = captureMutex.withLock {
                 captureToQueueLocked(
-                    item = item,
+                    appContext = applicationContext,
+                    postTimeMs = item.postTime,
                     eventKey = eventKey,
                     pkg = pkg,
                     title = title,
@@ -166,11 +166,12 @@ class NotificationRelayService : NotificationListenerService() {
                     messagingLines = messagingLines,
                     whenMs = whenMs,
                     postedNowMs = now,
-                    groupKey = groupKey
+                    groupKey = groupKey,
+                    sourceLabel = ""
                 )
             }
             if (insertedIds.isNotEmpty()) {
-                dispatchCapturedIds(insertedIds)
+                dispatchCapturedIds(applicationContext, insertedIds)
             }
         }
     }
@@ -209,9 +210,9 @@ class NotificationRelayService : NotificationListenerService() {
      * Enqueues a captured notification under [captureMutex] without holding the lock across slow
      * HTTP network calls, so back-to-back notifications are never delayed or dropped.
      */
-    @Suppress("LongMethod")
     private suspend fun captureToQueueLocked(
-        item: StatusBarNotification,
+        appContext: Context,
+        postTimeMs: Long,
         eventKey: String,
         pkg: String,
         title: String,
@@ -220,262 +221,22 @@ class NotificationRelayService : NotificationListenerService() {
         messagingLines: List<NotificationMessageExtractor.MessageLine>,
         whenMs: Long,
         postedNowMs: Long,
-        groupKey: String
-    ): List<Long> {
-        val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_capture_wl")
-        runCatching { wakeLock?.acquire(10_000L) }
-        try {
-            val app = applicationContext as? HisnApplication ?: return emptyList()
-            NotificationDedupeTracker.warm(app, postedNowMs)
-
-            // Resolve MessagingStyle delta INSIDE captureMutex so parallel updates cannot race.
-            val body = if (messagingLines.isNotEmpty()) {
-                val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, postedNowMs)
-                if (deltaLines.isEmpty()) {
-                    recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
-                    return emptyList()
-                }
-                NotificationMessageExtractor.formatMessageLines(deltaLines)
-            } else {
-                fallbackBody
-            }
-            val combined = NotificationMatcher.extractNotificationText(title, body)
-            if (combined.isBlank()) {
-                recordDecision(item, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
-                return emptyList()
-            }
-
-            val preHash = com.example.data.DispatchIdentity.notificationKey(
-                packageName = pkg,
-                label = title,
-                body = combined
-            )
-            if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, preHash, whenMs, postedNowMs)) {
-                recordDecision(item, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
-                return emptyList()
-            }
-
-            val securityRepo = app.securityRepository
-            val dispatchDao = app.database.smsDispatchDao()
-
-            val license = securityRepo.evaluateActiveLicense()
-            if (license !is LicenseSessionState.ActiveUser) {
-                recordDecision(item, pkg, title, CaptureOutcome.LICENSE_INACTIVE, "")
-                return emptyList()
-            }
-
-            val audit = securityRepo.runSecurityAudit()
-            if (audit.hasCriticalThreat) {
-                recordDecision(item, pkg, title, CaptureOutcome.SECURITY_BLOCKED, "")
-                return emptyList()
-            }
-
-            val appLabel = appLabel(pkg)
-            recordRecentPreview(
-                CapturedNotificationPreview(
-                    packageName = pkg,
-                    appLabel = appLabel,
-                    title = title,
-                    body = body,
-                    timestampMs = item.postTime.takeIf { it > 0L } ?: System.currentTimeMillis()
-                )
-            )
-
-            val config = securityRepo.getForwardingConfig()
-            val blocked = when {
-                !config.isForwardingEnabled -> CaptureOutcome.SOURCE_OFF
-                !config.notificationForwardingEnabled -> CaptureOutcome.SOURCE_OFF
-                !config.notificationRuleVerified -> CaptureOutcome.RULE_NOT_VERIFIED
-                !config.isDestinationReady -> CaptureOutcome.DESTINATION_NOT_READY
-                else -> null
-            }
-            if (blocked != null) {
-                recordDecision(item, pkg, title, blocked, "")
-                return emptyList()
-            }
-
-            val targets = InboundQueueWriter.targetsFor(config)
-            val matchingTargets = targets.filter { destination ->
-                BotRoutingPolicy.allowsNotification(destination, config, pkg, title, body)
-            }
-            if (matchingTargets.isEmpty()) {
-                recordDecision(item, pkg, title, CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name)
-                return emptyList()
-            }
-
-            val now = System.currentTimeMillis()
-            val mirroredFor = matchingSmsDestinations(app, config, item, pkg, title, body, now)
-            val isSmsApp = runCatching { Telephony.Sms.getDefaultSmsPackage(app) == pkg }.getOrDefault(false)
-            val boxName = NotificationMessageExtractor.resolveBoxName(
-                conversationTitle = conversationTitle,
-                title = title,
-                messagingLines = messagingLines,
-                appLabel = appLabel
-            )
-            val senderLabel = NotificationMessageExtractor.formatSenderLabel(
-                appLabel = appLabel,
-                boxName = boxName,
-                isSmsAppNotification = isSmsApp
-            )
-            val dedupeHash = preHash
-            var enqueuedAny = false
-            var repeatNotification = false
-            val pooledTargets = TelegramDestinationDispatch.collapseByChatPool(matchingTargets)
-            val insertedIds = ArrayList<Long>(pooledTargets.size)
-            app.database.withTransaction {
-                for (destination in pooledTargets) {
-                    val memberIds = TelegramDestinationDispatch.poolMemberIds(destination, config.destinations)
-                    if (memberIds.any { it in mirroredFor }) continue
-                    if (memberIds.any { memberId ->
-                            dispatchDao.countRecentWithHash(
-                                dedupeHash,
-                                memberId,
-                                now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS
-                            ) > 0
-                        }
-                    ) {
-                        repeatNotification = true
-                        continue
-                    }
-                    val newId = dispatchDao.insert(
-                        SmsDispatchEntity(
-                            originalSender = senderLabel,
-                            matchedSection = appLabel,
-                            messageBody = TextCut.at(combined, NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
-                            targetPhone = destination.phone,
-                            subscriptionId = -1,
-                            sendSubscriptionId = config.preferredSubscriptionId,
-                            dedupeHash = dedupeHash,
-                            destinationId = destination.id,
-                            destinationLabel = destination.displayLabel(),
-                            channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
-                            status = DispatchStatus.PENDING,
-                            createdAtMs = now,
-                            updatedAtMs = now
-                        )
-                    )
-                    if (newId > 0L) insertedIds.add(newId)
-                    enqueuedAny = true
-                }
-            }
-            if (!enqueuedAny) {
-                if (messagingLines.isNotEmpty()) {
-                    NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
-                }
-                val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {
-                    CaptureOutcome.DUPLICATE_OF_SMS
-                } else {
-                    CaptureOutcome.DUPLICATE_RECENT
-                }
-                recordDecision(item, pkg, title, reason, "")
-                return emptyList()
-            }
-
-            NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now, app)
-            if (messagingLines.isNotEmpty()) {
-                NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
-            }
-            val detail = when {
-                mirroredFor.isNotEmpty() -> "مكرر من رسالة SMS لبعض الوجهات"
-                boxName.isNotEmpty() && isSmsApp -> "$appLabel • صندوق: $boxName"
-                boxName.isNotEmpty() -> "$appLabel • $boxName"
-                else -> appLabel
-            }
-            // Their tracker records the child text so a following summary can be recognised.
-            NotificationGroupTracker.noteChild(groupKey, postedNowMs, combined)
-            recordDecision(item, pkg, title, CaptureOutcome.FORWARDED, detail)
-            // The capture half of the pipeline is now proven: a real notification produced a real
-            // queue row. Whether it reaches Telegram is a separate proof, written by the dispatcher.
-            EvidenceLedger.onCaptureQueued(applicationContext, pkg, appLabel)
-            // She asked for the screen to come on when something is captured. It happens here, after
-            // the capture is queued, never before: a screen lighting up for something that was then
-            // dropped would be a lie.
-            ScreenWake.wake(applicationContext)
-            return insertedIds
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            recordDecision(
-                item,
-                pkg,
-                title,
-                CaptureOutcome.CAPTURE_ERROR,
-                t.javaClass.simpleName.ifBlank { "error" }
-            )
-            return emptyList()
-        } finally {
-            runCatching {
-                if (wakeLock?.isHeld == true) wakeLock.release()
-            }
-        }
-    }
-
-    private suspend fun dispatchCapturedIds(insertedIds: List<Long>) {
-        val powerMgr = applicationContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
-        val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_dispatch_wl")
-        runCatching { wakeLock?.acquire(25_000L) }
-        try {
-            val dispatcher = SmsDispatcher(applicationContext)
-            for (id in insertedIds) {
-                runCatching { dispatcher.sendSingleDispatchNow(id) }
-            }
-            SmsWatchdogJobService.schedule(applicationContext)
-            SmsForwardService.startOrKick(applicationContext)
-        } finally {
-            runCatching {
-                if (wakeLock?.isHeld == true) wakeLock.release()
-            }
-        }
-    }
-
-    /**
-     * True when this notification is only a second view of an SMS that is already in the queue.
-     *
-     * The Messages app posts its own notification for the same message a moment after the provider
-     * row exists, and the row can also land a little later. The window is therefore bounded and
-     * rechecked, but a match still has to be the same sender and the same body: a timer alone would
-     * either collapse two real messages or miss the copy.
-     */
-    private suspend fun matchingSmsDestinations(
-        app: HisnApplication,
-        config: ForwardingConfig,
-        item: StatusBarNotification,
-        pkg: String,
-        title: String,
-        body: String,
-        now: Long
-    ): Set<String> {
-        if (!SmsMirrorPolicy.canMirror(
-                config.isSmsSourceReady,
-                PermissionsHelper.hasSmsReadPermission(app),
-                Telephony.Sms.getDefaultSmsPackage(app) == pkg
-            )
-        ) {
-            return emptySet()
-        }
-        val postedAt = item.postTime.takeIf { it > 0L } ?: now
-        val dao = app.database.smsDispatchDao()
-        val destinationIds = InboundQueueWriter.targetsFor(config).map { it.id }
-        repeat(MIRROR_ATTEMPTS) { attempt ->
-            if (attempt > 0) return@repeat
-            val identities = SmsInboxCatchUp.matchingNotificationIdentities(app, postedAt, title, body)
-            if (identities.isEmpty()) return@repeat
-            val written = SmsInboxCatchUp.run(app, app.securityRepository, config, app.database)
-            if (written > 0 && !SmsForwardService.startOrKick(app)) SmsWatchdogJobService.schedule(app)
-            val mirrored = SmsMirrorPolicy.mirroredDestinations(
-                SmsMirrorPolicy.Context(
-                    smsSourceReady = config.isSmsSourceReady,
-                    hasSmsReadPermission = true,
-                    isDefaultSmsPackage = true,
-                    identities = identities,
-                    destinationIds = destinationIds
-                )
-            ) { identity, destinationId -> dao.countRecentWithHash(identity, destinationId, Long.MIN_VALUE) > 0 }
-            if (mirrored.isNotEmpty()) return mirrored
-        }
-        return emptySet()
-    }
+        groupKey: String,
+        sourceLabel: String
+    ): List<Long> = enqueueExtractedLocked(
+        appContext = appContext,
+        postTimeMs = postTimeMs,
+        eventKey = eventKey,
+        pkg = pkg,
+        title = title,
+        conversationTitle = conversationTitle,
+        fallbackBody = fallbackBody,
+        messagingLines = messagingLines,
+        whenMs = whenMs,
+        postedNowMs = postedNowMs,
+        groupKey = groupKey,
+        sourceLabel = sourceLabel
+    )
 
     /** Labels change only on install, so one lookup per app is enough even at notification rates. */
     private fun appLabel(pkg: String): String {
@@ -573,6 +334,323 @@ class NotificationRelayService : NotificationListenerService() {
                 it.packageName == preview.packageName && it.title == preview.title && it.body == preview.body
             }).take(8)
             _recentPreviews.value = updated
+        }
+
+        private fun resolveLabelFor(context: Context, pkg: String): String =
+            InstalledAppsHelper.resolveAppLabel(context, pkg)
+
+        private fun recordDecisionFor(
+            context: Context,
+            postTimeMs: Long,
+            pkg: String,
+            title: String,
+            outcome: CaptureOutcome,
+            detail: String
+        ) {
+            runCatching {
+                NotificationCaptureLog.record(
+                    context,
+                    CaptureDecision(
+                        packageName = pkg,
+                        appLabel = resolveLabelFor(context, pkg),
+                        title = title,
+                        outcome = outcome,
+                        detail = detail,
+                        timestampMs = postTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                )
+            }
+        }
+
+        @Suppress("LongMethod")
+        internal suspend fun enqueueExtractedLocked(
+            appContext: Context,
+            postTimeMs: Long,
+            eventKey: String,
+            pkg: String,
+            title: String,
+            conversationTitle: String,
+            fallbackBody: String,
+            messagingLines: List<NotificationMessageExtractor.MessageLine>,
+            whenMs: Long,
+            postedNowMs: Long,
+            groupKey: String,
+            sourceLabel: String
+        ): List<Long> {
+            val powerMgr = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_capture_wl")
+            runCatching { wakeLock?.acquire(10_000L) }
+            try {
+                val app = appContext as? HisnApplication ?: return emptyList()
+                NotificationDedupeTracker.warm(app, postedNowMs)
+
+                val body = if (messagingLines.isNotEmpty()) {
+                    val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, postedNowMs)
+                    if (deltaLines.isEmpty()) {
+                        recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
+                        return emptyList()
+                    }
+                    NotificationMessageExtractor.formatMessageLines(deltaLines)
+                } else {
+                    fallbackBody
+                }
+                val combined = NotificationMatcher.extractNotificationText(title, body)
+                if (combined.isBlank()) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.NO_TEXT, "لا عنوان ولا نص في الإشعار")
+                    return emptyList()
+                }
+
+                val preHash = com.example.data.DispatchIdentity.notificationKey(
+                    packageName = pkg,
+                    label = title,
+                    body = combined
+                )
+                if (NotificationDedupeTracker.isDuplicate(eventKey, pkg, preHash, whenMs, postedNowMs)) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "تم تجاهل إشعار مكرر")
+                    return emptyList()
+                }
+
+                val securityRepo = app.securityRepository
+                val dispatchDao = app.database.smsDispatchDao()
+
+                val license = securityRepo.evaluateActiveLicense()
+                if (license !is LicenseSessionState.ActiveUser) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.LICENSE_INACTIVE, "")
+                    return emptyList()
+                }
+
+                val audit = securityRepo.runSecurityAudit()
+                if (audit.hasCriticalThreat) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.SECURITY_BLOCKED, "")
+                    return emptyList()
+                }
+
+                val appLabel = resolveLabelFor(appContext, pkg)
+                recordRecentPreview(
+                    CapturedNotificationPreview(
+                        packageName = pkg,
+                        appLabel = appLabel,
+                        title = title,
+                        body = body,
+                        timestampMs = postTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                    )
+                )
+
+                val config = securityRepo.getForwardingConfig()
+                val blocked = when {
+                    !config.isForwardingEnabled -> CaptureOutcome.SOURCE_OFF
+                    !config.notificationForwardingEnabled -> CaptureOutcome.SOURCE_OFF
+                    !config.notificationRuleVerified -> CaptureOutcome.RULE_NOT_VERIFIED
+                    !config.isDestinationReady -> CaptureOutcome.DESTINATION_NOT_READY
+                    else -> null
+                }
+                if (blocked != null) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, blocked, "")
+                    return emptyList()
+                }
+
+                val targets = InboundQueueWriter.targetsFor(config)
+                val matchingTargets = targets.filter { destination ->
+                    BotRoutingPolicy.allowsNotification(destination, config, pkg, title, body)
+                }
+                if (matchingTargets.isEmpty()) {
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name)
+                    return emptyList()
+                }
+
+                val now = System.currentTimeMillis()
+                val mirroredFor = matchingSmsDestinationsFor(app, config, postTimeMs, pkg, title, body, now)
+                val isSmsApp = runCatching { Telephony.Sms.getDefaultSmsPackage(app) == pkg }.getOrDefault(false)
+                val boxName = NotificationMessageExtractor.resolveBoxName(
+                    conversationTitle = conversationTitle,
+                    title = title,
+                    messagingLines = messagingLines,
+                    appLabel = appLabel
+                )
+                val senderLabel = NotificationMessageExtractor.formatSenderLabel(
+                    appLabel = appLabel,
+                    boxName = boxName,
+                    isSmsAppNotification = isSmsApp
+                )
+                val dedupeHash = preHash
+                var enqueuedAny = false
+                var repeatNotification = false
+                val pooledTargets = TelegramDestinationDispatch.collapseByChatPool(matchingTargets)
+                val insertedIds = ArrayList<Long>(pooledTargets.size)
+                app.database.withTransaction {
+                    for (destination in pooledTargets) {
+                        val memberIds = TelegramDestinationDispatch.poolMemberIds(destination, config.destinations)
+                        if (memberIds.any { it in mirroredFor }) continue
+                        if (memberIds.any { memberId ->
+                                dispatchDao.countRecentWithHash(
+                                    dedupeHash,
+                                    memberId,
+                                    now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS
+                                ) > 0
+                            }
+                        ) {
+                            repeatNotification = true
+                            continue
+                        }
+                        val newId = dispatchDao.insert(
+                            SmsDispatchEntity(
+                                originalSender = senderLabel,
+                                matchedSection = appLabel,
+                                messageBody = TextCut.at(combined, NotificationMessageExtractor.MAX_EXTRACTED_CHARS),
+                                targetPhone = destination.phone,
+                                subscriptionId = -1,
+                                sendSubscriptionId = config.preferredSubscriptionId,
+                                dedupeHash = dedupeHash,
+                                destinationId = destination.id,
+                                destinationLabel = destination.displayLabel(),
+                                channel = if (destination.kind == DestinationKind.SMS) "SMS" else "TELEGRAM",
+                                status = DispatchStatus.PENDING,
+                                createdAtMs = now,
+                                updatedAtMs = now
+                            )
+                        )
+                        if (newId > 0L) insertedIds.add(newId)
+                        enqueuedAny = true
+                    }
+                }
+                if (!enqueuedAny) {
+                    if (messagingLines.isNotEmpty()) {
+                        NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
+                    }
+                    val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {
+                        CaptureOutcome.DUPLICATE_OF_SMS
+                    } else {
+                        CaptureOutcome.DUPLICATE_RECENT
+                    }
+                    recordDecisionFor(appContext, postTimeMs, pkg, title, reason, "")
+                    return emptyList()
+                }
+
+                NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now, app)
+                if (messagingLines.isNotEmpty()) {
+                    NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
+                }
+                val baseDetail = when {
+                    mirroredFor.isNotEmpty() -> "مكرر من رسالة SMS لبعض الوجهات"
+                    boxName.isNotEmpty() && isSmsApp -> "$appLabel • صندوق: $boxName"
+                    boxName.isNotEmpty() -> "$appLabel • $boxName"
+                    else -> appLabel
+                }
+                val detail = if (sourceLabel.isNotBlank()) "$baseDetail ($sourceLabel)" else baseDetail
+                NotificationGroupTracker.noteChild(groupKey, postedNowMs, combined)
+                recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.FORWARDED, detail)
+                EvidenceLedger.onCaptureQueued(appContext, pkg, appLabel)
+                ScreenWake.wake(appContext)
+                return insertedIds
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                recordDecisionFor(
+                    appContext,
+                    postTimeMs,
+                    pkg,
+                    title,
+                    CaptureOutcome.CAPTURE_ERROR,
+                    t.javaClass.simpleName.ifBlank { "error" }
+                )
+                return emptyList()
+            } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
+            }
+        }
+
+        private suspend fun matchingSmsDestinationsFor(
+            app: HisnApplication,
+            config: ForwardingConfig,
+            postTimeMs: Long,
+            pkg: String,
+            title: String,
+            body: String,
+            now: Long
+        ): Set<String> {
+            if (!SmsMirrorPolicy.canMirror(
+                    config.isSmsSourceReady,
+                    PermissionsHelper.hasSmsReadPermission(app),
+                    Telephony.Sms.getDefaultSmsPackage(app) == pkg
+                )
+            ) {
+                return emptySet()
+            }
+            val postedAt = postTimeMs.takeIf { it > 0L } ?: now
+            val dao = app.database.smsDispatchDao()
+            val destinationIds = InboundQueueWriter.targetsFor(config).map { it.id }
+            repeat(MIRROR_ATTEMPTS) { attempt ->
+                if (attempt > 0) return@repeat
+                val identities = SmsInboxCatchUp.matchingNotificationIdentities(app, postedAt, title, body)
+                if (identities.isEmpty()) return@repeat
+                val written = SmsInboxCatchUp.run(app, app.securityRepository, config, app.database)
+                if (written > 0 && !SmsForwardService.startOrKick(app)) SmsWatchdogJobService.schedule(app)
+                val mirrored = SmsMirrorPolicy.mirroredDestinations(
+                    SmsMirrorPolicy.Context(
+                        smsSourceReady = config.isSmsSourceReady,
+                        hasSmsReadPermission = true,
+                        isDefaultSmsPackage = true,
+                        identities = identities,
+                        destinationIds = destinationIds
+                    )
+                ) { identity, destinationId -> dao.countRecentWithHash(identity, destinationId, Long.MIN_VALUE) > 0 }
+                if (mirrored.isNotEmpty()) return mirrored
+            }
+            return emptySet()
+        }
+
+        internal suspend fun dispatchCapturedIds(appContext: Context, insertedIds: List<Long>) {
+            val powerMgr = appContext.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val wakeLock = powerMgr?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "hisn:notif_dispatch_wl")
+            runCatching { wakeLock?.acquire(25_000L) }
+            try {
+                val dispatcher = SmsDispatcher(appContext)
+                for (id in insertedIds) {
+                    runCatching { dispatcher.sendSingleDispatchNow(id) }
+                }
+                SmsWatchdogJobService.schedule(appContext)
+                SmsForwardService.startOrKick(appContext)
+            } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
+            }
+        }
+
+        suspend fun enqueueFromAccessibility(
+            appContext: Context,
+            postTimeMs: Long,
+            eventKey: String,
+            pkg: String,
+            title: String,
+            conversationTitle: String,
+            fallbackBody: String,
+            messagingLines: List<NotificationMessageExtractor.MessageLine>,
+            whenMs: Long,
+            postedNowMs: Long,
+            groupKey: String
+        ) {
+            val insertedIds = captureMutex.withLock {
+                enqueueExtractedLocked(
+                    appContext = appContext,
+                    postTimeMs = postTimeMs,
+                    eventKey = eventKey,
+                    pkg = pkg,
+                    title = title,
+                    conversationTitle = conversationTitle,
+                    fallbackBody = fallbackBody,
+                    messagingLines = messagingLines,
+                    whenMs = whenMs,
+                    postedNowMs = postedNowMs,
+                    groupKey = groupKey,
+                    sourceLabel = "التقاط احتياطي"
+                )
+            }
+            if (insertedIds.isNotEmpty()) {
+                dispatchCapturedIds(appContext, insertedIds)
+            }
         }
     }
 }

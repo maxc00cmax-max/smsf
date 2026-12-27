@@ -37,12 +37,39 @@ object NotificationMessageExtractor {
         return selected.take(MAX_EXTRACTED_CHARS)
     }
 
+    /** Includes WearableExtender multi-page text when primary notification extras only show a stub. */
+    fun extractBodyDeep(notification: Notification): String {
+        val primary = extractBody(notification.extras, notification.tickerText)
+            .ifBlank { extractBody(notification.publicVersion?.extras, notification.publicVersion?.tickerText) }
+        if (primary.isNotBlank()) return primary
+        val pages = runCatching { Notification.WearableExtender(notification).pages }.getOrDefault(emptyList())
+        if (pages.isEmpty()) return ""
+        return pages.mapNotNull { page ->
+            extractBody(page.extras, page.tickerText).takeIf { it.isNotBlank() }
+        }.distinct().joinToString("\n").take(MAX_EXTRACTED_CHARS)
+    }
+
     fun extractBestTitle(extras: Bundle?, publicExtras: Bundle? = null): String {
         val title = safeCharSequence(extras, Notification.EXTRA_TITLE)
             .ifBlank { safeCharSequence(extras, Notification.EXTRA_TITLE_BIG) }
+            .ifBlank { extractFirstPersonName(extras) }
         if (title.isNotEmpty()) return title
         return safeCharSequence(publicExtras, Notification.EXTRA_TITLE)
             .ifBlank { safeCharSequence(publicExtras, Notification.EXTRA_TITLE_BIG) }
+            .ifBlank { extractFirstPersonName(publicExtras) }
+    }
+
+    private fun extractFirstPersonName(extras: Bundle?): String {
+        if (extras == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return ""
+        return runCatching {
+            val people = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, android.app.Person::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                extras.getParcelableArrayList<android.app.Person>(Notification.EXTRA_PEOPLE_LIST)
+            }
+            people?.firstNotNullOfOrNull { it.name?.toString()?.trim()?.takeIf { n -> n.isNotEmpty() } }.orEmpty()
+        }.getOrDefault("")
     }
 
     /** Pure formatter kept separate from Bundle parsing so unit tests can verify every shape. */

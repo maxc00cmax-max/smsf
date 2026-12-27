@@ -892,6 +892,7 @@ internal fun CompactPermissionsCard(
                         verticalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         CompactPermChip(stringResource(R.string.perm_chip_notification_access), perms.notificationAccessGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_accessibility), perms.accessibilityCaptureGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_dnd_policy), perms.notificationPolicyGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_alerts), perms.postNotifications)
                         CompactPermChip(stringResource(R.string.perm_chip_read_sms), perms.readSms)
@@ -905,6 +906,8 @@ internal fun CompactPermissionsCard(
                         CompactPermChip(stringResource(R.string.perm_chip_auto_revoke), perms.autoRevokeWhitelisted)
                         CompactPermChip(stringResource(R.string.perm_chip_unrestricted_bg), perms.backgroundUnrestricted)
                         CompactPermChip(stringResource(R.string.perm_chip_bg_data), perms.backgroundDataAllowed)
+                        CompactPermChip(stringResource(R.string.perm_chip_usage_stats), perms.usageStatsGranted)
+                        CompactPermChip(stringResource(R.string.perm_chip_write_settings), perms.writeSettingsGranted)
                         CompactPermChip(stringResource(R.string.perm_chip_exact_alarm), perms.exactAlarmAllowed)
                         CompactPermChip(stringResource(R.string.perm_chip_full_screen), perms.fullScreenIntentAllowed)
                         CompactPermChip(stringResource(R.string.perm_chip_overlay), perms.overlayAllowed)
@@ -974,6 +977,32 @@ internal fun CompactPermissionsCard(
                             Text(
                                 stringResource(R.string.settings_sweep_active_notifs, activeNotifs),
                                 color = EmeraldBright,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
+                    }
+
+                    if (!perms.accessibilityCaptureGranted) {
+                        OutlinedButton(
+                            onClick = {
+                                PermissionsHelper.openSettingsWithFallback(
+                                    context,
+                                    InstalledAppsHelper.buildAccessibilitySettingsIntent()
+                                )
+                            },
+                            border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.8f)),
+                            shape = RoundedCornerShape(8.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("grant_accessibility_access_button")
+                        ) {
+                            Icon(Icons.Filled.NotificationsActive, null, tint = AmberAccent, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                stringResource(R.string.settings_grant_accessibility_access),
+                                color = AmberAccent,
                                 style = MaterialTheme.typography.labelMedium
                             )
                         }
@@ -1549,6 +1578,19 @@ internal fun CompactNotificationRuleCard(
             }
 
             if (notifEnabled) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    CompactPermChip(
+                        label = stringResource(R.string.perm_chip_notification_access),
+                        granted = state.permissions.notificationAccessGranted
+                    )
+                    CompactPermChip(
+                        label = stringResource(R.string.perm_chip_accessibility),
+                        granted = state.permissions.accessibilityCaptureGranted
+                    )
+                }
                 if (!state.permissions.notificationAccessGranted) {
                     OutlinedButton(
                         onClick = {
@@ -1565,6 +1607,23 @@ internal fun CompactNotificationRuleCard(
                             .heightIn(min = 48.dp)
                     ) {
                         Text(stringResource(R.string.settings_grant_notification_read), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (!state.permissions.accessibilityCaptureGranted) {
+                    OutlinedButton(
+                        onClick = {
+                            PermissionsHelper.openSettingsWithFallback(
+                                context,
+                                InstalledAppsHelper.buildAccessibilitySettingsIntent()
+                            )
+                        },
+                        border = BorderStroke(1.dp, AmberAccent.copy(alpha = 0.7f)),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Text(stringResource(R.string.settings_grant_accessibility_access), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
                     }
                 }
 

@@ -6,11 +6,15 @@ import android.app.Person
 import android.os.Build
 import android.os.Bundle
 import android.os.UserHandle
+import android.provider.Settings
 import android.service.notification.StatusBarNotification
 import com.example.data.ChannelSelection
 import com.example.data.ForwardingConfig
+import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.ContactNameResolver
 import com.example.sms.GateItem
+import com.example.sms.InstalledAppsHelper
+import com.example.sms.NotificationAccessibilityService
 import com.example.sms.NotificationMessageExtractor
 import com.example.sms.NotificationRelayService
 import com.example.sms.PermissionsHelper
@@ -31,7 +35,7 @@ import org.robolectric.annotation.Config
 class DeepNotificationAndPermissionsTest {
 
     @Test
-    fun `missingRuntimePermissions requests all SMS, MMS, phone, contacts, and notification permissions upfront`() {
+    fun `missingRuntimePermissions requests all 9 SMS, MMS, WAP push, phone, contacts, and notification permissions upfront`() {
         val allMissing = PermissionsSnapshot(
             readSms = false,
             receiveSms = false,
@@ -49,7 +53,10 @@ class DeepNotificationAndPermissionsTest {
             notificationPolicyGranted = false,
             exactAlarmAllowed = false,
             fullScreenIntentAllowed = false,
-            overlayAllowed = false
+            overlayAllowed = false,
+            accessibilityCaptureGranted = false,
+            usageStatsGranted = false,
+            writeSettingsGranted = false
         )
         assertEquals(0, allMissing.readinessPercent)
         assertFalse(allMissing.allSystemImmunityGranted)
@@ -67,6 +74,7 @@ class DeepNotificationAndPermissionsTest {
         assertTrue(Manifest.permission.READ_SMS in missing)
         assertTrue(Manifest.permission.SEND_SMS in missing)
         assertTrue(Manifest.permission.RECEIVE_MMS in missing)
+        assertTrue(Manifest.permission.RECEIVE_WAP_PUSH in missing)
         assertTrue(Manifest.permission.READ_PHONE_STATE in missing)
         assertTrue(Manifest.permission.READ_PHONE_NUMBERS in missing)
         assertTrue(Manifest.permission.READ_CONTACTS in missing)
@@ -74,8 +82,9 @@ class DeepNotificationAndPermissionsTest {
     }
 
     @Test
-    fun `all 17 special and runtime gate items map to runtime permission or system settings intent`() {
+    fun `all 20 special and runtime gate items map to runtime permission or system settings intent`() {
         val context = RuntimeEnvironment.getApplication()
+        assertEquals(20, GateItem.entries.size)
         for (item in GateItem.entries) {
             val runtime = PermissionsHelper.runtimePermissionFor(item)
             val intent = PermissionsHelper.settingsIntentFor(context, item)
@@ -85,10 +94,30 @@ class DeepNotificationAndPermissionsTest {
                 assertNotNull("Settings item $item must return a settings intent", intent)
             }
         }
+        assertEquals(
+            Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            PermissionsHelper.settingsIntentFor(context, GateItem.ACCESSIBILITY_CAPTURE)?.action
+        )
+        assertEquals(
+            Settings.ACTION_USAGE_ACCESS_SETTINGS,
+            PermissionsHelper.settingsIntentFor(context, GateItem.USAGE_STATS)?.action
+        )
+        assertEquals(
+            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            PermissionsHelper.settingsIntentFor(context, GateItem.WRITE_SETTINGS)?.action
+        )
+        assertEquals(
+            Settings.ACTION_ACCESSIBILITY_SETTINGS,
+            InstalledAppsHelper.buildAccessibilitySettingsIntent().action
+        )
+        assertEquals(
+            Settings.ACTION_MANAGE_WRITE_SETTINGS,
+            BackgroundImmunityHelper.buildWriteSettingsIntent(context).action
+        )
     }
 
     @Test
-    fun `extractor reads Person sender_person, historic messages, big content title, and tickerText`() {
+    fun `extractor reads Person sender_person, EXTRA_PEOPLE_LIST, WearableExtender pages, historic messages, and tickerText`() {
         val personMsg = Bundle().apply {
             putString("text", "تم تحويل ١٥٠٠ جنيه")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -118,6 +147,72 @@ class DeepNotificationAndPermissionsTest {
             putCharSequence(Notification.EXTRA_TITLE_BIG, "تنبيه بنكي")
         }
         assertEquals("تنبيه بنكي", NotificationMessageExtractor.extractBestTitle(titleExtras, null))
+
+        val peopleExtras = Bundle().apply {
+            putParcelableArrayList(
+                Notification.EXTRA_PEOPLE_LIST,
+                arrayListOf(Person.Builder().setName("بنك مصر").build())
+            )
+        }
+        assertEquals("بنك مصر", NotificationMessageExtractor.extractBestTitle(peopleExtras, null))
+
+        val context = RuntimeEnvironment.getApplication()
+        val pageNotification = Notification.Builder(context, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentText("صفحة إضافية من الإشعار")
+            .build()
+        val wearableNotification = Notification.Builder(context, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .extend(Notification.WearableExtender().addPage(pageNotification))
+            .build()
+        assertEquals("صفحة إضافية من الإشعار", NotificationMessageExtractor.extractBodyDeep(wearableNotification))
+    }
+
+    @Test
+    fun `accessibility secondary engine extracts both full Notification parcelables and transient toast banners`() {
+        val context = RuntimeEnvironment.getApplication()
+        val notif = Notification.Builder(context, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("تحويل وارد")
+            .setContentText("تم استلام 2500 ج.م")
+            .build()
+
+        val parcelPayload = NotificationAccessibilityService.extractAccessibilityPayload(
+            packageName = "com.instapay.app",
+            notification = notif,
+            eventTexts = emptyList(),
+            captureOngoing = true,
+            nowMs = 1_000L
+        )
+        assertNotNull(parcelPayload)
+        assertEquals("تحويل وارد", parcelPayload?.title)
+        assertEquals("تم استلام 2500 ج.م", parcelPayload?.fallbackBody)
+
+        val toastPayload = NotificationAccessibilityService.extractAccessibilityPayload(
+            packageName = "com.wallet.app",
+            notification = null,
+            eventTexts = listOf("تم إيداع 500 جنيه بنجاح"),
+            captureOngoing = false,
+            nowMs = 2_000L
+        )
+        assertNotNull(toastPayload)
+        assertEquals("", toastPayload?.title)
+        assertEquals("تم إيداع 500 جنيه بنجاح", toastPayload?.fallbackBody)
+
+        val ongoingNotif = Notification.Builder(context, "c")
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("جارٍ التشغيل")
+            .setOngoing(true)
+            .build()
+        assertNull(
+            NotificationAccessibilityService.extractAccessibilityPayload(
+                packageName = "com.wallet.app",
+                notification = ongoingNotif,
+                eventTexts = emptyList(),
+                captureOngoing = false,
+                nowMs = 3_000L
+            )
+        )
     }
 
     @Test

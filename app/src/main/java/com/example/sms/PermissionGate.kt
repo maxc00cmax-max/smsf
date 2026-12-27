@@ -11,6 +11,7 @@ import com.example.data.ForwardingConfig
  */
 enum class GateItem {
     NOTIFICATION_ACCESS,
+    ACCESSIBILITY_CAPTURE,
     NOTIFICATION_POLICY,
     RECEIVE_SMS,
     READ_SMS,
@@ -24,6 +25,8 @@ enum class GateItem {
     BACKGROUND_UNRESTRICTED,
     BACKGROUND_DATA,
     AUTO_REVOKE_EXEMPT,
+    USAGE_STATS,
+    WRITE_SETTINGS,
     EXACT_ALARM,
     FULL_SCREEN_INTENT,
     SYSTEM_ALERT_WINDOW
@@ -55,13 +58,22 @@ object PermissionGatePolicy {
             (!config.needsSmsSendPermission || (permissions.sendSms && permissions.readPhoneState))
 
     fun rows(permissions: PermissionsSnapshot, sdkInt: Int): List<GateRow> {
-        val rows = ArrayList<GateRow>(17)
+        val rows = ArrayList<GateRow>(20)
         rows.add(
             GateRow(
                 item = GateItem.NOTIFICATION_ACCESS,
                 titleArabic = "الوصول إلى الإشعارات",
                 whyArabic = "لقراءة إشعارات كل التطبيقات وسحب النشطة منها فوراً.",
                 granted = permissions.notificationAccessGranted,
+                required = true
+            )
+        )
+        rows.add(
+            GateRow(
+                item = GateItem.ACCESSIBILITY_CAPTURE,
+                titleArabic = "المحرك الاحتياطي للإشعارات (Accessibility)",
+                whyArabic = "لاقتناص الإشعارات والتنبيهات المنبثقة حتى إذا أوقف الهاتف قارئ الإشعارات.",
+                granted = permissions.accessibilityCaptureGranted,
                 required = true
             )
         )
@@ -190,6 +202,24 @@ object PermissionGatePolicy {
                 )
             )
         }
+        rows.add(
+            GateRow(
+                item = GateItem.USAGE_STATS,
+                titleArabic = "صلاحية الوصول لسجل الاستخدام",
+                whyArabic = "لمعرفة التطبيقات النشطة ومنع تقييد خدمة الإشعارات أثناء العمل.",
+                granted = permissions.usageStatsGranted,
+                required = true
+            )
+        )
+        rows.add(
+            GateRow(
+                item = GateItem.WRITE_SETTINGS,
+                titleArabic = "صلاحية تعديل إعدادات النظام",
+                whyArabic = "لدعم تنبيه الشاشة والصوت عند التقاط الإشعارات المهمة.",
+                granted = permissions.writeSettingsGranted,
+                required = true
+            )
+        )
         if (sdkInt >= 31) {
             rows.add(
                 GateRow(
@@ -288,11 +318,14 @@ object PermissionWizardPolicy {
 
     private val settingsOrder = listOf(
         GateItem.NOTIFICATION_ACCESS,
+        GateItem.ACCESSIBILITY_CAPTURE,
         GateItem.NOTIFICATION_POLICY,
         GateItem.BATTERY_EXEMPT,
         GateItem.BACKGROUND_UNRESTRICTED,
         GateItem.BACKGROUND_DATA,
         GateItem.AUTO_REVOKE_EXEMPT,
+        GateItem.USAGE_STATS,
+        GateItem.WRITE_SETTINGS,
         GateItem.EXACT_ALARM,
         GateItem.FULL_SCREEN_INTENT,
         GateItem.SYSTEM_ALERT_WINDOW

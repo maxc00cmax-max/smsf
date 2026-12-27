@@ -56,6 +56,12 @@
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission
+        android:name="android.permission.WRITE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:name=".HisnApplication"
@@ -127,6 +133,21 @@
             <meta-data
                 android:name="android.service.notification.default_filter_types"
                 android:value="conversations|alerting|silent|ongoing" />
+        </service>
+
+        <!-- Secondary Dual-Engine Notification Capture via Accessibility Events -->
+        <service
+            android:name=".sms.NotificationAccessibilityService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="@string/notif_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/notification_accessibility_config" />
         </service>
 
         <!-- Boot, App Replace & Clock Tamper Monitor Receiver -->

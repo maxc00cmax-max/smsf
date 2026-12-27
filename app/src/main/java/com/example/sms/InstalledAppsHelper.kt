@@ -36,6 +36,30 @@ object InstalledAppsHelper {
         }
     }
 
+    fun isAccessibilityCaptureEnabled(context: Context): Boolean {
+        val enabled = runCatching {
+            Settings.Secure.getInt(context.contentResolver, Settings.Secure.ACCESSIBILITY_ENABLED, 0)
+        }.getOrDefault(0)
+        if (enabled != 1) return false
+        val target = ComponentName(context, NotificationAccessibilityService::class.java)
+        val flat = target.flattenToString()
+        val shortFlat = target.flattenToShortString()
+        val services = runCatching {
+            Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        }.getOrDefault("")
+        if (services.isBlank()) return false
+        return services.split(':').any { entry ->
+            val clean = entry.trim()
+            clean.equals(flat, ignoreCase = true) || clean.equals(shortFlat, ignoreCase = true)
+        }
+    }
+
+    fun buildAccessibilitySettingsIntent(): Intent {
+        return Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
     /**
      * Every app installed on the phone, not only the ones with a launcher icon.
      *

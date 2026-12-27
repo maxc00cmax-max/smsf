@@ -45,6 +45,7 @@ import com.example.R
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
 import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
@@ -169,6 +170,11 @@ fun LazyListScope.userHeroSection(
                                             PermissionsHelper.buildNotificationListenerDetailIntent(context),
                                             notificationListFallback = true
                                         )
+                                    !perms.accessibilityCaptureGranted ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            InstalledAppsHelper.buildAccessibilitySettingsIntent()
+                                        )
                                     !perms.notificationPolicyGranted ->
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
@@ -185,6 +191,16 @@ fun LazyListScope.userHeroSection(
                                         PermissionsHelper.openSettingsWithFallback(
                                             context,
                                             BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
+                                        )
+                                    !perms.usageStatsGranted ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildUsageAccessSettingsIntent(context)
+                                        )
+                                    !perms.writeSettingsGranted ->
+                                        PermissionsHelper.openSettingsWithFallback(
+                                            context,
+                                            BackgroundImmunityHelper.buildWriteSettingsIntent(context)
                                         )
                                     !perms.overlayAllowed ->
                                         PermissionsHelper.openSettingsWithFallback(
