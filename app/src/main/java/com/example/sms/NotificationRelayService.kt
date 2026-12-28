@@ -384,8 +384,13 @@ class NotificationRelayService : NotificationListenerService() {
                 val app = appContext as? HisnApplication ?: return emptyList()
                 NotificationDedupeTracker.warm(app, postedNowMs)
 
+                // The delta is compared per conversation, not per engine key: the two capture
+                // engines key the same post differently, and a shared conversation key is what
+                // stops the accessibility engine re-sending lines the listener already sent.
+                val conversationKey =
+                    NotificationDedupeTracker.conversationKey(pkg, title, conversationTitle)
                 val body = if (messagingLines.isNotEmpty()) {
-                    val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(eventKey, messagingLines, postedNowMs)
+                    val deltaLines = NotificationDedupeTracker.extractNewMessagingLines(conversationKey, messagingLines, postedNowMs)
                     if (deltaLines.isEmpty()) {
                         recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.DUPLICATE_RECENT, "لا توجد رسائل جديدة في المحادثة")
                         return emptyList()
@@ -515,7 +520,7 @@ class NotificationRelayService : NotificationListenerService() {
                 }
                 if (!enqueuedAny) {
                     if (messagingLines.isNotEmpty()) {
-                        NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
+                        NotificationDedupeTracker.recordMessagingLines(conversationKey, messagingLines, now, app)
                     }
                     val reason = if (mirroredFor.isNotEmpty() && !repeatNotification) {
                         CaptureOutcome.DUPLICATE_OF_SMS
@@ -528,7 +533,7 @@ class NotificationRelayService : NotificationListenerService() {
 
                 NotificationDedupeTracker.recordForwarded(eventKey, pkg, dedupeHash, whenMs, now, app)
                 if (messagingLines.isNotEmpty()) {
-                    NotificationDedupeTracker.recordMessagingLines(eventKey, messagingLines, now, app)
+                    NotificationDedupeTracker.recordMessagingLines(conversationKey, messagingLines, now, app)
                 }
                 val baseDetail = when {
                     mirroredFor.isNotEmpty() -> "مكرر من رسالة SMS لبعض الوجهات"

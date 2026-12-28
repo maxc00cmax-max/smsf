@@ -99,6 +99,18 @@ object NotificationDedupeTracker {
         }
     }
 
+    /**
+     * The conversation a MessagingStyle notification belongs to, whichever engine saw it.
+     *
+     * The listener keys a notification by its system key and the accessibility engine by its own
+     * event key, so the two never match. The line-delta comparison therefore hangs off the
+     * conversation instead: without it the listener forwards only the new line of an update and
+     * the accessibility engine then forwards the whole visible list as a second message.
+     */
+    fun conversationKey(packageName: String, title: String, conversationTitle: String): String =
+        "conv|${packageName.trim()}|${SectionMatcher.normalizeText(title)}|" +
+            SectionMatcher.normalizeText(conversationTitle)
+
     fun isDuplicate(
         notificationKey: String,
         packageName: String,
