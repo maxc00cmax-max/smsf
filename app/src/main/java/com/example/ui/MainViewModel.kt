@@ -2522,6 +2522,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 current
             }
         }
+        // A destination was saved: whatever was held because nothing could receive it goes back to
+        // the queue on its own, in the order it arrived.
+        withContext(Dispatchers.IO) {
+            runCatching {
+                com.example.sms.SmsDispatcher(app).releaseBlocked(
+                    com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED
+                )
+            }
+        }
         val perms = withContext(Dispatchers.IO) { PermissionsHelper.getSnapshot(app) }
         if (refreshed.notificationForwardingEnabled && perms.notificationAccessGranted) {
             NotificationRelayService.rebindIfNeeded(app)

@@ -99,7 +99,12 @@ class NotificationRelayService : NotificationListenerService() {
         // forwarding is off. This happens before any text is extracted, so an app that was not
         // chosen never has its notification read.
         val policy = NotificationCapturePolicy.load(applicationContext)
-        if (!policy.allows(pkg)) return
+        if (!policy.allows(pkg)) {
+            // Not read, by design: the shop has not chosen this app. It is still recorded, because a
+            // silent drop is the one thing the capture log exists to prevent.
+            recordDecision(item, pkg, "", CaptureOutcome.OUTSIDE_CAPTURE_POLICY, "")
+            return
+        }
         EvidenceLedger.onCaptureAllowed(applicationContext)
 
         val notification = item.notification ?: return
@@ -336,6 +341,47 @@ class NotificationRelayService : NotificationListenerService() {
             _recentPreviews.value = updated
         }
 
+        /**
+         * Keeps a captured notification that nothing could receive, with its full text and its
+         * place in the order, as a held row. The release matrix owns the way out: saving a
+         * destination fires CONFIG_SAVED and the row goes back to the queue on its own.
+         */
+        private suspend fun holdCapture(
+            context: Context,
+            postTimeMs: Long,
+            pkg: String,
+            title: String,
+            body: String,
+            appLabel: String,
+            dedupeHash: String,
+            reason: String
+        ) {
+            runCatching {
+                val app = context as? HisnApplication ?: return
+                val dao = app.database.smsDispatchDao()
+                val now = System.currentTimeMillis()
+                if (dao.countRecentWithHash(dedupeHash, "", now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS) > 0) return
+                dao.insert(
+                    SmsDispatchEntity(
+                        originalSender = appLabel.ifBlank { pkg },
+                        matchedSection = appLabel.ifBlank { pkg },
+                        messageBody = body,
+                        targetPhone = "",
+                        subscriptionId = -1,
+                        dedupeHash = dedupeHash,
+                        destinationId = "",
+                        destinationLabel = "",
+                        channel = "",
+                        status = DispatchStatus.FAILED,
+                        errorReason = reason,
+                        createdAtMs = postTimeMs.takeIf { it > 0L } ?: now,
+                        updatedAtMs = now
+                    )
+                )
+                EvidenceLedger.onCaptureAllowed(context)
+            }
+        }
+
         private fun resolveLabelFor(context: Context, pkg: String): String =
             InstalledAppsHelper.resolveAppLabel(context, pkg)
 
@@ -345,7 +391,8 @@ class NotificationRelayService : NotificationListenerService() {
             pkg: String,
             title: String,
             outcome: CaptureOutcome,
-            detail: String
+            detail: String,
+            body: String = ""
         ) {
             runCatching {
                 NotificationCaptureLog.record(
@@ -356,7 +403,8 @@ class NotificationRelayService : NotificationListenerService() {
                         title = title,
                         outcome = outcome,
                         detail = detail,
-                        timestampMs = postTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+                        timestampMs = postTimeMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        body = TextCut.at(body.trim(), 300)
                     )
                 )
             }
@@ -455,11 +503,34 @@ class NotificationRelayService : NotificationListenerService() {
                 }
 
                 val targets = InboundQueueWriter.targetsFor(config)
+                if (targets.isEmpty()) {
+                    // Nothing could receive it: that is a hold, not a refusal. The text is kept and
+                    // released by CONFIG_SAVED the moment a destination is ready.
+                    holdCapture(appContext, postTimeMs, pkg, title, combined, appLabel, preHash, "no_destination")
+                    recordDecisionFor(
+                        appContext, postTimeMs, pkg, title,
+                        CaptureOutcome.DESTINATION_NOT_READY, "no_destination", combined
+                    )
+                    return emptyList()
+                }
+                if (targets.all { !it.acceptNotifications }) {
+                    holdCapture(appContext, postTimeMs, pkg, title, combined, appLabel, preHash, "destination_muted")
+                    recordDecisionFor(
+                        appContext, postTimeMs, pkg, title,
+                        CaptureOutcome.DESTINATION_MUTED, "destination_muted", combined
+                    )
+                    return emptyList()
+                }
                 val matchingTargets = targets.filter { destination ->
                     BotRoutingPolicy.allowsNotification(destination, config, pkg, title, body)
                 }
                 if (matchingTargets.isEmpty()) {
-                    recordDecisionFor(appContext, postTimeMs, pkg, title, CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name)
+                    // The only real refusal: the shop's own filter. Its text is logged so the row is
+                    // not a mystery, and nothing is deleted.
+                    recordDecisionFor(
+                        appContext, postTimeMs, pkg, title,
+                        CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name, combined
+                    )
                     return emptyList()
                 }
 

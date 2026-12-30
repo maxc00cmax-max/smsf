@@ -16,6 +16,10 @@ enum class CaptureOutcome {
     SOURCE_OFF,
     RULE_NOT_VERIFIED,
     DESTINATION_NOT_READY,
+    /** Every destination has notifications switched off. Held, not refused. */
+    DESTINATION_MUTED,
+    /** The app is not in the capture policy, so its notification was never read. */
+    OUTSIDE_CAPTURE_POLICY,
     LICENSE_INACTIVE,
     SECURITY_BLOCKED,
     DUPLICATE_RECENT,
@@ -30,7 +34,9 @@ data class CaptureDecision(
     val title: String,
     val outcome: CaptureOutcome,
     val detail: String,
-    val timestampMs: Long
+    val timestampMs: Long,
+    /** The text that would have gone out, kept for the rows the user's own filter refused. */
+    val body: String = ""
 ) {
 
     val forwarded: Boolean get() = outcome == CaptureOutcome.FORWARDED
@@ -38,13 +44,15 @@ data class CaptureDecision(
     /** The reason in the words the shop reads, so the log needs no second translation step. */
     fun reasonArabic(): String = when (outcome) {
         CaptureOutcome.FORWARDED -> "خرج للطابور — بانتظار تأكيد الإرسال"
-        CaptureOutcome.NOT_MATCHED -> "لم تطابق قاعدة الإشعارات"
+        CaptureOutcome.NOT_MATCHED -> "رفضها فلتر الوجهة: تطبيق أو كلمة غير مطابقة"
         CaptureOutcome.NO_TEXT -> "إشعار بلا نص مقروء"
         CaptureOutcome.GROUP_SUMMARY_SKIPPED -> "ملخص مجموعة، وصل محتواه قبله"
         CaptureOutcome.ONGOING_SKIPPED -> "إشعار مستمر والتقاطها متوقف"
         CaptureOutcome.SOURCE_OFF -> "توجيه الإشعارات متوقف"
         CaptureOutcome.RULE_NOT_VERIFIED -> "قاعدة الإشعارات غير مختبرة"
-        CaptureOutcome.DESTINATION_NOT_READY -> "الهدف أو قناة الإرسال غير جاهزة"
+        CaptureOutcome.DESTINATION_NOT_READY -> "محتجزة: مفيش وجهة جاهزة — هتتحول لوحدها لما وجهة تجهز"
+        CaptureOutcome.DESTINATION_MUTED -> "محتجزة: الوجهة مقفول عليها استقبال الإشعارات — هتتحول لما يتفتح"
+        CaptureOutcome.OUTSIDE_CAPTURE_POLICY -> "التطبيق بره سياسة الالتقاط، فإشعاره ماتقرأش"
         CaptureOutcome.LICENSE_INACTIVE -> "الترخيص غير مفعّل"
         CaptureOutcome.SECURITY_BLOCKED -> "تم إيقافه: بيئة غير آمنة"
         CaptureOutcome.DUPLICATE_RECENT -> "مكرر خلال آخر ٣٠ ثانية"

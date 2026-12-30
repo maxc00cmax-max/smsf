@@ -43,7 +43,11 @@ object BlockedReasonRelease {
         "pool_exhausted" to Event.CONFIG_SAVED,
         "sms_permission_missing" to Event.PERMISSION_GRANTED,
         "sim_unavailable" to Event.SIM_PRESENT,
-        "invalid_target_phone" to Event.CONFIG_SAVED
+        "invalid_target_phone" to Event.CONFIG_SAVED,
+        // A captured notification held because nothing could receive it. It moves the moment the
+        // shop saves a destination that can.
+        "no_destination" to Event.CONFIG_SAVED,
+        "destination_muted" to Event.CONFIG_SAVED
     )
 
     /** The reasons released by an event, as codes the stored reason may start with. */

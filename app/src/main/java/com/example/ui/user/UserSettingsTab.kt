@@ -1640,6 +1640,18 @@ internal fun CompactNotificationRuleCard(
                     }
                 }
 
+                // The contradiction that silently stops messages: reading every app, while the
+                // destination refuses notifications. Saying it here is cheaper than debugging it.
+                val mutedDestinations = cfg.destinations.filter { it.enabled && !it.acceptNotifications }
+                if (captureAll && mutedDestinations.isNotEmpty()) {
+                    Text(
+                        text = "«كل التطبيقات» مفتوح، لكن ${mutedDestinations.joinToString("، ") { it.displayLabel() }} مقفول عليه استقبال إشعارات التطبيقات — الرسائل بتتحجز ومش بتوصل. افتح «استقبال إشعارات التطبيقات» في الوجهة.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberAccent,
+                        modifier = Modifier.testTag("capture_all_muted_warning")
+                    )
+                }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

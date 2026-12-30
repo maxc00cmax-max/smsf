@@ -93,6 +93,7 @@ object NotificationCaptureLog {
                     .put("outcome", entry.outcome.name)
                     .put("detail", entry.detail)
                     .put("at", entry.timestampMs)
+                    .put("body", entry.body)
             )
         }
         return array.toString()
@@ -113,7 +114,8 @@ object NotificationCaptureLog {
                     title = item.optString("title"),
                     outcome = outcome,
                     detail = item.optString("detail"),
-                    timestampMs = item.optLong("at", 0L)
+                    timestampMs = item.optLong("at", 0L),
+                    body = item.optString("body")
                 )
             )
         }
