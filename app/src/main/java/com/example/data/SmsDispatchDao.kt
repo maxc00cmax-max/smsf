@@ -100,17 +100,22 @@ interface SmsDispatchDao {
      * It is keyed on the body rather than on the capture route's identity, because one incoming SMS
      * can reach the queue through the receiver and through a notification, and those two rows never
      * share a hash. What they do share is the text that would arrive twice.
+     *
+     * The sender is part of the key: the same words from two different senders are two events, and
+     * suppressing the second one would swallow a real message.
      */
     @Query(
         """
         SELECT COUNT(*) FROM sms_dispatches
-        WHERE destinationId = :destinationId AND messageBody = :body AND id != :id
+        WHERE destinationId = :destinationId AND messageBody = :body
+          AND originalSender = :sender AND id != :id
           AND status IN ('SENT', 'DELIVERED') AND createdAtMs >= :sinceMs
         """
     )
     suspend fun countDeliveredSameBody(
         destinationId: String,
         body: String,
+        sender: String,
         id: Long,
         sinceMs: Long
     ): Int

@@ -22,6 +22,10 @@ import kotlinx.coroutines.launch
 class KeepAliveAlarmReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent?) {
+        FrameworkCallbackGuard.guard { onKeepAliveCallback(context, intent) }
+    }
+
+    private fun onKeepAliveCallback(context: Context, intent: Intent?) {
         if (intent?.action != ACTION_KEEP_ALIVE) return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {

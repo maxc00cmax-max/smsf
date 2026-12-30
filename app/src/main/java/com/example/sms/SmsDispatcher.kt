@@ -260,11 +260,19 @@ class SmsDispatcher(private val context: Context) {
         if (!isSimTest && dispatchDao.countDeliveredSameBody(
                 destinationId = item.destinationId,
                 body = item.messageBody,
+                sender = item.originalSender,
                 id = item.id,
                 sinceMs = claimNow - com.example.data.DispatchIdentity.WINDOW_MS
             ) > 0
         ) {
-            dispatchDao.updateStatus(item.id, DispatchStatus.SUPPRESSED, "تم منع إرسال مكرر لنفس النص", claimNow)
+            // The row stays in the log so the shop can see what happened and to whom.
+            val senderLabel = item.originalSender.ifBlank { "مرسل غير معروف" }
+            dispatchDao.updateStatus(
+                item.id,
+                DispatchStatus.SUPPRESSED,
+                "لم تُرسل: نفس النص من «$senderLabel» وصل الوجهة خلاص خلال آخر 5 دقايق. الصف محفوظ هنا للمراجعة.",
+                claimNow
+            )
             return AttemptOutcome.SUPPRESSED
         }
         EvidenceLedger.onSendAttempt(context, claimNow)

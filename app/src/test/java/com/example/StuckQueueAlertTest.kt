@@ -71,7 +71,7 @@ class StuckQueueAlertTest {
             override suspend fun getById(id: Long) = null
             override suspend fun heldRows(): List<com.example.data.SmsDispatchEntity> = emptyList()
             override suspend fun countRecentWithHash(hash: String, destinationId: String, sinceMs: Long) = 0
-            override suspend fun countDeliveredSameBody(destinationId: String, body: String, id: Long, sinceMs: Long) = 0
+            override suspend fun countDeliveredSameBody(destinationId: String, body: String, sender: String, id: Long, sinceMs: Long) = 0
             override suspend fun insert(entity: com.example.data.SmsDispatchEntity) = 0L
             override suspend fun claimForSend(id: Long, nowMs: Long) = 0
             override suspend fun updateStatus(id: Long, status: String, errorReason: String?, nowMs: Long) = Unit

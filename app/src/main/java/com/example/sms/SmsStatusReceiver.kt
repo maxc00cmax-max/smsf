@@ -17,6 +17,10 @@ import kotlinx.coroutines.launch
 class SmsStatusReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        FrameworkCallbackGuard.guard { onStatusCallback(context, intent) }
+    }
+
+    private fun onStatusCallback(context: Context, intent: Intent) {
         val dispatchId = intent.getLongExtra(EXTRA_DISPATCH_ID, -1L)
         val partIndex = intent.getIntExtra(EXTRA_PART_INDEX, -1)
         val partCount = intent.getIntExtra(EXTRA_PART_COUNT, 0)

@@ -52,6 +52,7 @@ class SmsCaptureWithoutNotificationsTest {
         override suspend fun countDeliveredSameBody(
             destinationId: String,
             body: String,
+            sender: String,
             id: Long,
             sinceMs: Long
         ): Int = 0

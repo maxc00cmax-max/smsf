@@ -140,7 +140,7 @@ class FullBackendAuditTest {
         )
         assertEquals(
             1,
-            dao.countDeliveredSameBody("dest-1", "Deposit 500 EGP", twinId, now - DispatchIdentity.WINDOW_MS)
+            dao.countDeliveredSameBody("dest-1", "Deposit 500 EGP", "VF-Cash", twinId, now - DispatchIdentity.WINDOW_MS)
         )
     }
 

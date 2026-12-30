@@ -24,6 +24,11 @@ class SmsWatchdogJobService : JobService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onStartJob(params: JobParameters?): Boolean {
+        FrameworkCallbackGuard.guard { runWatchdogPass(params) }
+        return true
+    }
+
+    private fun runWatchdogPass(params: JobParameters?) {
         scope.launch {
             try {
                 val app = applicationContext as? HisnApplication ?: return@launch
@@ -72,7 +77,6 @@ class SmsWatchdogJobService : JobService() {
                 jobFinished(params, false)
             }
         }
-        return true
     }
 
     override fun onStopJob(params: JobParameters?): Boolean {

@@ -13,6 +13,10 @@ import kotlinx.coroutines.launch
 class BootAndTimeReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
+        FrameworkCallbackGuard.guard { onBootOrTimeCallback(context, intent) }
+    }
+
+    private fun onBootOrTimeCallback(context: Context, intent: Intent) {
         val action = intent.action ?: return
         val pendingResult = goAsync()
         CoroutineScope(Dispatchers.IO).launch {

@@ -52,10 +52,11 @@ class DispatchIdentityAndArrivalTest {
         body: String = "تم إيداع 100 جنيه",
         destination: String = "b1",
         status: String = DispatchStatus.PENDING,
-        createdAtMs: Long = now
+        createdAtMs: Long = now,
+        sender: String = "VF-Cash"
     ) = SmsDispatchEntity(
         id = id,
-        originalSender = "VF-Cash",
+        originalSender = sender,
         matchedSection = "VF-Cash",
         messageBody = body,
         targetPhone = "",
@@ -94,22 +95,35 @@ class DispatchIdentityAndArrivalTest {
 
         assertEquals(
             1,
-            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", second, now - DispatchIdentity.WINDOW_MS)
+            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", "VF-Cash", second, now - DispatchIdentity.WINDOW_MS)
         )
         assertEquals(
             "a row never counts itself",
             0,
-            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", deliveredId, now - DispatchIdentity.WINDOW_MS)
+            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", "VF-Cash", deliveredId, now - DispatchIdentity.WINDOW_MS)
         )
         assertEquals(
             "another destination has its own copy",
             0,
-            dao.countDeliveredSameBody("b2", "تم إيداع 100 جنيه", second, now - DispatchIdentity.WINDOW_MS)
+            dao.countDeliveredSameBody("b2", "تم إيداع 100 جنيه", "VF-Cash", second, now - DispatchIdentity.WINDOW_MS)
         )
         assertEquals(
             "outside the window the same text is a new event",
             0,
-            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", second, now + DispatchIdentity.WINDOW_MS)
+            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", "VF-Cash", second, now + DispatchIdentity.WINDOW_MS)
+        )
+        // The delivered row above is from VF-Cash. The same words from another sender are another
+        // message: it must not be suppressed, and VF-Cash's own delivered copy must still count.
+        val otherSender = dao.insert(row(sender = "بنك تاني"))
+        assertEquals(
+            "the same words from a different sender are a different message",
+            0,
+            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", "بنك تاني", otherSender, now - DispatchIdentity.WINDOW_MS)
+        )
+        assertEquals(
+            "the sender that did send it still counts",
+            1,
+            dao.countDeliveredSameBody("b1", "تم إيداع 100 جنيه", "VF-Cash", otherSender, now - DispatchIdentity.WINDOW_MS)
         )
     }
 
