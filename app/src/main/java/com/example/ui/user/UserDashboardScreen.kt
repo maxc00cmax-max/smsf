@@ -117,7 +117,9 @@ fun UserDashboardScreen(
     onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "غير متاح") },
     onStartOfflineTokenEntry: () -> Unit,
     onStartAdminLogin: () -> Unit,
-    onBannerShown: () -> Unit
+    onBannerShown: () -> Unit,
+    onDismissGlobalScopePrompt: () -> Unit = {},
+    onAddGeneralBotForGlobalScope: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
@@ -138,6 +140,15 @@ fun UserDashboardScreen(
             snackbarHostState.showSnackbar(msg)
             onBannerShown()
         }
+    }
+
+    val scopePrompt = state.globalScopeBotPrompt
+    if (scopePrompt != null) {
+        GlobalScopeBotPromptDialog(
+            prompt = scopePrompt,
+            onDismiss = onDismissGlobalScopePrompt,
+            onConfirmAddBot = onAddGeneralBotForGlobalScope
+        )
     }
 
     if (activeSettingsPage != SettingsSubPage.HUB) {
@@ -164,7 +175,8 @@ fun UserDashboardScreen(
             onDismissDiagnostic = onDismissSettingsDiagnostic,
             onEndSession = onEndSession,
             onLockApp = onLockApp,
-            onChangePin = onChangePin
+            onChangePin = onChangePin,
+            onSwitchPage = { activeSettingsPage = it }
         )
         return
     }
@@ -522,7 +534,8 @@ fun UserDashboardScreen(
                     item(key = "settings_hub") {
                         SettingsHubCard(
                             state = state,
-                            onOpenPage = { activeSettingsPage = it }
+                            onOpenPage = { activeSettingsPage = it },
+                            onSendHealthReportToBots = onSendHealthReportToBots
                         )
                     }
 

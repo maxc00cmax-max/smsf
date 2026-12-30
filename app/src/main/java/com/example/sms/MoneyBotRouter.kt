@@ -16,7 +16,7 @@ object MoneyBotRouter {
     const val LABEL_SENT = "إجمالي المحوّل"
     const val LABEL_RESET_RECEIVED = "تصفير المستلم"
     const val LABEL_RESET_SENT = "تصفير المحوّل"
-    const val LABEL_STATUS = "حالة التطبيق"
+    const val LABEL_STATUS = "حالة التطبيق / تنشيط"
     const val LABEL_CONFIRM = "تأكيد"
     const val LABEL_CANCEL = "إلغاء"
 
@@ -43,10 +43,20 @@ object MoneyBotRouter {
         val normalized = normalize(text)
         return when {
             normalized == normalize(LABEL_STATUS) ||
+                normalized == "حالة التطبيق" ||
+                normalized == "حاله التطبيق" ||
+                normalized == "حالة التطبيق وتنشيطه" ||
                 normalized == "/status" ||
+                normalized == "/wake" ||
+                normalized == "/ping" ||
                 normalized == "الحالة" ||
                 normalized == "حاله" ||
                 normalized == "حالة" ||
+                normalized == "تنشيط" ||
+                normalized == "نشط" ||
+                normalized == "إيقاظ" ||
+                normalized == "ايقاظ" ||
+                normalized == "صاحي" ||
                 normalized == "تقرير" ||
                 normalized == "فحص" -> Action.ShowStatus
             normalized == normalize(LABEL_RECEIVED) || normalized == "/received" ->

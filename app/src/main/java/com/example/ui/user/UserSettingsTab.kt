@@ -114,6 +114,7 @@ import com.example.sms.DiagnosticLevel
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.NotificationRelayService
+import com.example.sms.NotificationScopeCoordinator
 import com.example.sms.PermissionsHelper
 import com.example.sms.ReceiveSimPolicy
 import com.example.sms.SettingsChangeDiagnostic
@@ -133,6 +134,8 @@ import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.TelegramContainer
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
@@ -787,7 +790,7 @@ internal fun CompactDestinationsCard(
             if (onSendHealthReportToBots != null && enabledTelegramCount > 0) {
                 OutlinedButton(
                     onClick = onSendHealthReportToBots,
-                    border = BorderStroke(1.dp, ObsidianBorder),
+                    border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.55f)),
                     shape = RoundedCornerShape(8.dp),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                     modifier = Modifier
@@ -795,14 +798,19 @@ internal fun CompactDestinationsCard(
                         .heightIn(min = 48.dp)
                         .testTag("send_health_report_button")
                 ) {
-                    Icon(Icons.Filled.VerifiedUser, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.VerifiedUser, null, tint = TelegramBlue, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "إرسال حالة التطبيق لكل البوتات الآن",
-                        color = TextPrimary,
+                        text = "تنشيط وإرسال زر الحالة لكل البوتات",
+                        color = TelegramBlue,
                         style = MaterialTheme.typography.labelLarge
                     )
                 }
+                Text(
+                    text = "يرسل لكل بوت زر «حالة التطبيق / تنشيط» — يوقظه إذا نام أو يعرض حالة التطبيق إن كان صاحياً.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
             }
         }
     }
@@ -1600,6 +1608,37 @@ internal fun CompactNotificationRuleCard(
                     color = if (captureAll || selectedPackages.isNotEmpty()) EmeraldBright else AmberAccent,
                     modifier = Modifier.testTag("capture_mode_label")
                 )
+
+                val coordinationSummary = remember(cfg.destinations) {
+                    NotificationScopeCoordinator.coordinationSummaryArabic(cfg.destinations)
+                }
+                if (coordinationSummary != null) {
+                    val hasScopedOnly = NotificationScopeCoordinator.scopedNotificationBots(cfg.destinations).isNotEmpty() &&
+                        NotificationScopeCoordinator.generalNotificationBots(cfg.destinations).isEmpty()
+                    val highlightConflict = captureAll && hasScopedOnly
+                    Surface(
+                        color = if (highlightConflict) AmberContainer else TelegramContainer,
+                        border = BorderStroke(
+                            1.dp,
+                            (if (highlightConflict) AmberAccent else TelegramBlue).copy(alpha = 0.4f)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("bot_scope_coordination_banner")
+                    ) {
+                        Text(
+                            text = if (highlightConflict) {
+                                "$coordinationSummary • عند الحفظ سيُطلب إضافة بوت عام مستقل."
+                            } else {
+                                coordinationSummary
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (highlightConflict) AmberAccent else TelegramBlue,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),

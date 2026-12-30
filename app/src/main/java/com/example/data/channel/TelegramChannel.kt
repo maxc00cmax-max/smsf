@@ -86,31 +86,57 @@ class TelegramChannel(
     }
 
     private fun sendChunk(chunk: String): ChannelSendResult {
-        val payload = JSONObject()
+        val html = TelegramHtmlFormatter.formatWithCopyableNumbers(chunk)
+        val useHtml = html.length <= TelegramHtmlFormatter.TELEGRAM_HARD_LIMIT
+        val firstAttempt = executeSendMessage(
+            text = if (useHtml) html else chunk,
+            parseModeHtml = useHtml
+        )
+        if (useHtml && firstAttempt.shouldFallbackToPlainText) {
+            return executeSendMessage(text = chunk, parseModeHtml = false).result
+        }
+        return firstAttempt.result
+    }
+
+    private data class SendAttempt(
+        val result: ChannelSendResult,
+        val shouldFallbackToPlainText: Boolean = false
+    )
+
+    private fun executeSendMessage(text: String, parseModeHtml: Boolean): SendAttempt {
+        val payloadJson = JSONObject()
             .put("chat_id", credentials.chatId)
-            .put("text", chunk)
+            .put("text", text)
             .put("disable_web_page_preview", true)
-            .toString()
+        if (parseModeHtml) {
+            payloadJson.put("parse_mode", "HTML")
+        }
         val request = Request.Builder()
             .url("https://api.telegram.org/bot${credentials.botToken}/sendMessage")
-            .post(payload.toRequestBody(JSON_MEDIA))
+            .post(payloadJson.toString().toRequestBody(JSON_MEDIA))
             .build()
 
         return try {
             httpClient.newCall(request).execute().use { response ->
                 val raw = response.body?.string().orEmpty()
                 val json = runCatching { JSONObject(raw) }.getOrNull()
-                classifyResponse(
-                    code = response.code,
-                    ok = json?.optBoolean("ok", false) == true,
-                    description = json?.optString("description").orEmpty().lowercase(),
-                    retryAfterSeconds = json?.optJSONObject("parameters")?.optInt("retry_after", 5)
+                val description = json?.optString("description").orEmpty().lowercase()
+                val isEntityParseError = response.code == 400 &&
+                    (description.contains("can't parse entities") || description.contains("parse"))
+                SendAttempt(
+                    result = classifyResponse(
+                        code = response.code,
+                        ok = json?.optBoolean("ok", false) == true,
+                        description = description,
+                        retryAfterSeconds = json?.optJSONObject("parameters")?.optInt("retry_after", 5)
+                    ),
+                    shouldFallbackToPlainText = isEntityParseError
                 )
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: IOException) {
-            classifyTransportError(e)
+            SendAttempt(result = classifyTransportError(e))
         }
     }
 

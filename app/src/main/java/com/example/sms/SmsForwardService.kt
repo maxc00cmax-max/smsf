@@ -381,7 +381,11 @@ class SmsForwardService : Service() {
                 state = state,
                 totalsReply = { direction -> ledger.totalsReply(direction) },
                 resetBaseline = { direction -> ledger.resetBaseline(direction) },
-                statusReply = { AppHealthReporter.buildLiveReport(this@SmsForwardService) }
+                statusReply = {
+                    BotWakeController.wakeAndBuildReport(this@SmsForwardService) {
+                        serviceScope.launch { drainWithWakeLock() }
+                    }
+                }
             )
             activePollers?.stop()
             val pollers = MoneyBotPollers(
@@ -437,6 +441,7 @@ class SmsForwardService : Service() {
             var nextDelayMs = LOOP_INTERVAL_MS
             while (isActive) {
                 delay(nextDelayMs)
+                BotWakeController.recordServiceHeartbeat()
                 val app = applicationContext as? HisnApplication ?: break
                 var shouldBreak = false
                 com.example.core.FaultGuard.guarded(

@@ -58,12 +58,14 @@ import com.example.sms.CapturedNotificationPreview
 import com.example.sms.DiagnosticsReporter
 import com.example.sms.EvidenceLedger
 import com.example.sms.EvidenceSnapshot
+import com.example.sms.GlobalScopeBotPrompt
 import com.example.sms.InstalledAppInfo
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.LedgerWriteHealth
 import com.example.sms.ManualSendPolicy
 import com.example.sms.NotificationCaptureLog
 import com.example.sms.NotificationRelayService
+import com.example.sms.NotificationScopeCoordinator
 import com.example.sms.OemBackgroundGuide
 import com.example.sms.PermissionGatePolicy
 import com.example.sms.PermissionsHelper
@@ -232,7 +234,9 @@ data class MainUiState(
     val selfTestReport: SelfTestReport? = null,
     val isRunningSelfTest: Boolean = false,
     /** Set when she tapped the failure alert, so the dashboard opens on the failed rows. */
-    val openFailuresRequested: Boolean = false
+    val openFailuresRequested: Boolean = false,
+    /** Shown when global all-apps capture conflicts with app-specific Telegram bots. */
+    val globalScopeBotPrompt: GlobalScopeBotPrompt? = null
 )
 
 // Known monolith: settings, license and channel state all live here. Splitting it is a
@@ -1313,8 +1317,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveAndTestNotificationRule(draft: NotificationRuleDraft) {
         viewModelScope.launch {
-            val (persisted, perms, diagnostic) = withContext(Dispatchers.IO) {
+            data class SaveOutcome(
+                val persisted: ForwardingConfig,
+                val perms: PermissionsSnapshot,
+                val diagnostic: SettingsChangeDiagnostic,
+                val prompt: GlobalScopeBotPrompt? = null
+            )
+            val outcome = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
+                val currentConfig = securityRepo.getForwardingConfig()
                 val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
                     enabled = draft.enabled,
                     selectedPackages = draft.selectedPackages,
@@ -1325,20 +1336,73 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sampleBody = draft.sampleBody,
                     permissions = curPerms
                 )
-                val updatedBase = securityRepo.getForwardingConfig().copy(
+                if (verified) {
+                    val coordination = NotificationScopeCoordinator.evaluateGlobalSave(
+                        draft = draft,
+                        destinations = currentConfig.destinations
+                    )
+                    if (coordination is NotificationScopeCoordinator.GlobalSaveDecision.BlockedNeedsGeneralBot) {
+                        val blockedDiag = SettingsChangeDiagnostic(
+                            actionTitle = "تعارض في توزيع البوتات",
+                            level = com.example.sms.DiagnosticLevel.FAILED,
+                            summaryArabic = coordination.reasonArabic,
+                            details = listOf(
+                                "أضف بوتاً مخصصاً للإعدادات العامة من البطاقة المفتوحة، أو خصص تطبيقات محددة فقط."
+                            )
+                        )
+                        val prompt = GlobalScopeBotPrompt(
+                            draft = draft,
+                            scopedBotLabels = coordination.scopedBots.map { it.displayLabel() },
+                            scopedAppsCount = coordination.scopedAppsCount,
+                            reasonArabic = coordination.reasonArabic
+                        )
+                        return@withContext SaveOutcome(currentConfig, curPerms, blockedDiag, prompt)
+                    }
+                    val updated = currentConfig.copy(
+                        notificationForwardingEnabled = draft.enabled,
+                        notificationPackages = draft.selectedPackages,
+                        notificationCaptureAll = draft.captureAll,
+                        notificationCaptureOngoing = draft.captureOngoing,
+                        notificationFormatMode = draft.mode,
+                        notificationPattern = draft.pattern.trim(),
+                        notificationRuleVerified = true
+                    )
+                    val saved = securityRepo.saveForwardingConfig(updated)
+                    val finalDiag = if (!saved) {
+                        SettingsChangeDiagnostic(
+                            actionTitle = "الإعدادات مقفولة",
+                            level = com.example.sms.DiagnosticLevel.FAILED,
+                            summaryArabic = "الإعدادات مقفولة — لم يُحفظ أي تعديل على قاعدة الإشعارات."
+                        )
+                    } else {
+                        if (!updated.isForwardingEnabled) {
+                            SmsForwardService.stop(app)
+                            SmsWatchdogJobService.cancel(app)
+                        }
+                        when (coordination) {
+                            is NotificationScopeCoordinator.GlobalSaveDecision.AllowedCoordinated -> diag.copy(
+                                details = diag.details +
+                                    "تنسيق مفعّل: ${coordination.scopedBots.size} بوت مخصص على تطبيقاته، و${coordination.generalBots.size} بوت عام لكل التطبيقات."
+                            )
+                            is NotificationScopeCoordinator.GlobalSaveDecision.WarningDisjointPackages -> diag.copy(
+                                level = com.example.sms.DiagnosticLevel.WARNING,
+                                details = diag.details + coordination.reasonArabic
+                            )
+                            else -> diag
+                        }
+                    }
+                    return@withContext SaveOutcome(securityRepo.getForwardingConfig(), curPerms, finalDiag)
+                }
+
+                val updated = currentConfig.copy(
                     notificationForwardingEnabled = draft.enabled,
                     notificationPackages = draft.selectedPackages,
                     notificationCaptureAll = draft.captureAll,
                     notificationCaptureOngoing = draft.captureOngoing,
                     notificationFormatMode = draft.mode,
                     notificationPattern = draft.pattern.trim(),
-                    notificationRuleVerified = verified
+                    notificationRuleVerified = false
                 )
-                // The switch is hers, not the app's. It used to be turned off here whenever the config
-                // did not look ready, so a save she made with forwarding on came back off - the switch
-                // that "reverted by itself". What the app owes her instead is the reason nothing can
-                // send, not a silent change to her setting.
-                val updated = updatedBase
                 val saved = securityRepo.saveForwardingConfig(updated)
                 val finalDiag = if (!saved) {
                     SettingsChangeDiagnostic(
@@ -1353,19 +1417,194 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                     diag
                 }
-                Triple(securityRepo.getForwardingConfig(), curPerms, finalDiag)
+                SaveOutcome(securityRepo.getForwardingConfig(), curPerms, finalDiag)
             }
-            if (persisted.notificationForwardingEnabled && perms.notificationAccessGranted) {
+            if (outcome.prompt == null && outcome.persisted.notificationForwardingEnabled && outcome.perms.notificationAccessGranted) {
                 NotificationRelayService.rebindIfNeeded(app)
                 NotificationRelayService.sweepIfConnected()
             }
             _uiState.update {
                 it.copy(
-                    forwardingConfig = persisted,
-                    permissions = perms,
-                    settingsDiagnostic = diagnostic,
-                    statusBannerMessage = diagnostic.summaryArabic
+                    forwardingConfig = outcome.persisted,
+                    permissions = outcome.perms,
+                    settingsDiagnostic = outcome.diagnostic,
+                    statusBannerMessage = outcome.diagnostic.summaryArabic,
+                    globalScopeBotPrompt = outcome.prompt
                 )
+            }
+        }
+    }
+
+    fun dismissGlobalScopeBotPrompt() {
+        _uiState.update {
+            if (it.globalScopeBotPrompt?.isBusy == true) it else it.copy(globalScopeBotPrompt = null)
+        }
+    }
+
+    fun addGeneralBotAndSaveGlobalRule(
+        botName: String,
+        botToken: String,
+        chatId: String,
+        acceptSms: Boolean
+    ) {
+        val currentPrompt = _uiState.value.globalScopeBotPrompt ?: return
+        if (currentPrompt.isBusy) return
+        val cleanToken = botToken.trim()
+        if (cleanToken.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    globalScopeBotPrompt = currentPrompt.copy(
+                        errorArabic = "أدخل توكن البوت الجديد أولاً."
+                    )
+                )
+            }
+            return
+        }
+        _uiState.update {
+            it.copy(globalScopeBotPrompt = currentPrompt.copy(isBusy = true, errorArabic = null))
+        }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                runCatching { telegramDirect.connect(cleanToken, chatId.trim()) }.getOrNull()
+            }
+            when (outcome) {
+                is TelegramDirectConnector.Outcome.Connected -> {
+                    val saveResult = withContext(Dispatchers.IO) {
+                        val credentials = outcome.credentials
+                        val existing = securityRepo.destinationStore.load()
+                        if (NotificationScopeCoordinator.matchesExistingScopedBot(
+                                credentials.botToken,
+                                credentials.chatId,
+                                existing
+                            )
+                        ) {
+                            return@withContext Triple(
+                                false,
+                                "هذا البوت مخصص بالفعل لتطبيقات محددة في نفس المحادثة — استخدم توكن بوت جديد مختلف ليبقى البوت الأول على تطبيقاته.",
+                                null as ForwardingConfig?
+                            )
+                        }
+                        val newDest = DispatchDestination.telegram(
+                            botToken = credentials.botToken,
+                            chatId = credentials.chatId,
+                            label = botName.trim().ifBlank { "بوت الإعدادات العامة" },
+                            chatTitle = credentials.chatTitle
+                        ).copy(
+                            acceptSms = acceptSms,
+                            acceptNotifications = true,
+                            notificationPackageFilter = emptySet(),
+                            notificationPatternFilter = ""
+                        )
+                        val draft = currentPrompt.draft
+                        var configSaved = false
+                        var destPersisted = false
+                        SmsDispatcher.withDestinationMutation {
+                            val currentCfg = securityRepo.getForwardingConfig()
+                            val nextChannel = when {
+                                currentCfg.channelSelection.usesTelegram -> currentCfg.channelSelection
+                                currentCfg.isSmsTargetReady -> ChannelSelection.BOTH
+                                else -> ChannelSelection.TELEGRAM_ONLY
+                            }
+                            val updatedCfg = currentCfg.copy(
+                                channelSelection = nextChannel,
+                                notificationForwardingEnabled = true,
+                                notificationPackages = draft.selectedPackages,
+                                notificationCaptureAll = true,
+                                notificationCaptureOngoing = draft.captureOngoing,
+                                notificationFormatMode = draft.mode,
+                                notificationPattern = draft.pattern.trim(),
+                                notificationRuleVerified = true
+                            )
+                            configSaved = securityRepo.saveForwardingConfig(updatedCfg)
+                            if (configSaved) {
+                                securityRepo.destinationStore.upsert(newDest)
+                                destPersisted = securityRepo.destinationStore.load()
+                                    .any { it.id == newDest.id && it.botToken == newDest.botToken }
+                            }
+                        }
+                        if (!configSaved) {
+                            return@withContext Triple(
+                                false,
+                                "الإعدادات مقفولة — تعذر حفظ الإعدادات العامة.",
+                                null as ForwardingConfig?
+                            )
+                        }
+                        if (!destPersisted) {
+                            return@withContext Triple(
+                                false,
+                                "تعذر حفظ البوت الجديد على الجهاز — أعد المحاولة.",
+                                null as ForwardingConfig?
+                            )
+                        }
+                        BotPoolCoordinator.shared.resetBot(newDest.id)
+                        val refreshed = securityRepo.getForwardingConfig()
+                        val scopedCount = NotificationScopeCoordinator.scopedNotificationBots(refreshed.destinations).size
+                        val successMsg = "تمت إضافة «${newDest.displayLabel()}» لكل التطبيقات ✓ " +
+                            "وبقيت $scopedCount بوت مخصصة لتطبيقاتها بدون تعديل."
+                        Triple(true, successMsg, refreshed)
+                    }
+                    val (ok, msg, refreshed) = saveResult
+                    if (!ok || refreshed == null) {
+                        _uiState.update {
+                            it.copy(
+                                globalScopeBotPrompt = currentPrompt.copy(
+                                    isBusy = false,
+                                    errorArabic = msg
+                                )
+                            )
+                        }
+                    } else {
+                        val perms = withContext(Dispatchers.IO) { PermissionsHelper.getSnapshot(app) }
+                        if (perms.notificationAccessGranted) {
+                            NotificationRelayService.rebindIfNeeded(app)
+                            NotificationRelayService.sweepIfConnected()
+                        }
+                        val diag = SettingsChangeDiagnostic(
+                            actionTitle = "تنسيق البوتات مكتمل",
+                            level = com.example.sms.DiagnosticLevel.SUCCESS,
+                            summaryArabic = msg
+                        )
+                        _uiState.update {
+                            it.copy(
+                                forwardingConfig = refreshed,
+                                permissions = perms,
+                                telegramConnected = refreshed.hasEnabledTelegramBot,
+                                telegramStatusMessage = msg,
+                                settingsDiagnostic = diag,
+                                statusBannerMessage = msg,
+                                globalScopeBotPrompt = null
+                            )
+                        }
+                        refreshSystemState()
+                    }
+                }
+
+                is TelegramDirectConnector.Outcome.NeedsSelection -> _uiState.update {
+                    it.copy(
+                        globalScopeBotPrompt = currentPrompt.copy(
+                            isBusy = false,
+                            errorArabic = "هذا البوت في أكثر من محادثة. أدخل Chat ID يدوياً أو أرسل له رسالة من المحادثة المطلوبة فقط."
+                        )
+                    )
+                }
+
+                is TelegramDirectConnector.Outcome.Failed -> _uiState.update {
+                    it.copy(
+                        globalScopeBotPrompt = currentPrompt.copy(
+                            isBusy = false,
+                            errorArabic = outcome.message
+                        )
+                    )
+                }
+
+                null -> _uiState.update {
+                    it.copy(
+                        globalScopeBotPrompt = currentPrompt.copy(
+                            isBusy = false,
+                            errorArabic = "تعذر الاتصال بتليجرام. تحقق من الإنترنت وأعد المحاولة."
+                        )
+                    )
+                }
             }
         }
     }
@@ -1897,7 +2136,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is DestinationCommand.UpdateRouting -> viewModelScope.launch {
-                withContext(Dispatchers.IO) {
+                val routingError = NotificationScopeCoordinator.validateBotRouting(command.destination)
+                if (routingError != null) {
+                    val diag = SettingsChangeDiagnostic(
+                        actionTitle = "إعدادات توجيه غير صالحة",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = routingError
+                    )
+                    _uiState.update {
+                        it.copy(
+                            settingsDiagnostic = diag,
+                            statusBannerMessage = routingError
+                        )
+                    }
+                    return@launch
+                }
+                val promptIfNeeded = withContext(Dispatchers.IO) {
                     SmsDispatcher.withDestinationMutation {
                         securityRepo.destinationStore.upsert(command.destination)
                     }
@@ -1905,8 +2159,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     if (command.destination.enabled) {
                         syncConfigForBotRouting(command.destination)
                     }
+                    val cfgAfter = securityRepo.getForwardingConfig()
+                    if (NotificationScopeCoordinator.willLeaveGlobalAllWithoutGeneralBot(
+                            updated = command.destination,
+                            allDestinations = cfgAfter.destinations,
+                            config = cfgAfter
+                        )
+                    ) {
+                        val scoped = NotificationScopeCoordinator.scopedNotificationBots(cfgAfter.destinations)
+                        val scopedAppsCount = scoped.flatMap { it.notificationPackageFilter }.toSet().size
+                        val scopedNames = scoped.joinToString("، ") { it.displayLabel() }
+                        GlobalScopeBotPrompt(
+                            draft = NotificationScopeCoordinator.draftFromConfig(cfgAfter),
+                            scopedBotLabels = scoped.map { it.displayLabel() },
+                            scopedAppsCount = scopedAppsCount,
+                            reasonArabic = "وضع «كل التطبيقات» مفعل حالياً، لكن جميع البوتات ($scopedNames) " +
+                                "أصبحت مخصصة لتطبيقات محددة فقط. أضف بوتاً عاماً ليبقى استقبال كل التطبيقات مستمراً."
+                        )
+                    } else {
+                        null
+                    }
                 }
-                refreshAfterDestinationChange("تم حفظ إعدادات توجيه البوت بنجاح")
+                if (promptIfNeeded != null) {
+                    _uiState.update { it.copy(globalScopeBotPrompt = promptIfNeeded) }
+                    refreshAfterDestinationChange("تم تحديث البوت — يلزم إضافة بوت عام لاستمرار وضع «كل التطبيقات»")
+                } else {
+                    refreshAfterDestinationChange("تم حفظ إعدادات توجيه البوت بنجاح")
+                }
             }
 
             is DestinationCommand.ApproveMoneyChat -> viewModelScope.launch {
@@ -1924,6 +2203,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             is DestinationCommand.AddTelegram -> viewModelScope.launch {
+                val candidate = DispatchDestination.telegram(
+                    botToken = command.botToken,
+                    chatId = command.chatId.ifBlank { "pending" },
+                    label = command.name.trim()
+                ).copy(
+                    acceptSms = command.acceptSms,
+                    smsSectionFilter = command.smsSectionFilter.trim(),
+                    smsMatchMode = command.smsMatchMode,
+                    smsReceiveSubId = command.smsReceiveSubId,
+                    acceptNotifications = command.acceptNotifications,
+                    notificationPackageFilter = command.notificationPackageFilter,
+                    notificationPatternFilter = command.notificationPatternFilter.trim()
+                )
+                val routingError = NotificationScopeCoordinator.validateBotRouting(candidate)
+                if (routingError != null) {
+                    val diag = SettingsChangeDiagnostic(
+                        actionTitle = "إعدادات بوت غير صالحة",
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = routingError
+                    )
+                    _uiState.update {
+                        it.copy(
+                            settingsDiagnostic = diag,
+                            telegramStatusMessage = routingError,
+                            statusBannerMessage = routingError
+                        )
+                    }
+                    return@launch
+                }
                 _uiState.update { it.copy(isTestingTelegram = true) }
                 val outcome = withContext(Dispatchers.IO) {
                     runCatching { telegramDirect.connect(command.botToken, command.chatId) }.getOrNull()
@@ -2060,15 +2368,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun sendHealthReportToBotsNow() {
         viewModelScope.launch {
-            _uiState.update { it.copy(statusBannerMessage = "جاري فحص حالة التطبيق وإرسالها للبوتات...") }
+            _uiState.update { it.copy(statusBannerMessage = "جاري تنشيط البوتات وفحص حالة التطبيق...") }
             val sent = withContext(Dispatchers.IO) {
-                val report = com.example.sms.AppHealthReporter.buildLiveReport(app)
-                com.example.sms.AppHealthReporter.notifyAllEnabledBots(app, report)
+                val report = com.example.sms.BotWakeController.wakeAndBuildReport(app) {
+                    SmsForwardService.startOrKick(app)
+                }
+                val transport = com.example.data.channel.TelegramBotHttpTransport()
+                val stateStore = VaultBotStateStore(app.vault)
+                val bots = securityRepo.destinationStore.load()
+                    .filter { it.kind == DestinationKind.TELEGRAM && it.enabled && it.isComplete }
+                var delivered = 0
+                for (bot in bots) {
+                    val isOwner = stateStore.ownerChat(bot.botToken)?.chatId == bot.chatId
+                    val ok = runCatching {
+                        transport.sendStatusMessage(
+                            token = bot.botToken,
+                            chatId = bot.chatId,
+                            text = report,
+                            ownerKeyboard = isOwner
+                        )
+                    }.getOrDefault(false)
+                    if (ok) delivered++
+                }
+                delivered
             }
+            refreshSystemState()
             _uiState.update {
                 it.copy(
                     statusBannerMessage = if (sent > 0) {
-                        "تم إرسال تقرير حالة التطبيق إلى $sent بوت بنجاح."
+                        "تم تنشيط التطبيق وإرسال التقرير مع زر الحالة إلى $sent بوت بنجاح."
                     } else {
                         "لم يُرسل التقرير — تأكد من تفعيل بوت تليجرام واحد على الأقل وتوفر الإنترنت."
                     }

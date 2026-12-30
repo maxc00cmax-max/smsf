@@ -54,13 +54,37 @@ class TelegramBotHttpTransport(
         chatId: String,
         text: String,
         withKeyboard: Boolean
+    ): Boolean = sendWithMarkup(
+        token = token,
+        chatId = chatId,
+        text = text,
+        replyMarkup = if (withKeyboard) keyboard() else null
+    )
+
+    override suspend fun sendStatusMessage(
+        token: String,
+        chatId: String,
+        text: String,
+        ownerKeyboard: Boolean
+    ): Boolean = sendWithMarkup(
+        token = token,
+        chatId = chatId,
+        text = text,
+        replyMarkup = if (ownerKeyboard) keyboard() else statusOnlyKeyboard()
+    )
+
+    private suspend fun sendWithMarkup(
+        token: String,
+        chatId: String,
+        text: String,
+        replyMarkup: JSONObject?
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val payload = JSONObject()
                 .put("chat_id", chatId)
                 .put("text", text)
                 .put("disable_web_page_preview", true)
-            if (withKeyboard) payload.put("reply_markup", keyboard())
+            if (replyMarkup != null) payload.put("reply_markup", replyMarkup)
             val request = Request.Builder()
                 .url("https://api.telegram.org/bot$token/sendMessage")
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
@@ -73,7 +97,7 @@ class TelegramBotHttpTransport(
         }.getOrDefault(false)
     }
 
-    /** The four buttons, always in the same place: totals first, then the two resets. */
+    /** Full keyboard for the approved owner chat: totals, resets, and the wake/status button. */
     fun keyboard(): JSONObject {
         fun button(label: String) = JSONObject().put("text", label)
         return JSONObject()
@@ -87,6 +111,14 @@ class TelegramBotHttpTransport(
                     )
                     .put(JSONArray().put(button(MoneyBotRouter.LABEL_STATUS)))
             )
+            .put("resize_keyboard", true)
+    }
+
+    /** Safe keyboard for non-owner chats/groups: only the wake/status button, never money buttons. */
+    fun statusOnlyKeyboard(): JSONObject {
+        val button = JSONObject().put("text", MoneyBotRouter.LABEL_STATUS)
+        return JSONObject()
+            .put("keyboard", JSONArray().put(JSONArray().put(button)))
             .put("resize_keyboard", true)
     }
 

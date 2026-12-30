@@ -59,11 +59,11 @@ class MoneyBotPoller(
         for (update in batch.updates) {
             val quickAction = MoneyBotRouter.route(update.text, null, nowMs())
             if (quickAction == MoneyBotRouter.Action.ShowStatus) {
-                transport.sendMessage(
-                    destination.token,
-                    update.chatId,
-                    statusReply(),
-                    isOwnerChat(destination.token, update.chatId)
+                transport.sendStatusMessage(
+                    token = destination.token,
+                    chatId = update.chatId,
+                    text = statusReply(),
+                    ownerKeyboard = isOwnerChat(destination.token, update.chatId)
                 )
                 handled++
                 continue
@@ -142,7 +142,7 @@ class MoneyBotPoller(
         if (direction == VfCashParser.Direction.RECEIVED) "المستلم" else "المحوّل"
 
     companion object {
-        const val GREETING = "البوت شغال. الأزرار تحت: اضغط على اللي تحبه وأنا أرد بالأرقام."
+        const val GREETING = "البوت شغال. الأزرار تحت: اضغط «${MoneyBotRouter.LABEL_STATUS}» لتنشيط البوت أو معرفة حالة التطبيق في أي وقت."
 
         /**
          * Plain, and it carries no number of any kind: no amount, no count, no period. It only says
@@ -167,6 +167,13 @@ interface TelegramBotTransport {
         UpdatesReply(updates = getUpdates(token, offset), conflict = false)
 
     suspend fun sendMessage(token: String, chatId: String, text: String, withKeyboard: Boolean): Boolean
+
+    suspend fun sendStatusMessage(
+        token: String,
+        chatId: String,
+        text: String,
+        ownerKeyboard: Boolean
+    ): Boolean = sendMessage(token, chatId, text, ownerKeyboard)
 }
 
 /**

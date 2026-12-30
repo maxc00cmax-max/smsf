@@ -1,27 +1,38 @@
 package com.example.ui.user
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Lock
@@ -33,8 +44,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -44,9 +57,15 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.sms.NotificationScopeCoordinator
 import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.EmeraldOnPrimary
+import com.example.ui.theme.ObsidianSurfaceElevated
+import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.TelegramContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +114,8 @@ enum class SettingsSubPage {
 @Composable
 fun SettingsHubCard(
     state: MainUiState,
-    onOpenPage: (SettingsSubPage) -> Unit
+    onOpenPage: (SettingsSubPage) -> Unit,
+    onSendHealthReportToBots: (() -> Unit)? = null
 ) {
     val cfg = state.forwardingConfig
     val perms = state.permissions
@@ -103,89 +123,261 @@ fun SettingsHubCard(
     val activeBotsCount = cfg.destinations.count {
         it.kind == com.example.data.DestinationKind.TELEGRAM && it.enabled && it.isComplete
     }
+    val scopedBotsCount = remember(cfg.destinations) {
+        NotificationScopeCoordinator.scopedNotificationBots(cfg.destinations).size
+    }
+    val generalBotsCount = remember(cfg.destinations) {
+        NotificationScopeCoordinator.generalNotificationBots(cfg.destinations).size
+    }
+
+    val permsDone = perms.allSystemImmunityGranted
+    val sourceDone = (cfg.smsForwardingEnabled && cfg.isSmsSourceReady) ||
+        (cfg.notificationForwardingEnabled && cfg.isNotificationSourceReady)
+    val destDone = cfg.isDestinationReady
+    val completedSteps = listOf(permsDone, sourceDone, destDone).count { it }
+    val progress by animateFloatAsState(
+        targetValue = completedSteps / 3f,
+        label = "setup_progress"
+    )
+
+    val nextStep: Pair<SettingsSubPage, String>? = when {
+        !permsDone -> SettingsSubPage.PERMISSIONS to "أكمل الصلاحيات وعدم الخمول"
+        !sourceDone -> SettingsSubPage.NOTIFICATION_TARGET to "حدد الإشعارات أو رسائل SMS"
+        !destDone -> SettingsSubPage.DESTINATIONS to "أضف بوت تليجرام أو رقم الاستقبال"
+        else -> null
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-        border = BorderStroke(1.dp, ObsidianBorder),
-        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(
+            1.dp,
+            if (completedSteps == 3) EmeraldPrimary.copy(alpha = 0.45f) else ObsidianBorder
+        ),
+        shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
             .testTag("settings_hub_card")
     ) {
         Column(
-            modifier = Modifier.padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "الإعدادات",
-                style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "إعدادات التطبيق السريعة",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (completedSteps == 3) {
+                            "الإعدادات الأساسية مكتملة وجاهزة للعمل"
+                        } else {
+                            "اتبع الخطوات بالترتيب لضبط التطبيق بسهولة"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                }
+                Surface(
+                    color = if (completedSteps == 3) EmeraldContainer else AmberContainer,
+                    shape = RoundedCornerShape(20.dp)
+                ) {
+                    Text(
+                        text = "$completedSteps / 3 جاهز",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (completedSteps == 3) EmeraldBright else AmberAccent,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            LinearProgressIndicator(
+                progress = { progress },
+                color = if (completedSteps == 3) EmeraldPrimary else TelegramBlue,
+                trackColor = ObsidianSurfaceElevated,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(6.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .testTag("settings_setup_progress_bar")
             )
+
+            if (nextStep != null) {
+                Button(
+                    onClick = { onOpenPage(nextStep.first) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EmeraldPrimary,
+                        contentColor = EmeraldOnPrimary
+                    ),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("hub_next_step_button")
+                ) {
+                    Text(
+                        text = nextStep.second,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            } else {
+                Surface(
+                    color = EmeraldContainer.copy(alpha = 0.7f),
+                    border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = null,
+                            tint = EmeraldBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "كل الخطوات الأساسية جاهزة ✓ يمكنك تعديل أي قسم بالضغط عليه.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = EmeraldBright,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            }
+
             SettingsHubRow(
+                stepBadge = "1",
+                icon = Icons.Filled.Security,
+                title = "الصلاحيات وعدم الخمول",
+                subtitle = if (permsDone) {
+                    "مكتملة (${perms.readinessPercent}%) — التطبيق محمي في الخلفية"
+                } else {
+                    "الجاهزية ${perms.readinessPercent}% — اضغط لاستكمال الأذونات الناقصة"
+                },
+                statusOk = permsDone,
+                statusText = "${perms.readinessPercent}%",
+                testTag = "hub_permissions_row",
+                onClick = { onOpenPage(SettingsSubPage.PERMISSIONS) }
+            )
+
+            SettingsHubRow(
+                stepBadge = "2",
                 icon = Icons.Filled.FilterAlt,
                 title = "رسائل SMS",
-                subtitle = if (!cfg.smsForwardingEnabled) {
-                    "متوقف"
-                } else if (cfg.matchMode == SectionMatchMode.ALL_SMS) {
-                    "كل الرسائل"
-                } else {
-                    cfg.sectionName.ifBlank { "حدد المرسل" }
+                subtitle = when {
+                    !cfg.smsForwardingEnabled -> "متوقف حالياً"
+                    cfg.matchMode == SectionMatchMode.ALL_SMS -> "يلتقط كل رسائل SMS"
+                    else -> "المرسل المستهدف: ${cfg.sectionName.ifBlank { "لم يُحدد بعد" }}"
                 },
                 statusOk = !cfg.smsForwardingEnabled || cfg.isSmsSourceReady,
                 statusText = if (cfg.isSmsSourceReady) "جاهز" else if (!cfg.smsForwardingEnabled) "متوقف" else "ناقص",
                 testTag = "hub_sms_source_row",
                 onClick = { onOpenPage(SettingsSubPage.SMS_SOURCE) }
             )
+
             val effectiveNotifPkgs = cfg.effectiveNotificationPackages()
             SettingsHubRow(
+                stepBadge = "2",
                 icon = Icons.Filled.NotificationsActive,
                 title = "إشعارات التطبيقات",
                 subtitle = when {
-                    !cfg.notificationForwardingEnabled -> "متوقف"
-                    cfg.notificationCaptureAll -> "كل التطبيقات"
-                    effectiveNotifPkgs.isEmpty() -> "حدد التطبيق"
-                    else -> "${effectiveNotifPkgs.size} تطبيق فقط"
+                    !cfg.notificationForwardingEnabled -> "متوقف حالياً"
+                    cfg.notificationCaptureAll -> {
+                        if (scopedBotsCount > 0 && generalBotsCount == 0) {
+                            "كل التطبيقات (تحتاج بوت عام)"
+                        } else {
+                            "كل التطبيقات مفعّلة"
+                        }
+                    }
+                    effectiveNotifPkgs.isEmpty() -> "اضغط لاختيار التطبيقات"
+                    else -> "مخصص لـ ${effectiveNotifPkgs.size} تطبيق"
                 },
                 statusOk = !cfg.notificationForwardingEnabled || cfg.isNotificationSourceReady,
                 statusText = if (cfg.isNotificationSourceReady) "جاهز" else if (!cfg.notificationForwardingEnabled) "متوقف" else "ناقص",
                 testTag = "hub_notif_target_row",
                 onClick = { onOpenPage(SettingsSubPage.NOTIFICATION_TARGET) }
             )
+
+            val botsDetail = when {
+                activeBotsCount == 0 -> cfg.destinationLabel()
+                scopedBotsCount > 0 && generalBotsCount > 0 ->
+                    "$activeBotsCount بوت ($scopedBotsCount مخصص + $generalBotsCount عام)"
+                scopedBotsCount > 0 -> "$activeBotsCount بوت (مخصص لتطبيقات محددة)"
+                else -> "$activeBotsCount بوت مفعّل • ${cfg.destinationLabel()}"
+            }
             SettingsHubRow(
+                stepBadge = "3",
                 icon = Icons.AutoMirrored.Filled.Send,
                 title = "البوتات والوجهات",
-                subtitle = if (activeBotsCount > 0) "$activeBotsCount بوت مفعّل • ${cfg.destinationLabel()}" else cfg.destinationLabel(),
-                statusOk = cfg.isDestinationReady,
-                statusText = if (activeBotsCount > 0) "$activeBotsCount بوت" else if (cfg.isDestinationReady) "جاهز" else "ناقص",
+                subtitle = botsDetail,
+                statusOk = destDone,
+                statusText = if (activeBotsCount > 0) "$activeBotsCount بوت" else if (destDone) "جاهز" else "ناقص",
                 testTag = "hub_destinations_row",
                 onClick = { onOpenPage(SettingsSubPage.DESTINATIONS) }
             )
+
+            HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.7f))
+
             SettingsHubRow(
-                icon = Icons.Filled.Security,
-                title = "الصلاحيات وعدم الخمول",
-                subtitle = "الجاهزية ${perms.readinessPercent}%",
-                statusOk = perms.allSystemImmunityGranted,
-                statusText = "${perms.readinessPercent}%",
-                testTag = "hub_permissions_row",
-                onClick = { onOpenPage(SettingsSubPage.PERMISSIONS) }
-            )
-            SettingsHubRow(
+                stepBadge = null,
                 icon = Icons.Filled.CleaningServices,
-                title = "التنظيف والأمان",
-                subtitle = "حفظ ${cfg.bodyRetentionDays} يوم",
+                title = "التنظيف والأمان والرمز السري",
+                subtitle = "حفظ السجل ${cfg.bodyRetentionDays} يوم • تغيير PIN والقفل",
                 statusOk = true,
                 statusText = "إدارة",
                 testTag = "hub_maintenance_row",
                 onClick = { onOpenPage(SettingsSubPage.MAINTENANCE) }
             )
+
+            if (activeBotsCount > 0 && onSendHealthReportToBots != null) {
+                OutlinedButton(
+                    onClick = onSendHealthReportToBots,
+                    border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("hub_wake_bots_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Bolt,
+                        contentDescription = null,
+                        tint = TelegramBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "تنشيط البوتات وإرسال حالة التطبيق الآن",
+                        color = TelegramBlue,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun SettingsHubRow(
+    stepBadge: String?,
     icon: ImageVector,
     title: String,
     subtitle: String,
@@ -198,52 +390,81 @@ private fun SettingsHubRow(
         color = ObsidianBg,
         border = BorderStroke(
             1.dp,
-            if (statusOk) ObsidianBorder else AmberAccent.copy(alpha = 0.45f)
+            if (statusOk) ObsidianBorder else AmberAccent.copy(alpha = 0.5f)
         ),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 50.dp)
+            .heightIn(min = 60.dp)
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = if (statusOk) EmeraldBright else AmberAccent,
-                modifier = Modifier.size(20.dp)
-            )
+            Surface(
+                color = if (statusOk) EmeraldContainer else AmberContainer,
+                shape = CircleShape,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (stepBadge != null) {
+                        Text(
+                            text = stepBadge,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = if (statusOk) EmeraldBright else AmberAccent
+                        )
+                    } else {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = if (statusOk) EmeraldBright else AmberAccent,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (statusOk) EmeraldBright else AmberAccent,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Surface(
                 color = if (statusOk) EmeraldContainer else AmberContainer,
-                shape = RoundedCornerShape(6.dp)
+                shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
                     text = statusText,
                     style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
                     color = if (statusOk) EmeraldBright else AmberAccent,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
             Icon(
@@ -280,7 +501,8 @@ fun UserSettingsSubPageScreen(
     onDismissDiagnostic: () -> Unit,
     onEndSession: () -> Unit,
     onLockApp: () -> Unit = {},
-    onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "غير متاح") }
+    onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "غير متاح") },
+    onSwitchPage: (SettingsSubPage) -> Unit = {}
 ) {
     BackHandler { onBack() }
 
@@ -358,6 +580,50 @@ fun UserSettingsSubPageScreen(
                             tint = TextSecondary,
                             modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            }
+
+            if (page != SettingsSubPage.MAINTENANCE) {
+                val quickTabs = listOf(
+                    SettingsSubPage.PERMISSIONS to "1. الصلاحيات",
+                    SettingsSubPage.SMS_SOURCE to "2. SMS",
+                    SettingsSubPage.NOTIFICATION_TARGET to "2. الإشعارات",
+                    SettingsSubPage.DESTINATIONS to "3. البوتات"
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(bottom = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    quickTabs.forEach { (tabPage, label) ->
+                        val selected = tabPage == page
+                        Surface(
+                            color = if (selected) EmeraldPrimary else ObsidianSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) EmeraldPrimary else ObsidianBorder
+                            ),
+                            shape = RoundedCornerShape(20.dp),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clickable { onSwitchPage(tabPage) }
+                                .testTag("subpage_step_${tabPage.name.lowercase()}")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) EmeraldOnPrimary else TextSecondary
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -444,8 +710,8 @@ fun UserSettingsSubPageScreen(
                     SettingsSubPage.DESTINATIONS -> {
                         item(key = "destinations_routing_note") {
                             InfoCalloutCard(
-                                title = "تعدد البوتات والتوجيه المستقل",
-                                body = "أضف أي عدد من البوتات وخصص لكل بوت تطبيقه أو صندوق SMS الخاص به. يرسل التطبيق إشعار فصل عند إيقاف أي بوت."
+                                title = "تعدد البوتات ونسخ الأرقام وزر التنشيط",
+                                body = "خصّص لكل بوت تطبيقاته أو صندوق SMS الخاص به. الأرقام في تليجرام تظهر بالأزرق وتُنسخ بضغطة واحدة، وزر «حالة التطبيق / تنشيط» داخل البوت يوقظه إن نام أو يعيد لك حالة التطبيق."
                             )
                         }
                         item(key = "target_sim_page") {
@@ -512,6 +778,85 @@ fun UserSettingsSubPageScreen(
                     }
 
                     SettingsSubPage.HUB -> Unit
+                }
+
+                val prevNext = when (page) {
+                    SettingsSubPage.PERMISSIONS -> null to (SettingsSubPage.SMS_SOURCE to "التالي: SMS")
+                    SettingsSubPage.SMS_SOURCE ->
+                        (SettingsSubPage.PERMISSIONS to "السابق: الصلاحيات") to (SettingsSubPage.NOTIFICATION_TARGET to "التالي: الإشعارات")
+                    SettingsSubPage.NOTIFICATION_TARGET ->
+                        (SettingsSubPage.SMS_SOURCE to "السابق: SMS") to (SettingsSubPage.DESTINATIONS to "التالي: البوتات")
+                    SettingsSubPage.DESTINATIONS ->
+                        (SettingsSubPage.NOTIFICATION_TARGET to "السابق: الإشعارات") to null
+                    else -> null
+                }
+                if (prevNext != null) {
+                    item(key = "subpage_step_footer") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            prevNext.first?.let { (target, label) ->
+                                OutlinedButton(
+                                    onClick = { onSwitchPage(target) },
+                                    border = BorderStroke(1.dp, ObsidianBorder),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("subpage_prev_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = null,
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(label, color = TextPrimary, style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                            prevNext.second?.let { (target, label) ->
+                                Button(
+                                    onClick = { onSwitchPage(target) },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = EmeraldOnPrimary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("subpage_next_button")
+                                ) {
+                                    Text(label, style = MaterialTheme.typography.labelLarge)
+                                    Spacer(Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } ?: run {
+                                Button(
+                                    onClick = onBack,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = EmeraldPrimary,
+                                        contentColor = EmeraldOnPrimary
+                                    ),
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("subpage_done_button")
+                                ) {
+                                    Text("إنهاء والعودة للرئيسية", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
                 }
             }
             }

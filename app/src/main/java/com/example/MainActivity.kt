@@ -131,7 +131,9 @@ class MainActivity : ComponentActivity() {
                         onChangePin = viewModel::changeOfflinePin,
                         onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
                         onStartAdminLogin = viewModel::startAdminLogin,
-                        onBannerShown = viewModel::clearBanner
+                        onBannerShown = viewModel::clearBanner,
+                        onDismissGlobalScopePrompt = viewModel::dismissGlobalScopeBotPrompt,
+                        onAddGeneralBotForGlobalScope = viewModel::addGeneralBotAndSaveGlobalRule
                     )
 
                     AppScreen.ADMIN_DASHBOARD -> AdminDashboardScreen(
