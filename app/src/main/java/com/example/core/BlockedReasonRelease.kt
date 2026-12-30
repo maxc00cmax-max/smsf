@@ -47,7 +47,11 @@ object BlockedReasonRelease {
         // A captured notification held because nothing could receive it. It moves the moment the
         // shop saves a destination that can.
         "no_destination" to Event.CONFIG_SAVED,
-        "destination_muted" to Event.CONFIG_SAVED
+        "destination_muted" to Event.CONFIG_SAVED,
+        // No destination's filter matched. Saving a destination or its filter is the way out.
+        "no_matching_destination" to Event.CONFIG_SAVED,
+        // Capture switched back on: anything held for that reason moves.
+        "capture_off" to Event.CONFIG_SAVED
     )
 
     /** The reasons released by an event, as codes the stored reason may start with. */

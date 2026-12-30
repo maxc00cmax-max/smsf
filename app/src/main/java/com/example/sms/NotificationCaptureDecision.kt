@@ -44,7 +44,7 @@ data class CaptureDecision(
     /** The reason in the words the shop reads, so the log needs no second translation step. */
     fun reasonArabic(): String = when (outcome) {
         CaptureOutcome.FORWARDED -> "خرج للطابور — بانتظار تأكيد الإرسال"
-        CaptureOutcome.NOT_MATCHED -> "رفضها فلتر الوجهة: تطبيق أو كلمة غير مطابقة"
+        CaptureOutcome.NOT_MATCHED -> "محتجزة: مفيش بوت فلتره طابق الإشعار — التفاصيل تحت"
         CaptureOutcome.NO_TEXT -> "إشعار بلا نص مقروء"
         CaptureOutcome.GROUP_SUMMARY_SKIPPED -> "ملخص مجموعة، وصل محتواه قبله"
         CaptureOutcome.ONGOING_SKIPPED -> "إشعار مستمر والتقاطها متوقف"

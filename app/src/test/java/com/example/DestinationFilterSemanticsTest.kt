@@ -77,6 +77,47 @@ class DestinationFilterSemanticsTest {
     }
 
     @Test
+    fun `two bots are independent - the filtered one refuses while the open one still takes it`() {
+        val open = telegram.copy(id = "open", label = "بوت مفتوح")
+        val filtered = telegram.copy(
+            id = "filtered",
+            label = "بوت مقيّد",
+            notificationPackageFilter = setOf("com.whatsapp")
+        )
+        val cfg = config().copy(destinations = listOf(open, filtered))
+
+        assertTrue(BotRoutingPolicy.allowsNotification(open, cfg, "org.telegram.messenger", "قناة", "خبر"))
+        assertFalse(BotRoutingPolicy.allowsNotification(filtered, cfg, "org.telegram.messenger", "قناة", "خبر"))
+        assertTrue(BotRoutingPolicy.allowsNotification(filtered, cfg, "com.whatsapp", "أحمد", "رسالة"))
+    }
+
+    @Test
+    fun `adding an open bot later does not change the filtered bot's verdict`() {
+        val filtered = telegram.copy(id = "filtered", notificationPackageFilter = setOf("com.whatsapp"))
+        val before = config().copy(destinations = listOf(filtered))
+        val open = telegram.copy(id = "open")
+        val after = config().copy(destinations = listOf(filtered, open))
+
+        assertFalse(BotRoutingPolicy.allowsNotification(filtered, before, "org.telegram.messenger", "قناة", "خبر"))
+        assertFalse(BotRoutingPolicy.allowsNotification(filtered, after, "org.telegram.messenger", "قناة", "خبر"))
+        assertTrue(BotRoutingPolicy.allowsNotification(open, after, "org.telegram.messenger", "قناة", "خبر"))
+    }
+
+    @Test
+    fun `a message no bot matched is held and freed by saving a destination`() {
+        org.junit.Assert.assertEquals(
+            com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED,
+            com.example.core.BlockedReasonRelease.eventFor("no_matching_destination")
+        )
+        assertTrue(
+            com.example.core.BlockedReasonRelease.clears(
+                com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED,
+                "no_matching_destination"
+            )
+        )
+    }
+
+    @Test
     fun `a muted destination is named as muted`() {
         val muted = telegram.copy(acceptNotifications = false)
         val cfg = config().copy(destinations = listOf(muted))

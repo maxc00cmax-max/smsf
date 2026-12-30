@@ -528,6 +528,7 @@ class NotificationRelayService : NotificationListenerService() {
                     // The only real refusal: the shop's own filter. The line names the destination
                     // that refused and what its filter actually allows, so there is something to go
                     // and fix. Its text is logged and nothing is deleted.
+                    holdCapture(appContext, postTimeMs, pkg, title, combined, appLabel, preHash, "no_matching_destination")
                     val refusals = targets.joinToString(" | ") { destination ->
                         val why = BotRoutingPolicy.refusalReason(destination, config, pkg, title, body)
                             ?: "مسموح"
