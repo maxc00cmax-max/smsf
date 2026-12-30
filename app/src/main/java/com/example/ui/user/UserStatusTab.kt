@@ -69,7 +69,8 @@ fun LazyListScope.userHeroSection(
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissUrgentAlert: () -> Unit,
     onRetryDispatch: (Long) -> Unit,
-    readinessPercent: Int? = null
+    readinessPercent: Int? = null,
+    includeHeroControl: Boolean = true
 ) {
     val alert = state.urgentFailureAlert
     if (alert != null) {
@@ -218,6 +219,8 @@ fun LazyListScope.userHeroSection(
             }
         }
     }
+
+    if (!includeHeroControl) return
 
     item(key = "hero_control") {
         val cfg = state.forwardingConfig

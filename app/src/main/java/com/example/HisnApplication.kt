@@ -11,6 +11,10 @@ import com.example.data.SecurityRepository
 import com.example.data.channel.TelegramCredentialStore
 import com.example.data.cloud.CloudRepository
 import com.example.security.KeystoreVault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class HisnApplication : Application() {
 
@@ -30,6 +34,31 @@ class HisnApplication : Application() {
         // An install that upgrades keeps its configuration in the vault; this refreshes the plain
         // snapshot the notification listener reads, so an upgrade cannot leave it stale.
         runCatching { securityRepository.refreshNotificationCapturePolicy() }
+        // Self-heal monitors, listener binding, and forwarding service whenever the OS spins up
+        // the process (upgrade, alarm, receiver, or user launch).
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                val license = securityRepository.evaluateActiveLicense()
+                val audit = securityRepository.runSecurityAudit()
+                val config = securityRepository.getForwardingConfig()
+                if (license is com.example.data.LicenseSessionState.ActiveUser &&
+                    !audit.hasCriticalThreat &&
+                    config.isForwardingEnabled
+                ) {
+                    com.example.sms.SmsWatchdogJobService.schedule(this@HisnApplication)
+                    com.example.sms.KeepAliveAlarmReceiver.schedule(this@HisnApplication)
+                    if (config.notificationForwardingEnabled &&
+                        com.example.sms.PermissionsHelper.getSnapshot(this@HisnApplication).notificationAccessGranted &&
+                        !com.example.sms.NotificationRelayService.isEffectivelyConnected()
+                    ) {
+                        com.example.sms.NotificationRelayService.rebindIfNeeded(this@HisnApplication)
+                    }
+                    if (config.isReadyToForward) {
+                        com.example.sms.SmsForwardService.startOrKick(this@HisnApplication)
+                    }
+                }
+            }
+        }
     }
 
     private fun createNotificationChannels() {

@@ -50,20 +50,25 @@ class SmsWatchdogJobService : JobService() {
                     config.isForwardingEnabled
                 ) {
                     KeepAliveAlarmReceiver.schedule(applicationContext)
-                    if (config.notificationForwardingEnabled &&
-                        PermissionsHelper.getSnapshot(app).notificationAccessGranted &&
-                        !NotificationRelayService.isListenerConnected.value
-                    ) {
-                        NotificationRelayService.rebindIfNeeded(applicationContext)
+                    val accessGranted = PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                    val listenerRequired = config.notificationForwardingEnabled && accessGranted
+                    var listenerConnected = !listenerRequired || NotificationRelayService.isEffectivelyConnected()
+                    if (!listenerConnected) {
+                        listenerConnected = NotificationRelayService.ensureConnectedAndWait(
+                            context = applicationContext,
+                            maxWaitMs = 3_500L,
+                            allowComponentReset = true
+                        )
                     }
+                    var serviceStarted = true
                     if (config.isReadyToForward) {
-                        val started = SmsForwardService.startOrKick(applicationContext)
-                        if (!started) {
+                        serviceStarted = SmsForwardService.startOrKick(applicationContext)
+                        if (!serviceStarted) {
                             if (config.isSmsSourceReady) SmsInboxCatchUp.run(applicationContext, repo, config, app.database)
                             SmsDispatcher(applicationContext).drainQueue()
-                            runCatching { AppHealthReporter.notifyIfHealthChanged(applicationContext) }
                         }
-                    } else {
+                    }
+                    if (!serviceStarted || !listenerConnected || !config.isReadyToForward) {
                         runCatching { AppHealthReporter.notifyIfHealthChanged(applicationContext) }
                     }
                 } else {

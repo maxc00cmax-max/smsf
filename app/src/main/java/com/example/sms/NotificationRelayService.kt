@@ -5,6 +5,7 @@ import android.app.Notification
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
@@ -22,12 +23,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class CapturedNotificationPreview(
     val packageName: String,
@@ -48,6 +51,7 @@ class NotificationRelayService : NotificationListenerService() {
         FrameworkCallbackGuard.guard {
             _isListenerConnected.value = true
             live = this
+            ListenerRecoveryPolicy.onConnected()
             EvidenceLedger.onListenerConnected(applicationContext)
             NotificationDedupeTracker.warm(applicationContext)
             runCatching {
@@ -60,8 +64,17 @@ class NotificationRelayService : NotificationListenerService() {
     override fun onListenerDisconnected() {
         _isListenerConnected.value = false
         live = null
+        ListenerRecoveryPolicy.onDisconnectedOrFailed()
         EvidenceLedger.onListenerDisconnected(applicationContext)
-        rebindIfNeeded(applicationContext)
+        FrameworkCallbackGuard.guard {
+            val app = applicationContext
+            if (NotificationCapturePolicy.load(app).enabled &&
+                PermissionsHelper.getSnapshot(app).notificationAccessGranted
+            ) {
+                rebindIfNeeded(app)
+                KeepAliveAlarmReceiver.scheduleSoon(app, 8_000L)
+            }
+        }
         super.onListenerDisconnected()
     }
 
@@ -69,6 +82,7 @@ class NotificationRelayService : NotificationListenerService() {
         FrameworkCallbackGuard.guard {
             _isListenerConnected.value = true
             live = this
+            ListenerRecoveryPolicy.onConnected()
             EvidenceLedger.onListenerCallback(applicationContext)
         }
     }
@@ -82,6 +96,7 @@ class NotificationRelayService : NotificationListenerService() {
     private fun onNotificationPostedSafely(sbn: StatusBarNotification?) {
         _isListenerConnected.value = true
         live = this
+        ListenerRecoveryPolicy.onConnected()
         EvidenceLedger.onListenerCallback(applicationContext)
         val item = sbn ?: return
         val pkg = item.packageName ?: return
@@ -281,7 +296,15 @@ class NotificationRelayService : NotificationListenerService() {
         FrameworkCallbackGuard.guard {
             _isListenerConnected.value = false
             if (live === this) live = null
+            ListenerRecoveryPolicy.onDisconnectedOrFailed()
             EvidenceLedger.onListenerDisconnected(applicationContext)
+            val app = applicationContext
+            if (NotificationCapturePolicy.load(app).enabled &&
+                PermissionsHelper.getSnapshot(app).notificationAccessGranted
+            ) {
+                rebindIfNeeded(app)
+                KeepAliveAlarmReceiver.scheduleSoon(app, 8_000L)
+            }
             serviceScope.cancel()
         }
         super.onDestroy()
@@ -323,13 +346,136 @@ class NotificationRelayService : NotificationListenerService() {
                 )
             )
 
+        private val recoveryInFlight = AtomicBoolean(false)
+
         fun sweepIfConnected(): Boolean = live?.sweepActiveNotificationsAsync() ?: false
 
-        fun rebindIfNeeded(context: Context) {
+        /**
+         * Probes the live service binder so callers never trust a stale boolean after an OS kill,
+         * upgrade, or silent binder drop. Reconciles [_isListenerConnected] to match truth.
+         */
+        fun isEffectivelyConnected(): Boolean {
+            val current = live ?: run {
+                if (_isListenerConnected.value) _isListenerConnected.value = false
+                return false
+            }
+            val answered = runCatching { current.activeNotifications }.isSuccess
+            return if (answered) {
+                if (!_isListenerConnected.value) _isListenerConnected.value = true
+                ListenerRecoveryPolicy.onConnected()
+                true
+            } else {
+                _isListenerConnected.value = false
+                if (live === current) live = null
+                ListenerRecoveryPolicy.onDisconnectedOrFailed()
+                false
+            }
+        }
+
+        private fun toggleComponentToRebind(context: Context, component: ComponentName) {
+            val app = context.applicationContext
+            val pm = app.packageManager
+            runCatching {
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
+            runCatching {
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                runCatching {
-                    requestRebind(ComponentName(context.applicationContext, NotificationRelayService::class.java))
+                runCatching { requestRebind(component) }
+            }
+        }
+
+        fun rebindIfNeeded(
+            context: Context,
+            force: Boolean = false,
+            allowComponentReset: Boolean = true
+        ) {
+            val app = context.applicationContext
+            val accessGranted = PermissionsHelper.getSnapshot(app).notificationAccessGranted
+            val connected = isEffectivelyConnected()
+            val action = ListenerRecoveryPolicy.decideAndRecord(
+                accessGranted = accessGranted,
+                connected = connected,
+                force = force,
+                allowComponentReset = allowComponentReset
+            )
+            if (action == ListenerRecoveryPolicy.RecoveryAction.NONE) return
+            val component = ComponentName(app, NotificationRelayService::class.java)
+            when (action) {
+                ListenerRecoveryPolicy.RecoveryAction.REQUEST_REBIND -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                        runCatching { requestRebind(component) }
+                    }
                 }
+                ListenerRecoveryPolicy.RecoveryAction.COMPONENT_TOGGLE_RESET -> {
+                    toggleComponentToRebind(app, component)
+                }
+                ListenerRecoveryPolicy.RecoveryAction.NONE -> Unit
+            }
+        }
+
+        /**
+         * Actively attempts to restore a live listener binding and waits briefly for Android's
+         * async [onListenerConnected] callback. Escalates once to a safe component toggle reset
+         * when [requestRebind] alone fails and the reset cooldown has elapsed.
+         */
+        suspend fun ensureConnectedAndWait(
+            context: Context,
+            maxWaitMs: Long = ListenerRecoveryPolicy.DEFAULT_REBIND_WAIT_MS,
+            allowComponentReset: Boolean = true
+        ): Boolean {
+            if (isEffectivelyConnected()) return true
+            val app = context.applicationContext
+            if (!PermissionsHelper.getSnapshot(app).notificationAccessGranted) return false
+
+            if (!recoveryInFlight.compareAndSet(false, true)) {
+                val deadline = System.currentTimeMillis() + maxWaitMs.coerceAtLeast(500L)
+                while (System.currentTimeMillis() < deadline) {
+                    if (isEffectivelyConnected()) return true
+                    delay(200L)
+                }
+                return isEffectivelyConnected()
+            }
+
+            try {
+                val component = ComponentName(app, NotificationRelayService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                    runCatching { requestRebind(component) }
+                }
+                val firstWaitMs = (maxWaitMs * 6L / 10L).coerceAtLeast(1_500L)
+                val firstDeadline = System.currentTimeMillis() + firstWaitMs
+                while (System.currentTimeMillis() < firstDeadline) {
+                    if (isEffectivelyConnected()) return true
+                    delay(200L)
+                }
+
+                if (allowComponentReset && ListenerRecoveryPolicy.canComponentResetNow()) {
+                    ListenerRecoveryPolicy.markComponentResetNow()
+                    toggleComponentToRebind(app, component)
+                    val secondWaitMs = (maxWaitMs - firstWaitMs).coerceAtLeast(1_800L)
+                    val secondDeadline = System.currentTimeMillis() + secondWaitMs
+                    while (System.currentTimeMillis() < secondDeadline) {
+                        if (isEffectivelyConnected()) return true
+                        delay(200L)
+                    }
+                }
+
+                val connected = isEffectivelyConnected()
+                if (!connected) {
+                    ListenerRecoveryPolicy.onDisconnectedOrFailed()
+                }
+                return connected
+            } finally {
+                recoveryInFlight.set(false)
             }
         }
 

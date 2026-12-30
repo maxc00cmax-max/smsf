@@ -236,7 +236,8 @@ data class MainUiState(
     /** Set when she tapped the failure alert, so the dashboard opens on the failed rows. */
     val openFailuresRequested: Boolean = false,
     /** Shown when global all-apps capture conflicts with app-specific Telegram bots. */
-    val globalScopeBotPrompt: GlobalScopeBotPrompt? = null
+    val globalScopeBotPrompt: GlobalScopeBotPrompt? = null,
+    val activeRepairProposal: com.example.sms.ConfigRepairProposal? = null
 )
 
 // Known monolith: settings, license and channel state all live here. Splitting it is a
@@ -527,7 +528,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             if (bundle.cfg.notificationForwardingEnabled &&
                 bundle.perms.notificationAccessGranted &&
-                !NotificationRelayService.isListenerConnected.value
+                !NotificationRelayService.isEffectivelyConnected()
             ) {
                 NotificationRelayService.rebindIfNeeded(app)
             }
@@ -1258,6 +1259,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         sampleBody: String
     ) {
         viewModelScope.launch {
+            val preProposal = withContext(Dispatchers.IO) {
+                val curPerms = PermissionsHelper.getSnapshot(app)
+                val cfg = securityRepo.getForwardingConfig()
+                com.example.sms.ConfigRepairEngine.evaluateSmsRuleSave(
+                    smsEnabled = smsEnabled,
+                    sectionName = sectionName,
+                    mode = mode,
+                    destinations = cfg.destinations,
+                    permissions = curPerms
+                )
+            }
+            if (preProposal != null &&
+                (preProposal.id == "sms_blank_section" || preProposal.id == "sms_no_bot_accepts")
+            ) {
+                _uiState.update {
+                    it.copy(
+                        activeRepairProposal = preProposal,
+                        statusBannerMessage = preProposal.titleArabic
+                    )
+                }
+                return@launch
+            }
             val (persisted, perms, analysis, diagnostic) = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val inboxResult = if (smsEnabled && curPerms.readSms && mode != SectionMatchMode.ALL_SMS && sectionName.isNotBlank()) {
@@ -1326,6 +1349,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val outcome = withContext(Dispatchers.IO) {
                 val curPerms = PermissionsHelper.getSnapshot(app)
                 val currentConfig = securityRepo.getForwardingConfig()
+                val repairProposal = com.example.sms.ConfigRepairEngine.evaluateGlobalNotificationSave(
+                    draft = draft,
+                    config = currentConfig,
+                    destinations = currentConfig.destinations
+                )
+                if (repairProposal != null &&
+                    repairProposal.id in setOf(
+                        "notif_regex_invalid",
+                        "notif_no_apps_selected",
+                        "notif_no_bot_accepts"
+                    )
+                ) {
+                    val repairDiag = SettingsChangeDiagnostic(
+                        actionTitle = repairProposal.titleArabic,
+                        level = com.example.sms.DiagnosticLevel.FAILED,
+                        summaryArabic = repairProposal.impactArabic,
+                        details = listOf("استخدم بطاقة الحل الذكي لاختيار الإصلاح بضغطة واحدة.")
+                    )
+                    _uiState.update { it.copy(activeRepairProposal = repairProposal) }
+                    return@withContext SaveOutcome(currentConfig, curPerms, repairDiag)
+                }
                 val (verified, diag) = SettingsAnalyzer.verifyAndAnalyzeNotificationSave(
                     enabled = draft.enabled,
                     selectedPackages = draft.selectedPackages,
@@ -1347,7 +1391,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             level = com.example.sms.DiagnosticLevel.FAILED,
                             summaryArabic = coordination.reasonArabic,
                             details = listOf(
-                                "أضف بوتاً مخصصاً للإعدادات العامة من البطاقة المفتوحة، أو خصص تطبيقات محددة فقط."
+                                "أضف بوتاً مخصصاً للإعدادات العامة من البطاقة المفتوحة، أو حوّل البوت الحالي لبوت عام."
                             )
                         )
                         val prompt = GlobalScopeBotPrompt(
@@ -1438,6 +1482,169 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissGlobalScopeBotPrompt() {
         _uiState.update {
             if (it.globalScopeBotPrompt?.isBusy == true) it else it.copy(globalScopeBotPrompt = null)
+        }
+    }
+
+    fun dismissRepairProposal() {
+        _uiState.update { it.copy(activeRepairProposal = null) }
+    }
+
+    fun applyRepairAction(action: com.example.sms.RepairAction) {
+        _uiState.update { it.copy(activeRepairProposal = null) }
+        when (action) {
+            is com.example.sms.RepairAction.OpenAddGeneralBotPrompt -> {
+                viewModelScope.launch {
+                    val cfg = withContext(Dispatchers.IO) { securityRepo.getForwardingConfig() }
+                    val scoped = NotificationScopeCoordinator.scopedNotificationBots(cfg.destinations)
+                    val appsCount = scoped.flatMap { it.notificationPackageFilter }.toSet().size
+                    _uiState.update {
+                        it.copy(
+                            globalScopeBotPrompt = GlobalScopeBotPrompt(
+                                draft = action.draft,
+                                scopedBotLabels = scoped.map { bot -> bot.displayLabel() },
+                                scopedAppsCount = appsCount,
+                                reasonArabic = "أضف بوتاً عاماً مستقلاً ليبقى كل بوت مخصصاً لتطبيقاته دون تعارض."
+                            )
+                        )
+                    }
+                }
+            }
+            is com.example.sms.RepairAction.ConvertBotToGeneral -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val list = securityRepo.destinationStore.load()
+                        val target = list.firstOrNull { it.id == action.destinationId } ?: return@withContext
+                        SmsDispatcher.withDestinationMutation {
+                            securityRepo.destinationStore.upsert(
+                                target.copy(
+                                    acceptNotifications = true,
+                                    notificationPackageFilter = emptySet()
+                                )
+                            )
+                        }
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم تحويل البوت لبوت عام لكل التطبيقات بنجاح")
+                }
+            }
+            is com.example.sms.RepairAction.SwitchGlobalToScopedPackages -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        securityRepo.saveForwardingConfig(
+                            cfg.copy(
+                                notificationCaptureAll = false,
+                                notificationPackages = action.packages,
+                                notificationRuleVerified = action.packages.isNotEmpty()
+                            )
+                        )
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم ضبط الإعداد العام ليطابق التطبيقات المحددة")
+                }
+            }
+            is com.example.sms.RepairAction.EnableSourceOnBot -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val target = securityRepo.destinationStore.load()
+                            .firstOrNull { it.id == action.destinationId } ?: return@withContext
+                        SmsDispatcher.withDestinationMutation {
+                            securityRepo.destinationStore.upsert(
+                                target.copy(
+                                    acceptSms = action.acceptSms,
+                                    acceptNotifications = action.acceptNotifications
+                                )
+                            )
+                        }
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم تفعيل مصدر الاستقبال على البوت تلقائياً")
+                }
+            }
+            com.example.sms.RepairAction.SwitchSmsToAll -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        securityRepo.saveForwardingConfig(
+                            cfg.copy(
+                                smsForwardingEnabled = true,
+                                sectionName = "",
+                                matchMode = SectionMatchMode.ALL_SMS,
+                                smsRuleVerified = true
+                            )
+                        )
+                    }
+                    refreshAfterDestinationChange("تم ضبط SMS لاستقبال كل الرسائل الواردة")
+                }
+            }
+            com.example.sms.RepairAction.SwitchNotificationToAllApps -> {
+                viewModelScope.launch {
+                    val cfg = withContext(Dispatchers.IO) { securityRepo.getForwardingConfig() }
+                    saveAndTestNotificationRule(
+                        NotificationScopeCoordinator.draftFromConfig(cfg)
+                    )
+                }
+            }
+            is com.example.sms.RepairAction.SwitchNotificationRegexToKeyword -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        val kw = action.suggestedKeyword.trim()
+                        securityRepo.saveForwardingConfig(
+                            cfg.copy(
+                                notificationFormatMode = if (kw.isNotBlank()) {
+                                    com.example.data.NotificationFormatMode.CONTAINS_KEYWORD
+                                } else {
+                                    com.example.data.NotificationFormatMode.ALL_FROM_APP
+                                },
+                                notificationPattern = kw,
+                                notificationRuleVerified = true
+                            )
+                        )
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم تحويل الفلتر إلى بحث نصي بسيط وصالح")
+                }
+            }
+            is com.example.sms.RepairAction.SwitchBotRegexToKeyword -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val target = securityRepo.destinationStore.load()
+                            .firstOrNull { it.id == action.destinationId } ?: return@withContext
+                        SmsDispatcher.withDestinationMutation {
+                            securityRepo.destinationStore.upsert(
+                                target.copy(notificationPatternFilter = action.suggestedKeyword.trim())
+                            )
+                        }
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم إصلاح فلتر البوت إلى كلمة بسيطة")
+                }
+            }
+            com.example.sms.RepairAction.SwitchChannelToTelegramOnly -> {
+                setChannelSelection(ChannelSelection.TELEGRAM_ONLY)
+            }
+            is com.example.sms.RepairAction.MergeGlobalWithScopedPackages -> {
+                viewModelScope.launch {
+                    withContext(Dispatchers.IO) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        securityRepo.saveForwardingConfig(
+                            cfg.copy(
+                                notificationCaptureAll = false,
+                                notificationPackages = action.mergedPackages,
+                                notificationRuleVerified = true
+                            )
+                        )
+                        securityRepo.refreshNotificationCapturePolicy()
+                    }
+                    refreshAfterDestinationChange("تم دمج قوائم التطبيقات بنجاح")
+                }
+            }
+            com.example.sms.RepairAction.RunAutoRecover,
+            com.example.sms.RepairAction.RunSelfTestAndEnable -> {
+                runFullDiagnosticAndRecover()
+            }
+            else -> Unit
         }
     }
 
@@ -2138,14 +2345,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             is DestinationCommand.UpdateRouting -> viewModelScope.launch {
                 val routingError = NotificationScopeCoordinator.validateBotRouting(command.destination)
                 if (routingError != null) {
+                    val repairProposal = withContext(Dispatchers.IO) {
+                        val cfg = securityRepo.getForwardingConfig()
+                        com.example.sms.ConfigRepairEngine.evaluateBotSave(
+                            candidate = command.destination,
+                            existingDestinations = cfg.destinations,
+                            config = cfg,
+                            permissions = PermissionsHelper.getSnapshot(app)
+                        )
+                    }
                     val diag = SettingsChangeDiagnostic(
-                        actionTitle = "إعدادات توجيه غير صالحة",
+                        actionTitle = repairProposal?.titleArabic ?: "إعدادات توجيه غير صالحة",
                         level = com.example.sms.DiagnosticLevel.FAILED,
                         summaryArabic = routingError
                     )
                     _uiState.update {
                         it.copy(
                             settingsDiagnostic = diag,
+                            activeRepairProposal = repairProposal,
                             statusBannerMessage = routingError
                         )
                     }
@@ -2462,7 +2679,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val internet = com.example.core.NetworkTruth.read(app).connected
 
                 if (cfg.notificationForwardingEnabled && perms.notificationAccessGranted) {
-                    NotificationRelayService.rebindIfNeeded(app)
+                    NotificationRelayService.ensureConnectedAndWait(
+                        context = app,
+                        maxWaitMs = 4_500L,
+                        allowComponentReset = true
+                    )
                 }
                 if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && cfg.isForwardingEnabled) {
                     SmsWatchdogJobService.schedule(app)
@@ -2484,7 +2705,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     com.example.sms.AppReadinessInput(
                         config = cfg,
                         permissions = perms,
-                        listenerConnected = NotificationRelayService.isListenerConnected.value,
+                        listenerConnected = NotificationRelayService.isEffectivelyConnected(),
                         serviceRunning = SmsForwardService.isRunning.value,
                         internetAvailable = internet,
                         licenseActive = license is LicenseSessionState.ActiveUser,

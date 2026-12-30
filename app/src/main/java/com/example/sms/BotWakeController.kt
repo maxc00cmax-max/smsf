@@ -92,7 +92,7 @@ object BotWakeController {
                 runCatching { KeepAliveAlarmReceiver.schedule(app) }
             }
 
-            val listenerConnected = NotificationRelayService.isListenerConnected.value
+            val listenerConnected = NotificationRelayService.isEffectivelyConnected()
             if (needsListenerRebind(
                     forwardingEnabled = config.isForwardingEnabled,
                     notificationForwardingEnabled = config.notificationForwardingEnabled,
@@ -100,8 +100,16 @@ object BotWakeController {
                     listenerConnected = listenerConnected
                 )
             ) {
-                NotificationRelayService.rebindIfNeeded(app)
-                actions += "إعادة ربط قارئ الإشعارات"
+                val reconnected = NotificationRelayService.ensureConnectedAndWait(
+                    context = app,
+                    maxWaitMs = 4_000L,
+                    allowComponentReset = true
+                )
+                actions += if (reconnected) {
+                    "تم إعادة ربط قارئ الإشعارات بنجاح"
+                } else {
+                    "تمت محاولة إعادة ربط قارئ الإشعارات تلقائياً (بانتظار استجابة النظام)"
+                }
             } else if (config.notificationForwardingEnabled && perms.notificationAccessGranted) {
                 NotificationRelayService.sweepIfConnected()
             }

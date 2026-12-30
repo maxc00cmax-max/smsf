@@ -227,7 +227,7 @@ object AppReadinessEvaluator {
                     ReadinessIssue(
                         id = "notif_listener_disconnected",
                         titleArabic = "خدمة الإشعارات غير متصلة فعلياً",
-                        detailArabic = "الإذن مفعّل لكن أندرويد لم يربط الخدمة بعد — اضغط إعادة ربط أو أغلق الإذن وافتحه.",
+                        detailArabic = "التطبيق يعيد ربطها تلقائياً عند كل دورة — إن استمرت مفصولة فتأكد من عدم تقييد البطارية أو الإيقاف الإجباري.",
                         severity = ReadinessSeverity.CRITICAL,
                         fixLabelArabic = "إعادة ربط",
                         fixTarget = ReadinessFixTarget.REBIND_LISTENER

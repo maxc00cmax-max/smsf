@@ -156,7 +156,7 @@ object HealthStateWatch {
                     com.example.core.NetworkTruth.read(context).connected
                 }.getOrDefault(true),
                 serviceRunning = SmsForwardService.isRunning.value,
-                listenerConnected = NotificationRelayService.isListenerConnected.value,
+                listenerConnected = NotificationRelayService.isEffectivelyConnected(),
                 notificationSourceEnabled = config.notificationForwardingEnabled,
                 missingPermissionArabic = missingPermission,
                 lastDeliveryFailureArabic = lastFailure
@@ -177,6 +177,12 @@ object HealthStateWatch {
                 bodyArabic(state, added, time),
                 nowMs
             )
+        }
+        val criticalTransition = (added + removed).any {
+            it == Signal.SERVICE_DOWN || it == Signal.LISTENER_DOWN || it == Signal.PERMISSION_LOST
+        }
+        if (criticalTransition && config.isForwardingEnabled) {
+            runCatching { AppHealthReporter.notifyIfHealthChanged(context) }
         }
         if (!state.isHealthy) {
             DiagnosticsReporter.report("health_watch", IllegalStateException(state.signals.joinToString(",") { it.name }))

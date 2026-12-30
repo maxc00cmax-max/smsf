@@ -133,7 +133,9 @@ class MainActivity : ComponentActivity() {
                         onStartAdminLogin = viewModel::startAdminLogin,
                         onBannerShown = viewModel::clearBanner,
                         onDismissGlobalScopePrompt = viewModel::dismissGlobalScopeBotPrompt,
-                        onAddGeneralBotForGlobalScope = viewModel::addGeneralBotAndSaveGlobalRule
+                        onAddGeneralBotForGlobalScope = viewModel::addGeneralBotAndSaveGlobalRule,
+                        onDismissRepairProposal = viewModel::dismissRepairProposal,
+                        onApplyRepairAction = viewModel::applyRepairAction
                     )
 
                     AppScreen.ADMIN_DASHBOARD -> AdminDashboardScreen(

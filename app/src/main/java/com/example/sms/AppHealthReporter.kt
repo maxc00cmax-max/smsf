@@ -270,7 +270,7 @@ object AppHealthReporter {
             HealthInput(
                 config = config,
                 permissions = perms,
-                listenerConnected = NotificationRelayService.isListenerConnected.value,
+                listenerConnected = NotificationRelayService.isEffectivelyConnected(),
                 queuedCount = queued,
                 droppedCount = dropped,
                 securityAudit = audit,

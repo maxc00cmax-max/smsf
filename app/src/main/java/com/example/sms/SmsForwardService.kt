@@ -66,12 +66,15 @@ class SmsForwardService : Service() {
     @Volatile private var lastNotifiedText: String? = null
     @Volatile private var lastHadInternet = false
     @Volatile private var lastNetworkSignature: String = ""
+    @Volatile private var explicitStop = false
+    @Volatile private var forwardingActiveOnLastCheck = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
         super.onCreate()
         _isRunning.value = true
+        explicitStop = false
         // The foreground notification is the service's life support: if the system refuses it,
         // drain any queued messages immediately before Android reclaims the background service.
         var foregroundStarted = false
@@ -117,20 +120,31 @@ class SmsForwardService : Service() {
                 val license = repo.evaluateActiveLicense()
                 val audit = repo.runSecurityAudit()
                 if (license is LicenseSessionState.ActiveUser && !audit.hasCriticalThreat && config.isForwardingEnabled) {
+                    explicitStop = false
+                    explicitStopRequested = false
+                    forwardingActiveOnLastCheck = true
                     registerSmsInboxObserver()
                     if (config.notificationForwardingEnabled &&
                         PermissionsHelper.getSnapshot(app).notificationAccessGranted
                     ) {
-                        if (NotificationRelayService.isListenerConnected.value) {
+                        if (NotificationRelayService.isEffectivelyConnected()) {
                             NotificationRelayService.sweepIfConnected()
                         } else {
-                            NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                            val healed = NotificationRelayService.ensureConnectedAndWait(
+                                context = this@SmsForwardService,
+                                maxWaitMs = 3_500L,
+                                allowComponentReset = true
+                            )
+                            if (!healed) {
+                                runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                            }
                         }
                     }
                     runInboxCatchUpIfDue(app, config, System.currentTimeMillis())
                     refreshNotificationAsync()
                     drainWithWakeLock()
                 } else {
+                    forwardingActiveOnLastCheck = false
                     if (audit.hasCriticalThreat) {
                         runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
                     }
@@ -479,16 +493,26 @@ class SmsForwardService : Service() {
                         return@guarded
                     }
 
+                    forwardingActiveOnLastCheck = true
                     SmsDispatcher(this@SmsForwardService).recoverStaleSending(now)
                     pruneRetainedBodiesIfDue(config, now)
                     runInboxCatchUpIfDue(app, config, now)
+                    var listenerNeedsRecovery = false
                     if (config.notificationForwardingEnabled &&
                         PermissionsHelper.getSnapshot(app).notificationAccessGranted
                     ) {
-                        if (NotificationRelayService.isListenerConnected.value) {
+                        if (NotificationRelayService.isEffectivelyConnected()) {
                             NotificationRelayService.sweepIfConnected()
                         } else {
-                            NotificationRelayService.rebindIfNeeded(this@SmsForwardService)
+                            val healed = NotificationRelayService.ensureConnectedAndWait(
+                                context = this@SmsForwardService,
+                                maxWaitMs = 3_500L,
+                                allowComponentReset = true
+                            )
+                            listenerNeedsRecovery = !healed
+                            if (!healed) {
+                                runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
+                            }
                         }
                     }
                     if (now - lastHealthCheckAtMs >= HEALTH_CHECK_INTERVAL_MS) {
@@ -499,7 +523,7 @@ class SmsForwardService : Service() {
                     drainWithWakeLock()
                     refreshNotificationAsync()
                     val queued = runCatching { app.database.smsDispatchDao().countQueued() }.getOrDefault(1)
-                    nextDelayMs = nextLoopDelayMs(queued)
+                    nextDelayMs = nextLoopDelayMs(queued, listenerNeedsRecovery)
                 }
                 if (shouldBreak) break
                 com.example.core.FaultGuard.guarded(
@@ -614,6 +638,8 @@ class SmsForwardService : Service() {
     }
 
     private fun stopSelfCleanly() {
+        explicitStop = true
+        forwardingActiveOnLastCheck = false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE)
         } else {
@@ -623,11 +649,23 @@ class SmsForwardService : Service() {
         stopSelf()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        FrameworkCallbackGuard.guard {
+            if (!explicitStop && !explicitStopRequested && forwardingActiveOnLastCheck) {
+                KeepAliveAlarmReceiver.scheduleSoon(applicationContext, TASK_REMOVED_RESTART_DELAY_MS)
+                SmsWatchdogJobService.schedule(applicationContext)
+                NotificationRelayService.rebindIfNeeded(applicationContext)
+            }
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
         // Teardown is system-dispatched too: one failing unregister must not skip the rest of the
         // cleanup, and must not stop super.onDestroy() from running.
         FrameworkCallbackGuard.guard {
             _isRunning.value = false
+            val shouldRecover = !explicitStop && !explicitStopRequested && forwardingActiveOnLastCheck
             unregisterSmsInboxObserver()
             unregisterNetworkCallback()
             smsObserverJob?.cancel()
@@ -636,6 +674,11 @@ class SmsForwardService : Service() {
             moneyBotJob?.cancel()
             moneyBotScope.cancel()
             serviceScope.cancel()
+            if (shouldRecover) {
+                KeepAliveAlarmReceiver.scheduleSoon(applicationContext, DESTROY_RESTART_DELAY_MS)
+                SmsWatchdogJobService.schedule(applicationContext)
+                NotificationRelayService.rebindIfNeeded(applicationContext)
+            }
         }
         super.onDestroy()
     }
@@ -643,11 +686,14 @@ class SmsForwardService : Service() {
     companion object {
         const val ACTION_STOP = "com.example.action.HISN_STOP_SERVICE"
         @Volatile private var activePollers: MoneyBotPollers? = null
+        @Volatile private var explicitStopRequested = false
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
         private const val NOTIFICATION_ID = 4401
         private const val LOOP_INTERVAL_MS = 15_000L
         private const val IDLE_LOOP_INTERVAL_MS = 5L * 60L * 1000L
+        private const val TASK_REMOVED_RESTART_DELAY_MS = 3_000L
+        private const val DESTROY_RESTART_DELAY_MS = 5_000L
         private const val NETWORK_SETTLE_DELAY_MS = 800L
         private const val SMS_OBSERVER_DEBOUNCE_MS = 150L
         private const val PRUNE_INTERVAL_MS = 60L * 60L * 1000L
@@ -655,11 +701,15 @@ class SmsForwardService : Service() {
         private const val HEALTH_CHECK_INTERVAL_MS = 60_000L
         private const val MONEY_BOT_SYNC_MS = 30_000L
 
-        /** Backs off to 5 minutes when the queue is empty (< 24 wakeups/hour) and runs at 15s when active. */
-        internal fun nextLoopDelayMs(queuedCount: Int): Long =
-            if (queuedCount > 0) LOOP_INTERVAL_MS else IDLE_LOOP_INTERVAL_MS
+        /**
+         * Backs off to 5 minutes when the queue is empty and the listener is healthy (< 24
+         * wakeups/hour), and runs at 15s when messages are queued or the listener needs recovery.
+         */
+        internal fun nextLoopDelayMs(queuedCount: Int, listenerNeedsRecovery: Boolean = false): Long =
+            if (queuedCount > 0 || listenerNeedsRecovery) LOOP_INTERVAL_MS else IDLE_LOOP_INTERVAL_MS
 
         fun startOrKick(context: Context): Boolean {
+            explicitStopRequested = false
             val intent = Intent(context, SmsForwardService::class.java)
             return runCatching {
                 KeepAliveAlarmReceiver.schedule(context)
@@ -669,6 +719,7 @@ class SmsForwardService : Service() {
         }
 
         fun stop(context: Context) {
+            explicitStopRequested = true
             KeepAliveAlarmReceiver.cancel(context)
             runCatching {
                 context.stopService(Intent(context, SmsForwardService::class.java))

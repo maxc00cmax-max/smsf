@@ -6,30 +6,54 @@ import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -49,20 +73,29 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.AdminEntryPolicy
 import com.example.data.ChannelSelection
+import com.example.data.DispatchStatus
 import com.example.data.LicenseSessionState
 import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineLaunchGate
-import com.example.data.DispatchStatusLabel
 import com.example.data.SectionMatchMode
 import com.example.data.SmsDispatchEntity
 import com.example.sms.AppReadinessEvaluator
 import com.example.sms.AppReadinessInput
+import com.example.sms.BackgroundImmunityHelper
+import com.example.sms.ConfigRepairEngine
+import com.example.sms.FailureAlertNotifier
+import com.example.sms.FailureGrouping
 import com.example.sms.PermissionsHelper
+import com.example.sms.RepairAction
+import com.example.sms.RepairPage
+import com.example.sms.UnifiedPrimaryAction
+import com.example.sms.UnifiedStatusPresenter
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.TelegramSupportCard
@@ -74,8 +107,16 @@ import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.ObsidianBorder
 import com.example.ui.theme.ObsidianSurface
+import com.example.ui.theme.TelegramBlue
+import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+
+private enum class DashboardTab(val label: String, val tag: String) {
+    HOME("الرئيسية", "nav_tab_home"),
+    SETTINGS("الإعدادات", "nav_tab_settings"),
+    LOGS("السجل", "nav_tab_logs")
+}
 
 @Composable
 fun UserDashboardScreen(
@@ -119,18 +160,74 @@ fun UserDashboardScreen(
     onStartAdminLogin: () -> Unit,
     onBannerShown: () -> Unit,
     onDismissGlobalScopePrompt: () -> Unit = {},
-    onAddGeneralBotForGlobalScope: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> }
+    onAddGeneralBotForGlobalScope: (String, String, String, Boolean) -> Unit = { _, _, _, _ -> },
+    onDismissRepairProposal: () -> Unit = {},
+    onApplyRepairAction: (RepairAction) -> Unit = {}
 ) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { onRefreshPermissions() }
-    var logFilterIdx by remember { mutableIntStateOf(0) }
-    var showAllLogs by remember { mutableStateOf(false) }
-    var activeSettingsPage by rememberSaveable { mutableStateOf(SettingsSubPage.HUB) }
 
-    if (state.adminSessionActive && activeSettingsPage == SettingsSubPage.HUB) {
+    var activeTab by rememberSaveable { mutableStateOf(DashboardTab.HOME) }
+    var activeSettingsPage by rememberSaveable { mutableStateOf(SettingsSubPage.HUB) }
+    var logFilterIdx by rememberSaveable { mutableIntStateOf(0) }
+    var showAllLogs by rememberSaveable { mutableStateOf(false) }
+    var showAdvancedDiagnostics by rememberSaveable { mutableStateOf(false) }
+
+    val handleRepairAction: (RepairAction) -> Unit = { action ->
+        when (action) {
+            is RepairAction.OpenPage -> {
+                onDismissRepairProposal()
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = when (action.page) {
+                    RepairPage.PERMISSIONS -> SettingsSubPage.PERMISSIONS
+                    RepairPage.SMS_SOURCE -> SettingsSubPage.SMS_SOURCE
+                    RepairPage.NOTIFICATION_TARGET -> SettingsSubPage.NOTIFICATION_TARGET
+                    RepairPage.DESTINATIONS -> SettingsSubPage.DESTINATIONS
+                    RepairPage.MAINTENANCE -> SettingsSubPage.MAINTENANCE
+                }
+            }
+            RepairAction.OpenNotificationAccess -> {
+                onDismissRepairProposal()
+                PermissionsHelper.openSettingsWithFallback(
+                    context,
+                    PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                    notificationListFallback = true
+                )
+            }
+            RepairAction.OpenBatterySettings -> {
+                onDismissRepairProposal()
+                PermissionsHelper.openSettingsWithFallback(
+                    context,
+                    BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context),
+                    batteryFallback = true
+                )
+            }
+            RepairAction.RequestSmsSendPermission -> {
+                onDismissRepairProposal()
+                permissionLauncher.launch(arrayOf(Manifest.permission.SEND_SMS))
+            }
+            RepairAction.RequestSmsReadPermissions -> {
+                onDismissRepairProposal()
+                permissionLauncher.launch(
+                    arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS)
+                )
+            }
+            is RepairAction.EditExistingBot -> {
+                onDismissRepairProposal()
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = SettingsSubPage.DESTINATIONS
+            }
+            RepairAction.DismissOnly -> onDismissRepairProposal()
+            else -> onApplyRepairAction(action)
+        }
+    }
+
+    if (activeTab != DashboardTab.HOME && activeSettingsPage == SettingsSubPage.HUB) {
+        BackHandler { activeTab = DashboardTab.HOME }
+    } else if (state.adminSessionActive && activeSettingsPage == SettingsSubPage.HUB) {
         BackHandler { onReturnToAdmin() }
     }
 
@@ -148,6 +245,15 @@ fun UserDashboardScreen(
             prompt = scopePrompt,
             onDismiss = onDismissGlobalScopePrompt,
             onConfirmAddBot = onAddGeneralBotForGlobalScope
+        )
+    }
+
+    val repairProposal = state.activeRepairProposal
+    if (repairProposal != null && scopePrompt == null) {
+        ConfigRepairDialog(
+            proposal = repairProposal,
+            onAction = handleRepairAction,
+            onDismiss = onDismissRepairProposal
         )
     }
 
@@ -181,10 +287,208 @@ fun UserDashboardScreen(
         return
     }
 
+    val readinessReport = remember(state) {
+        AppReadinessEvaluator.evaluate(
+            AppReadinessInput(
+                config = state.forwardingConfig,
+                permissions = state.permissions,
+                listenerConnected = state.listenerConnected,
+                serviceRunning = state.serviceRunning,
+                internetAvailable = state.internetAvailable,
+                licenseActive = state.licenseState is LicenseSessionState.ActiveUser,
+                offlineEdition = state.offlineEdition,
+                offlineExpiresAtMs = state.offlineExpiresAtMs,
+                securityAudit = state.securityAudit,
+                queuedCount = state.queuedCount,
+                droppedCount = state.notDeliveredCount,
+                lastDispatchError = state.lastDispatchError,
+                nowMs = System.currentTimeMillis(),
+                evidence = state.evidence
+            )
+        )
+    }
+
+    val unifiedStatus = remember(state, readinessReport) {
+        UnifiedStatusPresenter.present(
+            config = state.forwardingConfig,
+            permissions = state.permissions,
+            listenerConnected = state.listenerConnected,
+            serviceRunning = state.serviceRunning,
+            licenseActive = state.licenseState is LicenseSessionState.ActiveUser,
+            readiness = readinessReport,
+            selfTestPassed = state.selfTestReport?.allPassed == true
+        )
+    }
+
+    val liveProposal = remember(state) {
+        ConfigRepairEngine.topLiveProposal(
+            config = state.forwardingConfig,
+            permissions = state.permissions,
+            listenerConnected = state.listenerConnected,
+            serviceRunning = state.serviceRunning
+        )
+    }
+
+    val handlePrimaryHeroAction: (UnifiedPrimaryAction) -> Unit = { action ->
+        when (action) {
+            UnifiedPrimaryAction.RunSelfTest -> onRunSelfTest()
+            UnifiedPrimaryAction.RunAutoRecover -> onRunFullDiagnostic()
+            UnifiedPrimaryAction.EnableForwarding -> onToggleForwarding(true)
+            UnifiedPrimaryAction.OpenNotificationAccess -> PermissionsHelper.openSettingsWithFallback(
+                context,
+                PermissionsHelper.buildNotificationListenerDetailIntent(context),
+                notificationListFallback = true
+            )
+            UnifiedPrimaryAction.OpenBatterySettings -> PermissionsHelper.openSettingsWithFallback(
+                context,
+                BackgroundImmunityHelper.buildBatteryOptimizationRequestIntent(context),
+                batteryFallback = true
+            )
+            UnifiedPrimaryAction.RequestSmsPermissions -> {
+                val missing = buildList {
+                    if (!state.permissions.receiveSms) add(Manifest.permission.RECEIVE_SMS)
+                    if (!state.permissions.readSms) add(Manifest.permission.READ_SMS)
+                    if (state.forwardingConfig.channelSelection.usesSms && !state.permissions.sendSms) {
+                        add(Manifest.permission.SEND_SMS)
+                    }
+                }
+                if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+                else {
+                    activeTab = DashboardTab.SETTINGS
+                    activeSettingsPage = SettingsSubPage.PERMISSIONS
+                }
+            }
+            UnifiedPrimaryAction.OpenDestinations -> {
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = SettingsSubPage.DESTINATIONS
+            }
+            UnifiedPrimaryAction.OpenNotificationRules -> {
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = SettingsSubPage.NOTIFICATION_TARGET
+            }
+            UnifiedPrimaryAction.OpenSmsRules -> {
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = SettingsSubPage.SMS_SOURCE
+            }
+            UnifiedPrimaryAction.OpenPermissions -> {
+                activeTab = DashboardTab.SETTINGS
+                activeSettingsPage = SettingsSubPage.PERMISSIONS
+            }
+            UnifiedPrimaryAction.RequeueUndelivered -> onRequeueNotDelivered()
+        }
+    }
+
+    if (state.openFailuresRequested) {
+        val failed = dispatches.filter {
+            it.status == DispatchStatus.FAILED ||
+                it.status == DispatchStatus.SENT_UNCONFIRMED ||
+                it.status == DispatchStatus.RETRY_SCHEDULED ||
+                it.status == DispatchStatus.DEFERRED
+        }
+        AlertDialog(
+            onDismissRequest = onFailuresShown,
+            containerColor = ObsidianSurface,
+            confirmButton = {
+                Row {
+                    if (failed.isNotEmpty()) {
+                        TextButton(
+                            onClick = {
+                                onResendUndelivered()
+                                onFailuresShown()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("resend_undelivered_button")
+                        ) {
+                            Text("ابعت الكل بالترتيب", color = EmeraldBright)
+                        }
+                    }
+                    TextButton(
+                        onClick = onFailuresShown,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("تم", color = EmeraldBright)
+                    }
+                }
+            },
+            title = { Text(FailureAlertNotifier.titleArabic(failed.size)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (failed.isEmpty()) {
+                        Text("لا توجد رسائل فاشلة الآن — تمت معالجة التنبيه.")
+                    } else {
+                        val groups = FailureGrouping.group(
+                            failed.take(40).map { it.status to (it.errorReason ?: "بدون سبب مسجل") }
+                        )
+                        groups.take(10).forEach { group ->
+                            Text(
+                                text = FailureGrouping.line(group),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = CrimsonAlert
+                            )
+                        }
+                    }
+                }
+            }
+        )
+    }
+
     Scaffold(
         containerColor = ObsidianBg,
         contentWindowInsets = WindowInsets.safeDrawing,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+        bottomBar = {
+            NavigationBar(
+                containerColor = ObsidianSurface,
+                tonalElevation = 0.dp,
+                windowInsets = WindowInsets.navigationBars,
+                modifier = Modifier.testTag("dashboard_bottom_nav")
+            ) {
+                DashboardTab.entries.forEach { tab ->
+                    val selected = activeTab == tab
+                    val showIssueDot = (tab == DashboardTab.SETTINGS && !unifiedStatus.isSetupComplete) ||
+                        (tab == DashboardTab.LOGS && state.notDeliveredCount > 0)
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = { activeTab = tab },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (showIssueDot) {
+                                        Badge(
+                                            containerColor = if (tab == DashboardTab.LOGS) CrimsonAlert else TelegramBlue
+                                        )
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = when (tab) {
+                                        DashboardTab.HOME -> if (selected) Icons.Filled.Home else Icons.Outlined.Home
+                                        DashboardTab.SETTINGS -> if (selected) Icons.Filled.Settings else Icons.Outlined.Settings
+                                        DashboardTab.LOGS -> if (selected) Icons.Filled.History else Icons.Outlined.History
+                                    },
+                                    contentDescription = tab.label
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = EmeraldBright,
+                            selectedTextColor = EmeraldBright,
+                            indicatorColor = EmeraldContainer,
+                            unselectedIconColor = TextMuted,
+                            unselectedTextColor = TextMuted
+                        ),
+                        modifier = Modifier.testTag(tab.tag)
+                    )
+                }
+            }
+        }
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -197,39 +501,46 @@ fun UserDashboardScreen(
                     .widthIn(max = 620.dp)
                     .align(Alignment.TopCenter)
             ) {
+                // Calm Top Header
                 val activeLic = state.licenseState as? LicenseSessionState.ActiveUser
                 Surface(
                     color = ObsidianSurface,
-                    border = BorderStroke(1.dp, ObsidianBorder),
+                    border = BorderStroke(1.dp, ObsidianBorder.copy(alpha = 0.7f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Surface(
                                 shape = CircleShape,
                                 color = EmeraldContainer,
-                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.35f)),
-                                modifier = Modifier.size(28.dp)
+                                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.3f)),
+                                modifier = Modifier.size(34.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.Shield, null, tint = EmeraldBright, modifier = Modifier.size(15.dp))
+                                    Icon(
+                                        imageVector = Icons.Filled.Shield,
+                                        contentDescription = null,
+                                        tint = EmeraldBright,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
                             }
                             Column {
                                 Text(
-                                    stringResource(R.string.app_name),
+                                    text = stringResource(R.string.app_name),
                                     style = MaterialTheme.typography.titleMedium,
-                                    color = TextPrimary
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
                                 )
                                 if (activeLic != null) {
                                     Text(
@@ -245,326 +556,383 @@ fun UserDashboardScreen(
                             if (state.adminSessionActive) {
                                 TextButton(
                                     onClick = onReturnToAdmin,
-                                    modifier = Modifier.testTag("return_to_admin_button")
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("return_to_admin_button")
                                 ) {
-                                    Text(stringResource(R.string.admin_badge), color = AmberAccent, style = MaterialTheme.typography.labelMedium)
+                                    Text(
+                                        text = stringResource(R.string.admin_badge),
+                                        color = AmberAccent,
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
                                 }
                             }
                             IconButton(
                                 onClick = onRefreshPermissions,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("refresh_state_button")
+                                modifier = Modifier.testTag("refresh_state_button")
                             ) {
-                                Icon(Icons.Filled.Refresh, stringResource(R.string.action_refresh), tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.Refresh,
+                                    contentDescription = stringResource(R.string.action_refresh),
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             IconButton(
                                 onClick = onLockApp,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .testTag("lock_app_button")
+                                modifier = Modifier.testTag("lock_app_button")
                             ) {
                                 Icon(
-                                    Icons.Filled.Lock,
-                                    stringResource(R.string.action_lock),
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = stringResource(R.string.action_lock),
                                     tint = EmeraldBright,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
 
-                val readinessReport = remember(state) {
-                    AppReadinessEvaluator.evaluate(
-                        AppReadinessInput(
-                            config = state.forwardingConfig,
-                            permissions = state.permissions,
-                            listenerConnected = state.listenerConnected,
-                            serviceRunning = state.serviceRunning,
-                            internetAvailable = state.internetAvailable,
-                            licenseActive = state.licenseState is LicenseSessionState.ActiveUser,
-                            offlineEdition = state.offlineEdition,
-                            offlineExpiresAtMs = state.offlineExpiresAtMs,
-                            securityAudit = state.securityAudit,
-                            queuedCount = state.queuedCount,
-                            droppedCount = state.notDeliveredCount,
-                            lastDispatchError = state.lastDispatchError,
-                            nowMs = System.currentTimeMillis(),
-                            evidence = state.evidence
-                        )
-                    )
-                }
-
-                if (state.openFailuresRequested) {
-                    val failed = dispatches.filter {
-                        it.status == com.example.data.DispatchStatus.FAILED ||
-                            it.status == com.example.data.DispatchStatus.SENT_UNCONFIRMED ||
-                            it.status == com.example.data.DispatchStatus.RETRY_SCHEDULED ||
-                            it.status == com.example.data.DispatchStatus.DEFERRED
-                    }
-                    androidx.compose.material3.AlertDialog(
-                        onDismissRequest = onFailuresShown,
-                        confirmButton = {
-                            Row {
-                                if (failed.isNotEmpty()) {
-                                    androidx.compose.material3.TextButton(
-                                        onClick = {
-                                            onResendUndelivered()
-                                            onFailuresShown()
-                                        },
-                                        modifier = Modifier.testTag("resend_undelivered_button")
-                                    ) {
-                                        Text("ابعت الكل بالترتيب", color = EmeraldBright)
-                                    }
-                                }
-                                androidx.compose.material3.TextButton(onClick = onFailuresShown) {
-                                    Text("تم", color = EmeraldBright)
-                                }
-                            }
-                        },
-                        title = { Text(com.example.sms.FailureAlertNotifier.titleArabic(failed.size)) },
-                        text = {
-                            Column {
-                                if (failed.isEmpty()) {
-                                    Text("مفيش رسائل فاشلة الآن — التنبيه كان عن رسالة اتعالجت.")
-                                } else {
-                                    val groups = com.example.sms.FailureGrouping.group(
-                                        failed.take(40).map {
-                                            it.status to (it.errorReason ?: "بدون سبب مسجل")
-                                        }
-                                    )
-                                    groups.take(10).forEach { group ->
-                                        Text(
-                                            text = com.example.sms.FailureGrouping.line(group),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = CrimsonAlert
-                                        )
-                                    }
-                                    if (failed.any { it.status == com.example.data.DispatchStatus.SENT_UNCONFIRMED }) {
-                                        Text(
-                                            text = "رسالة «تعذر تأكيد الإرسال» قد تكون وصلت — " +
-                                                "راجع المحادثة، ولو مش موجودة اضغط إعادة المحاولة من سجل الرسائل.",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    )
-                }
-
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                    contentPadding = PaddingValues(vertical = 6.dp)
-                ) {
-                    if (AdminEntryPolicy.entryVisible(BuildConfig.LICENSE_GATE_ENABLED)) {
-                        item {
-                            adminEntryCard(onStart = onStartAdminLogin)
-                        }
-                    }
-
-                    if (OfflineLaunchGate.offlineTokenEntryVisible(
-                            licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
-                            offlineEdition = state.offlineEdition,
-                            renewalDue = state.offlineRenewalDue
-                        )
+                when (activeTab) {
+                    DashboardTab.HOME -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
                     ) {
-                        item {
-                            offlineTokenEntryCard(
-                                renewal = state.offlineRenewalDue,
-                                onStart = onStartOfflineTokenEntry
+                        if (AdminEntryPolicy.entryVisible(BuildConfig.LICENSE_GATE_ENABLED)) {
+                            item(key = "admin_entry") {
+                                adminEntryCard(onStart = onStartAdminLogin)
+                            }
+                        }
+
+                        if (OfflineLaunchGate.offlineTokenEntryVisible(
+                                licenseGateEnabled = BuildConfig.LICENSE_GATE_ENABLED,
+                                offlineEdition = state.offlineEdition,
+                                renewalDue = state.offlineRenewalDue
+                            )
+                        ) {
+                            item(key = "offline_token_entry") {
+                                offlineTokenEntryCard(
+                                    renewal = state.offlineRenewalDue,
+                                    onStart = onStartOfflineTokenEntry
+                                )
+                            }
+                        }
+
+                        // ONE single unified honest status card (zero contradictory banners!)
+                        item(key = "unified_hero") {
+                            UnifiedStatusHeroCard(
+                                status = unifiedStatus,
+                                forwardingEnabled = state.forwardingConfig.isForwardingEnabled,
+                                successCount = successCount,
+                                pendingCount = pendingCount,
+                                undeliveredCount = state.notDeliveredCount,
+                                isBusy = state.isRunningDiagnostic || state.isRunningSelfTest,
+                                onToggleForwarding = onToggleForwarding,
+                                onPrimaryAction = handlePrimaryHeroAction
                             )
                         }
-                    }
 
-                    userHeroSection(
-                        state = state,
-                        successCount = successCount,
-                        pendingCount = pendingCount,
-                        onToggleForwarding = onToggleForwarding,
-                        onRunLiveSimTest = onRunLiveSimTest,
-                        onDismissUrgentAlert = onDismissUrgentAlert,
-                        onRetryDispatch = onRetryDispatch,
-                        readinessPercent = readinessReport.readinessPercent
-                    )
+                        // Actionable smart repair strip only when a distinct conflict needs attention
+                        if (liveProposal != null &&
+                            liveProposal.id !in setOf(
+                                "live_notif_access",
+                                "live_listener_disconnected",
+                                "live_no_destination",
+                                "live_service_stopped"
+                            )
+                        ) {
+                            item(key = "live_repair_card") {
+                                ConfigRepairCard(
+                                    proposal = liveProposal,
+                                    onAction = handleRepairAction
+                                )
+                            }
+                        }
 
-                    item(key = "readiness_diagnostic") {
-                        ReadinessDiagnosticCard(
-                            report = readinessReport,
-                            isRunningDiagnostic = state.isRunningDiagnostic,
-                            onRunFullDiagnostic = onRunFullDiagnostic,
-                            onToggleForwarding = onToggleForwarding,
-                            onOpenPage = { activeSettingsPage = it },
-                            onRequestPermissions = { perms -> permissionLauncher.launch(perms) },
-                            onRequeueNotDelivered = onRequeueNotDelivered,
-                            onRefreshPermissions = onRefreshPermissions,
-                            onRunSelfTest = onRunSelfTest
-                        )
-                    }
-
-                    item(key = "evidence_status") {
-                        EvidenceStatusCard(
-                            capture = readinessReport.captureProof,
-                            delivery = readinessReport.deliveryProof,
-                            queue = readinessReport.queueProof,
-                            isRunningSelfTest = state.isRunningSelfTest,
-                            lastReport = state.selfTestReport,
-                            onRunSelfTest = onRunSelfTest
-                        )
-                    }
-
-                    item(key = "capability_overview") {
-                        CapabilityOverviewCard(
-                            states = capabilityStates(state, dispatches, readinessReport),
-                            settingsLocked = state.settingsFrozen && !state.adminSessionActive,
-                            onToggle = { capability, enabled ->
-                                val selection = state.forwardingConfig.channelSelection
-                                when (capability) {
-                                    Capability.NOTIFICATIONS -> onSetNotificationCapture(enabled)
-                                    Capability.SMS_INBOX -> onSetSmsCapture(enabled)
-                                    Capability.TELEGRAM -> {
-                                        if (!enabled && !selection.usesSms) {
-                                            // Do not silently turn SMS delivery ON when disabling Telegram.
-                                            onToggleForwarding(false)
-                                        } else {
-                                            onSetChannelSelection(
-                                                channelSelectionWith(telegram = enabled, sms = selection.usesSms)
+                        // Compact Telegram Bots & Quick Wake bar
+                        item(key = "bots_summary_bar") {
+                            Surface(
+                                color = ObsidianSurface,
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "بوتات تليجرام (${unifiedStatus.activeBotsCount})",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = when {
+                                                    unifiedStatus.activeBotsCount == 0 ->
+                                                        "لم يُضف أي بوت بعد — اضغط «إعداد البوتات» للبدء."
+                                                    unifiedStatus.scopedBotsCount > 0 && unifiedStatus.generalBotsCount > 0 ->
+                                                        "${unifiedStatus.scopedBotsCount} مخصص لتطبيقات + ${unifiedStatus.generalBotsCount} عام لكل التطبيقات"
+                                                    unifiedStatus.scopedBotsCount > 0 ->
+                                                        "${unifiedStatus.scopedBotsCount} بوت مخصص لتطبيقات محددة"
+                                                    else ->
+                                                        "الأرقام تصل زرقاء قابلة للنسخ مع زر تنشيط مباشر"
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
                                             )
                                         }
                                     }
-                                    Capability.SMS_DELIVERY -> {
-                                        if (!enabled && !selection.usesTelegram) {
-                                            onToggleForwarding(false)
-                                        } else {
-                                            onSetChannelSelection(
-                                                channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = onSendHealthReportToBots,
+                                            enabled = unifiedStatus.activeBotsCount > 0,
+                                            border = BorderStroke(1.dp, TelegramBlue.copy(alpha = 0.5f)),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("home_wake_bots_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Bolt,
+                                                contentDescription = null,
+                                                tint = TelegramBlue,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = "تنشيط البوتات",
+                                                color = TelegramBlue,
+                                                style = MaterialTheme.typography.labelLarge
                                             )
                                         }
-                                    }
-                                }
-                            },
-                            onFix = { capability ->
-                                val perms = state.permissions
-                                val config = state.forwardingConfig
-                                when (capability) {
-                                    Capability.NOTIFICATIONS -> when {
-                                        !perms.notificationAccessGranted -> PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            PermissionsHelper.buildNotificationListenerDetailIntent(context),
-                                            notificationListFallback = true
-                                        )
-                                        !state.listenerConnected -> onRunFullDiagnostic()
-                                        !config.hasNotificationScope || !config.notificationRuleVerified -> {
-                                            activeSettingsPage = SettingsSubPage.NOTIFICATION_TARGET
-                                        }
-                                        !config.isForwardingEnabled -> onToggleForwarding(true)
-                                        !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                        else -> PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
-                                        )
-                                    }
-                                    Capability.SMS_INBOX -> {
-                                        val missing = buildList {
-                                            if (!perms.receiveSms) add(Manifest.permission.RECEIVE_SMS)
-                                            if (!perms.readSms) add(Manifest.permission.READ_SMS)
-                                        }
-                                        when {
-                                            missing.isNotEmpty() -> permissionLauncher.launch(missing.toTypedArray())
-                                            !config.hasSmsTargetScope || !config.smsRuleVerified -> {
-                                                activeSettingsPage = SettingsSubPage.SMS_SOURCE
-                                            }
-                                            !config.isForwardingEnabled -> onToggleForwarding(true)
-                                            !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                            else -> PermissionsHelper.openSettingsWithFallback(
-                                                context,
-                                                PermissionsHelper.buildAppDetailsSettingsIntent(context)
+                                        OutlinedButton(
+                                            onClick = {
+                                                activeTab = DashboardTab.SETTINGS
+                                                activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                            },
+                                            border = BorderStroke(1.dp, ObsidianBorder),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                                .testTag("home_manage_bots_button")
+                                        ) {
+                                            Text(
+                                                text = "إدارة البوتات",
+                                                color = TextPrimary,
+                                                style = MaterialTheme.typography.labelLarge
                                             )
                                         }
-                                    }
-                                    Capability.SMS_DELIVERY -> when {
-                                        !perms.sendSms -> permissionLauncher.launch(arrayOf(Manifest.permission.SEND_SMS))
-                                        !config.isSmsTargetReady || !config.hasActiveSmsDestination -> {
-                                            activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                        }
-                                        !config.isForwardingEnabled -> onToggleForwarding(true)
-                                        !config.isDestinationReady -> activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                        else -> PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            PermissionsHelper.buildAppDetailsSettingsIntent(context)
-                                        )
-                                    }
-                                    Capability.TELEGRAM -> when {
-                                        !state.telegramConnected || !config.hasActiveTelegramBotRoute -> {
-                                            activeSettingsPage = SettingsSubPage.DESTINATIONS
-                                        }
-                                        !state.internetAvailable -> PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            Intent(Settings.ACTION_WIRELESS_SETTINGS)
-                                        )
-                                        !perms.backgroundDataAllowed -> PermissionsHelper.openSettingsWithFallback(
-                                            context,
-                                            com.example.sms.BackgroundImmunityHelper.buildBackgroundDataWhitelistIntent(context)
-                                        )
-                                        !config.isForwardingEnabled -> onToggleForwarding(true)
-                                        !state.serviceRunning -> onRunFullDiagnostic()
-                                        else -> activeSettingsPage = SettingsSubPage.DESTINATIONS
                                     }
                                 }
                             }
-                        )
+                        }
+
+                        // Collapsible advanced stage-by-stage proof & capabilities (keeps Home calm!)
+                        item(key = "advanced_diagnostics_toggle") {
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+                                border = BorderStroke(1.dp, ObsidianBorder),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .clickable { showAdvancedDiagnostics = !showAdvancedDiagnostics }
+                                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                                            .testTag("advanced_diagnostics_toggle"),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "التفاصيل الفنية ونتائج الاختبار المرحلي",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary
+                                        )
+                                        Icon(
+                                            imageVector = if (showAdvancedDiagnostics) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                            contentDescription = null,
+                                            tint = TextSecondary
+                                        )
+                                    }
+                                    AnimatedVisibility(visible = showAdvancedDiagnostics) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 10.dp, end = 10.dp, bottom = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            EvidenceStatusCard(
+                                                capture = readinessReport.captureProof,
+                                                delivery = readinessReport.deliveryProof,
+                                                queue = readinessReport.queueProof,
+                                                isRunningSelfTest = state.isRunningSelfTest,
+                                                lastReport = state.selfTestReport,
+                                                onRunSelfTest = onRunSelfTest
+                                            )
+                                            CapabilityOverviewCard(
+                                                states = capabilityStates(state, dispatches, readinessReport),
+                                                settingsLocked = state.settingsFrozen && !state.adminSessionActive,
+                                                onToggle = { capability, enabled ->
+                                                    val selection = state.forwardingConfig.channelSelection
+                                                    when (capability) {
+                                                        Capability.NOTIFICATIONS -> onSetNotificationCapture(enabled)
+                                                        Capability.SMS_INBOX -> onSetSmsCapture(enabled)
+                                                        Capability.TELEGRAM -> {
+                                                            if (!enabled && !selection.usesSms) {
+                                                                onToggleForwarding(false)
+                                                            } else {
+                                                                onSetChannelSelection(
+                                                                    channelSelectionWith(telegram = enabled, sms = selection.usesSms)
+                                                                )
+                                                            }
+                                                        }
+                                                        Capability.SMS_DELIVERY -> {
+                                                            if (!enabled && !selection.usesTelegram) {
+                                                                onToggleForwarding(false)
+                                                            } else {
+                                                                onSetChannelSelection(
+                                                                    channelSelectionWith(telegram = selection.usesTelegram, sms = enabled)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                onFix = { capability ->
+                                                    when (capability) {
+                                                        Capability.NOTIFICATIONS -> {
+                                                            activeTab = DashboardTab.SETTINGS
+                                                            activeSettingsPage = if (!state.permissions.notificationAccessGranted) {
+                                                                SettingsSubPage.PERMISSIONS
+                                                            } else {
+                                                                SettingsSubPage.NOTIFICATION_TARGET
+                                                            }
+                                                        }
+                                                        Capability.SMS_INBOX -> {
+                                                            activeTab = DashboardTab.SETTINGS
+                                                            activeSettingsPage = SettingsSubPage.SMS_SOURCE
+                                                        }
+                                                        Capability.SMS_DELIVERY,
+                                                        Capability.TELEGRAM -> {
+                                                            activeTab = DashboardTab.SETTINGS
+                                                            activeSettingsPage = SettingsSubPage.DESTINATIONS
+                                                        }
+                                                    }
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (state.urgentFailureAlert != null) {
+                            userHeroSection(
+                                state = state,
+                                successCount = successCount,
+                                pendingCount = pendingCount,
+                                onToggleForwarding = onToggleForwarding,
+                                onRunLiveSimTest = onRunLiveSimTest,
+                                onDismissUrgentAlert = onDismissUrgentAlert,
+                                onRetryDispatch = onRetryDispatch,
+                                readinessPercent = readinessReport.readinessPercent,
+                                includeHeroControl = false
+                            )
+                        }
+
+                        item(key = "telegram_support") {
+                            TelegramSupportCard(supportConfig = state.supportConfig)
+                        }
                     }
 
-                    val diag = state.settingsDiagnostic
-                    if (diag != null) {
-                        item(key = "dashboard_diag") {
-                            SettingsDiagnosticBanner(
-                                diagnostic = diag,
-                                onDismiss = onDismissSettingsDiagnostic,
-                                onRefreshPermissions = onRefreshPermissions
+                    DashboardTab.SETTINGS -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
+                        val diag = state.settingsDiagnostic
+                        if (diag != null) {
+                            item(key = "settings_diag_banner") {
+                                SettingsDiagnosticBanner(
+                                    diagnostic = diag,
+                                    onDismiss = onDismissSettingsDiagnostic,
+                                    onRefreshPermissions = onRefreshPermissions
+                                )
+                            }
+                        }
+                        if (liveProposal != null) {
+                            item(key = "settings_live_repair") {
+                                ConfigRepairCard(
+                                    proposal = liveProposal,
+                                    onAction = handleRepairAction
+                                )
+                            }
+                        }
+                        item(key = "setup_wizard_and_directory") {
+                            SetupWizardAndSettingsCard(
+                                status = unifiedStatus,
+                                onOpenPage = { activeSettingsPage = it },
+                                onRunSelfTest = {
+                                    activeTab = DashboardTab.HOME
+                                    showAdvancedDiagnostics = true
+                                    onRunSelfTest()
+                                },
+                                onWakeBotsNow = onSendHealthReportToBots
                             )
                         }
                     }
 
-                    item(key = "settings_hub") {
-                        SettingsHubCard(
-                            state = state,
-                            onOpenPage = { activeSettingsPage = it },
-                            onSendHealthReportToBots = onSendHealthReportToBots
+                    DashboardTab.LOGS -> LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(vertical = 12.dp)
+                    ) {
+                        if (state.notDeliveredCount > 0) {
+                            item(key = "not_delivered") {
+                                UserNotDeliveredCard(
+                                    count = state.notDeliveredCount,
+                                    onRequeue = onRequeueNotDelivered
+                                )
+                            }
+                        }
+                        if (state.missedInbound.isNotEmpty()) {
+                            item(key = "missed_inbound") {
+                                UserMissedInboundCard(
+                                    missed = state.missedInbound,
+                                    onClear = onClearMissed
+                                )
+                            }
+                        }
+                        userLogsSection(
+                            dispatches = dispatches,
+                            filterIdx = logFilterIdx,
+                            showAllLogs = showAllLogs,
+                            onFilterChange = { logFilterIdx = it },
+                            onToggleShowAll = { showAllLogs = !showAllLogs },
+                            onRetryDispatch = onRetryDispatch,
+                            onClearHistory = onClearHistory
                         )
-                    }
-
-                    item(key = "not_delivered") {
-                        UserNotDeliveredCard(
-                            count = state.notDeliveredCount,
-                            onRequeue = onRequeueNotDelivered
-                        )
-                    }
-
-                    item(key = "missed_inbound") {
-                        UserMissedInboundCard(
-                            missed = state.missedInbound,
-                            onClear = onClearMissed
-                        )
-                    }
-
-                    userLogsSection(
-                        dispatches = dispatches,
-                        filterIdx = logFilterIdx,
-                        showAllLogs = showAllLogs,
-                        onFilterChange = { logFilterIdx = it },
-                        onToggleShowAll = { showAllLogs = !showAllLogs },
-                        onRetryDispatch = onRetryDispatch,
-                        onClearHistory = onClearHistory
-                    )
-
-                    item(key = "telegram_support") {
-                        TelegramSupportCard(supportConfig = state.supportConfig)
                     }
                 }
             }
@@ -584,8 +952,8 @@ private fun capabilityStates(
     }
     val lastTelegramError = if (
         latestTelegram != null &&
-        latestTelegram.status != com.example.data.DispatchStatus.SENT &&
-        latestTelegram.status != com.example.data.DispatchStatus.DELIVERED &&
+        latestTelegram.status != DispatchStatus.SENT &&
+        latestTelegram.status != DispatchStatus.DELIVERED &&
         !latestTelegram.errorReason.isNullOrBlank()
     ) {
         latestTelegram.errorReason
@@ -649,31 +1017,25 @@ private fun channelSelectionWith(telegram: Boolean, sms: Boolean): ChannelSelect
     else -> ChannelSelection.SMS_ONLY
 }
 
-/**
- * The ungated build's door to the offline edition, and the renewal door once the token lapses.
- *
- * It is here rather than on a settings page because the ungated build never shows the activation
- * screen, so without this card the token would have nowhere to be pasted.
- */
 @Composable
 private fun offlineTokenEntryCard(renewal: Boolean, onStart: () -> Unit) {
     Surface(
         color = ObsidianSurface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, ObsidianBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = if (renewal) "صلاحية التوكين خلصت" else "نسخة التوكين (أوفلاين)",
+                text = if (renewal) "صلاحية التوكين انتهت" else "نسخة التوكين (أوفلاين)",
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary
             )
             Text(
                 text = if (renewal) {
-                    "الصق توكين جديد عشان التحويل يرجع يشتغل."
+                    "الصق توكين جديد حتى يعود التحويل للعمل."
                 } else {
-                    "لو معاك توكين للنسخة اللي بتفتح برقم سري، فعّله من هنا."
+                    "لو معك توكين للنسخة الأوفلاين، فعّله من هنا."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
@@ -693,28 +1055,22 @@ private fun offlineTokenEntryCard(renewal: Boolean, onStart: () -> Unit) {
     }
 }
 
-/**
- * The admin panel's door on a build that never shows the activation screen.
- *
- * The panel, the login and the token minting have been in this app all along; without this card the
- * only way in was a screen the ungated build opens past, which is why the panel looked broken.
- */
 @Composable
 private fun adminEntryCard(onStart: () -> Unit) {
     Surface(
         color = ObsidianSurface,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, ObsidianBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = "لوحة الأدمن",
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary
             )
             Text(
-                text = "لوحة الأدمن والتوكينات: ادخل بتوكين الأدمن.",
+                text = "إدارة التوكينات والإعدادات الإدارية المتقدمة.",
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )

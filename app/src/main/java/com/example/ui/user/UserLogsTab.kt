@@ -82,9 +82,15 @@ fun LazyListScope.userLogsSection(
     val filtered = when (filterIdx) {
         1 -> dispatches.filter { it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED }
         2 -> dispatches.filter { it.status == DispatchStatus.FAILED }
+        3 -> dispatches.filter {
+            it.status == DispatchStatus.PENDING ||
+                it.status == DispatchStatus.SENDING ||
+                it.status == DispatchStatus.RETRY_SCHEDULED ||
+                it.status == DispatchStatus.DEFERRED
+        }
         else -> dispatches
     }
-    val visibleItems = if (showAllLogs) filtered else filtered.take(5)
+    val visibleItems = if (showAllLogs) filtered else filtered.take(10)
     val pendingCount = dispatches.count {
         it.status == DispatchStatus.PENDING ||
             it.status == DispatchStatus.SENDING ||
@@ -103,31 +109,32 @@ fun LazyListScope.userLogsSection(
         Card(
             colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
             border = BorderStroke(1.dp, ObsidianBorder),
-            shape = RoundedCornerShape(10.dp),
+            shape = RoundedCornerShape(16.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(16.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.History, null, tint = EmeraldPrimary, modifier = Modifier.size(18.dp))
                         Text(stringResource(R.string.logs_title, dispatches.size), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                     }
                 }
 
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LogFilterChip(stringResource(R.string.logs_filter_all), filterIdx == 0) { onFilterChange(0) }
                     LogFilterChip(stringResource(R.string.logs_filter_success), filterIdx == 1) { onFilterChange(1) }
                     LogFilterChip(stringResource(R.string.logs_filter_failed), filterIdx == 2, isAlert = true) { onFilterChange(2) }
+                    LogFilterChip("معلّق ($pendingCount)", filterIdx == 3) { onFilterChange(3) }
                 }
 
                 if (visibleItems.isEmpty()) {
                     Text(
                         text = stringResource(if (dispatches.isEmpty()) R.string.logs_empty else R.string.logs_no_results),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = MaterialTheme.typography.bodyMedium,
                         color = TextMuted
                     )
                 }
@@ -139,13 +146,18 @@ fun LazyListScope.userLogsSection(
         items(visibleItems, key = { "log_${it.id}" }) { item ->
             CompactDispatchCard(item = item, onRetry = { onRetryDispatch(item.id) })
         }
-        if (filtered.size > 5) {
+        if (filtered.size > 10) {
             item(key = "logs_more") {
-                TextButton(onClick = onToggleShowAll, modifier = Modifier.fillMaxWidth()) {
+                TextButton(
+                    onClick = onToggleShowAll,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                ) {
                     Text(
                         text = if (showAllLogs) stringResource(R.string.logs_hide_more) else stringResource(R.string.logs_show_all, filtered.size),
                         color = EmeraldBright,
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }

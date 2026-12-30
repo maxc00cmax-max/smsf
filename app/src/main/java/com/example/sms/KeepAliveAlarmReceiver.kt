@@ -48,25 +48,31 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
                     !audit.hasCriticalThreat &&
                     config.isForwardingEnabled
                 ) {
+                    val isFastRecovery = intent.getBooleanExtra(EXTRA_FAST_RECOVERY, false)
                     // Re-arm next idle-safe wakeup before starting work.
                     schedule(context)
                     SmsWatchdogJobService.schedule(context)
-                    if (config.notificationForwardingEnabled &&
-                        PermissionsHelper.getSnapshot(app).notificationAccessGranted &&
-                        !NotificationRelayService.isListenerConnected.value
-                    ) {
-                        NotificationRelayService.rebindIfNeeded(app)
+                    val accessGranted = PermissionsHelper.getSnapshot(app).notificationAccessGranted
+                    val listenerRequired = config.notificationForwardingEnabled && accessGranted
+                    var listenerConnected = !listenerRequired || NotificationRelayService.isEffectivelyConnected()
+                    if (!listenerConnected) {
+                        listenerConnected = NotificationRelayService.ensureConnectedAndWait(
+                            context = app,
+                            maxWaitMs = 3_500L,
+                            allowComponentReset = true
+                        )
                     }
+                    var serviceStarted = true
                     if (config.isReadyToForward) {
-                        val started = SmsForwardService.startOrKick(context)
-                        if (!started) {
+                        serviceStarted = SmsForwardService.startOrKick(context)
+                        if (!serviceStarted) {
                             if (config.isSmsSourceReady) {
                                 SmsInboxCatchUp.run(context, repo, config, app.database)
                             }
                             SmsDispatcher(context).drainQueue()
-                            runCatching { AppHealthReporter.notifyIfHealthChanged(app) }
                         }
-                    } else {
+                    }
+                    if (!serviceStarted || !listenerConnected || !config.isReadyToForward || isFastRecovery) {
                         runCatching { AppHealthReporter.notifyIfHealthChanged(app) }
                     }
                 } else {
@@ -86,54 +92,82 @@ class KeepAliveAlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_KEEP_ALIVE = "com.example.action.HISN_KEEP_ALIVE"
+        const val EXTRA_FAST_RECOVERY = "extra_fast_recovery"
         private const val REQUEST_CODE = 7742
+        private const val REQUEST_CODE_SOON = 7743
         private const val INTERVAL_MS = 15L * 60L * 1000L
 
-        private fun pendingIntent(context: Context, flags: Int): PendingIntent? {
+        private fun pendingIntent(
+            context: Context,
+            flags: Int,
+            requestCode: Int = REQUEST_CODE,
+            fastRecovery: Boolean = false
+        ): PendingIntent? {
             val intent = Intent(context, KeepAliveAlarmReceiver::class.java).apply {
                 action = ACTION_KEEP_ALIVE
+                if (fastRecovery) putExtra(EXTRA_FAST_RECOVERY, true)
             }
             return PendingIntent.getBroadcast(
                 context,
-                REQUEST_CODE,
+                requestCode,
                 intent,
                 flags or PendingIntent.FLAG_IMMUTABLE
             )
         }
 
-        fun schedule(context: Context) {
+        private fun setAlarmAt(context: Context, triggerAtElapsedMs: Long, pi: PendingIntent) {
             val alarmMgr = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pi = pendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
-            val triggerAt = SystemClock.elapsedRealtime() + INTERVAL_MS
             runCatching {
                 when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && alarmMgr.canScheduleExactAlarms() -> {
                         alarmMgr.setExactAndAllowWhileIdle(
                             AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                            triggerAt,
+                            triggerAtElapsedMs,
                             pi
                         )
                     }
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.M -> {
                         alarmMgr.setAndAllowWhileIdle(
                             AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                            triggerAt,
+                            triggerAtElapsedMs,
                             pi
                         )
                     }
                     else -> {
-                        alarmMgr.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
+                        alarmMgr.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAtElapsedMs, pi)
                     }
                 }
             }
         }
 
+        fun schedule(context: Context) {
+            val pi = pendingIntent(context, PendingIntent.FLAG_UPDATE_CURRENT) ?: return
+            setAlarmAt(context, SystemClock.elapsedRealtime() + INTERVAL_MS, pi)
+        }
+
+        /**
+         * One-shot fast recovery alarm used when the OS destroys the forwarding service, drops
+         * the notification listener, or removes the task from recents. Uses a dedicated request
+         * code so it never overwrites the 15-minute heartbeat.
+         */
+        fun scheduleSoon(context: Context, delayMs: Long = 6_000L) {
+            val pi = pendingIntent(
+                context = context,
+                flags = PendingIntent.FLAG_UPDATE_CURRENT,
+                requestCode = REQUEST_CODE_SOON,
+                fastRecovery = true
+            ) ?: return
+            setAlarmAt(context, SystemClock.elapsedRealtime() + delayMs.coerceAtLeast(1_500L), pi)
+        }
+
         fun cancel(context: Context) {
             val alarmMgr = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-            val pi = pendingIntent(context, PendingIntent.FLAG_NO_CREATE) ?: return
-            runCatching {
-                alarmMgr.cancel(pi)
-                pi.cancel()
+            listOf(REQUEST_CODE to false, REQUEST_CODE_SOON to true).forEach { (code, fast) ->
+                val pi = pendingIntent(context, PendingIntent.FLAG_NO_CREATE, code, fast) ?: return@forEach
+                runCatching {
+                    alarmMgr.cancel(pi)
+                    pi.cancel()
+                }
             }
         }
     }

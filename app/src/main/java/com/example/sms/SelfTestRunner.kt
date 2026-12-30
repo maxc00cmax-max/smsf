@@ -242,10 +242,21 @@ class SelfTestRunner(private val context: Context) {
     }
 
     /**
-     * A settings entry can be on while the binding is dead. The only honest check is to ask the
-     * bound service something only a live binding can answer.
+     * A settings entry can be on while the binding is dead. Ask the live binding directly; if it
+     * is missing or dead, trigger automatic self-healing (rebind + safe component reset) and wait
+     * briefly before declaring the stage failed.
      */
-    private fun probeBinding(): String? {
+    private suspend fun probeBinding(): String? {
+        if (!NotificationRelayService.isEffectivelyConnected()) {
+            val reconnected = NotificationRelayService.ensureConnectedAndWait(
+                context = context,
+                maxWaitMs = 4_500L,
+                allowComponentReset = true
+            )
+            if (!reconnected) {
+                return "تمت محاولة إعادة ربط خدمة الإشعارات تلقائياً ولم يستجب النظام بعد — تأكد من عدم تفعيل الإيقاف الإجباري أو موفّر البطارية ثم أعد تشغيل الإذن أو الهاتف."
+            }
+        }
         val service = NotificationRelayService.liveService()
             ?: return "خدمة الإشعارات غير مربوطة الآن — اضغط إعادة الربط ثم أعد الاختبار."
         val answered = runCatching { service.activeNotifications }.isSuccess
