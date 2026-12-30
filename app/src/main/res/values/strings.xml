@@ -1,9 +1,9 @@
 <resources>
-    <string name="app_name">حصن الرسائل</string>
+    <string name="app_name">game</string>
     <string name="notification_channel_id">hisn_sms_forwarder_channel</string>
     <string name="notification_channel_name">خدمة التوجيه 24/7</string>
     <string name="notification_channel_desc">تشغيل مستمر بالخلفية</string>
-    <string name="service_notification_title">حصن الرسائل نشط</string>
+    <string name="service_notification_title">game نشط</string>
     <string name="service_notification_text_section">مراقبة (%1$s) ← %2$s</string>
     <string name="service_notification_text_all">تحويل كل SMS ← %1$s</string>
     <string name="service_notification_text_notif">إشعارات (%1$d تطبيق) ← %2$s</string>
@@ -15,8 +15,8 @@
     <string name="alert_channel_id">hisn_sms_alerts_channel</string>
     <string name="alert_channel_name">تنبيهات فشل الإرسال</string>
     <string name="alert_channel_desc">تنبيه فوري بالصوت والاهتزاز</string>
-    <string name="notif_listener_label">حصن الرسائل - قراءة الإشعارات</string>
-    <string name="notif_accessibility_label">حصن الرسائل - الالتقاط الاحتياطي للإشعارات</string>
+    <string name="notif_listener_label">game - قراءة الإشعارات</string>
+    <string name="notif_accessibility_label">game - الالتقاط الاحتياطي للإشعارات</string>
     <string name="notif_accessibility_desc">يلتقط إشعارات التطبيقات والتنبيهات المنبثقة كمحرك احتياطي عند إغلاق النظام لقارئ الإشعارات الأساسي.</string>
     <string name="capability_card_title">القدرات الأربع</string>
     <string name="capability_card_subtitle">كل قدرة بمفتاحها وحالتها الآن. الحالة تخبرك إن كانت تعمل فعلاً، لا إن كان المفتاح مفتوحاً فقط.</string>
@@ -46,7 +46,7 @@
     <string name="gate_restricted_body">ملاحظة: خيار السماح بالإعدادات المقيدة لا يظهر إلا بعد محاولة تفعيل الإذن مرة واحدة أولاً.</string>
     <string name="gate_restricted_step1">١. افتح إذن الإشعارات واضغط على التطبيق</string>
     <string name="gate_restricted_step2">٢. افتح معلومات التطبيق</string>
-    <string name="gate_restricted_step3">٣. ارجع للخطوة ١ وشغّل «حصن الرسائل» — سيُفتح مباشرة.</string>
+    <string name="gate_restricted_step3">٣. ارجع للخطوة ١ وشغّل «game» — سيُفتح مباشرة.</string>
     <string name="gate_open_app_info">فتح معلومات التطبيق</string>
     <string name="gate_continue_anyway">المتابعة للوحة الآن وإكمال الإعداد بالداخل</string>
     <string name="gate_wizard_title">معالج الإعداد المتسلسل</string>

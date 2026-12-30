@@ -19,6 +19,7 @@ import com.example.data.ForwardingConfig
 import com.example.data.LicenseSessionState
 import com.example.data.MissedInboundEntity
 import com.example.data.MoneyChatApproval
+import com.example.data.NotificationFormatMode
 import com.example.data.NotificationRuleDraft
 import com.example.data.OfflineActivation
 import com.example.data.OfflineActivationService
@@ -189,6 +190,7 @@ data class MainUiState(
     val offlinePinError: String? = null,
     /** True once the PIN has been entered correctly in this launch. */
     val offlinePinVerified: Boolean = false,
+    val offlinePinBusy: Boolean = false,
     val offlinePinLockedSeconds: Long = 0L,
     val offlineNeedsAdmin: Boolean = false,
     /** True while the lock screen has sent her to the token screen for the admin token. */
@@ -256,19 +258,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var adminSessionId: String? = null
     private var refreshJob: Job? = null
     private var cooldownJob: Job? = null
+    private var offlinePinCooldownJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         MainUiState(
-            // The ungated build opens on the settings dashboard: there is no token to ask for, so
-            // it must not flash the activation screen while the first refresh runs.
-            currentScreen = if (BuildConfig.LICENSE_GATE_ENABLED) AppScreen.ACTIVATION else AppScreen.USER_DASHBOARD,
+            // Always start behind the PIN gate on standalone builds so not a single frame of
+            // dashboard or settings flashes before the 6-digit PIN is created or verified.
+            currentScreen = when {
+                editionStore.isOfflineEdition() ->
+                    if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
+                !BuildConfig.LICENSE_GATE_ENABLED ->
+                    if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
+                editionStore.hasPin() -> AppScreen.PIN_ENTRY
+                else -> AppScreen.ACTIVATION
+            },
             supportConfig = cloudRepo.getCachedSupportConfig(),
-            cloudBackendUrl = securityRepo.getCloudBackendUrl(),
-            isServerConfigured = cloudRepo.isServerConfigured(),
+            cloudBackendUrl = "",
+            isServerConfigured = false,
             telegramConnected = app.telegramCredentials.isConnected(),
             telegramDestinationLabel = app.telegramCredentials.destinationLabel(),
             telegramBotUsername = app.telegramCredentials.botUsername(),
-            adminServerFieldVisible = AdminServerAddressPolicy.showServerField(BuildConfig.CLOUD_BACKEND_URL),
+            adminServerFieldVisible = false,
             telegramStartLink = app.telegramCredentials.botUsername()
                 .takeIf { it.isNotBlank() }
                 ?.let { "https://t.me/${it.removePrefix("@")}" }
@@ -298,11 +308,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                 )
             }
+        } else if (!BuildConfig.LICENSE_GATE_ENABLED) {
+            _uiState.update {
+                it.copy(
+                    currentScreen = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
+                )
+            }
         } else if (BuildConfig.LICENSE_GATE_ENABLED && editionStore.hasPin()) {
             // The gated build's PIN gate. A PIN that exists means this phone has been set up, so the
             // first thing it shows is the PIN: not the activation screen, and not one frame of the
             // dashboard while the first refresh runs.
             _uiState.update { it.copy(currentScreen = AppScreen.PIN_ENTRY) }
+        }
+        viewModelScope.launch {
+            val remainingSec = withContext(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                val lockState = securityRepo.pinLockoutState()
+                when {
+                    lockState.isLocked(now) -> (lockState.remainingLockMs(now) + 999L) / 1000L
+                    !BuildConfig.LICENSE_GATE_ENABLED && !editionStore.isOfflineEdition() && lockState.needsAdminToken() -> {
+                        val until = now + PinLockoutPolicy.MAX_COOLDOWN_MS
+                        securityRepo.savePinLockoutState(
+                            PinLockoutPolicy.State(
+                                wrongAttempts = PinLockoutPolicy.ATTEMPTS_BEFORE_ADMIN - 1,
+                                lockedUntilMs = until
+                            )
+                        )
+                        (PinLockoutPolicy.MAX_COOLDOWN_MS + 999L) / 1000L
+                    }
+                    else -> 0L
+                }
+            }
+            if (remainingSec > 0L) {
+                _uiState.update {
+                    it.copy(
+                        offlinePinLockedSeconds = remainingSec,
+                        offlinePinError = "انتظر $remainingSec ثانية قبل المحاولة مرة أخرى."
+                    )
+                }
+                startOfflinePinCooldownTicker(remainingSec)
+            }
         }
         viewModelScope.launch {
             // A lapsed token is said plainly, once a day, and forwarding is already stopped by the
@@ -321,7 +366,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         SmsFailureNotifier.loadPersistedAlert(app)
         observeLocalStreams()
         refreshSystemState()
-        syncSupportAndLicenseWithServer()
     }
 
     private fun observeLocalStreams() {
@@ -364,33 +408,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun syncSupportAndLicenseWithServer() {
-        viewModelScope.launch {
-            val configured = withContext(Dispatchers.IO) { cloudRepo.isServerConfigured() }
-            if (!configured) return@launch
-            val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
-            if (active != null) {
-                cloudRepo.checkServerLicenseStatus(active.token, securityRepo.deviceId)
-                    .onSuccess { (status, support) ->
-                        _uiState.update { it.copy(supportConfig = support) }
-                        if (status == CloudLicenseModel.STATUS_REVOKED || status == CloudLicenseModel.STATUS_EXPIRED) {
-                            revokeDeviceLicenseAndLock(
-                                if (status == CloudLicenseModel.STATUS_EXPIRED) "انتهت صلاحية التوكين من السيرفر"
-                                else "تم إلغاء التوكين من السيرفر"
-                            )
-                        } else if (status == "locked") {
-                            // The one login has been logged out: the token is spent, so the phone
-                            // goes back to the gate until the panel issues a new one.
-                            revokeDeviceLicenseAndLock(
-                                "الجلسة انتهت. اطلب توكين جديد من الأدمن."
-                            )
-                        }
-                    }
-            } else {
-                cloudRepo.fetchSupportConfig().onSuccess { support ->
-                    _uiState.update { it.copy(supportConfig = support) }
-                }
-            }
-        }
+        // Offline-only edition: no server license checks or remote config sync.
     }
 
     fun refreshSystemState() {
@@ -503,8 +521,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (bundle.cooldown > 0L) {
                 startCooldownTicker(bundle.cooldown)
             }
-            if (bundle.license is LicenseSessionState.ActiveUser && cloudRepo.isServerConfigured()) {
-                refreshTelegramCredentials()
+            if (bundle.cfg.notificationForwardingEnabled &&
+                bundle.perms.notificationAccessGranted &&
+                !NotificationRelayService.isListenerConnected.value
+            ) {
+                NotificationRelayService.rebindIfNeeded(app)
             }
         }
     }
@@ -590,6 +611,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 currentScreen = when {
+                    !BuildConfig.LICENSE_GATE_ENABLED && !it.offlinePinVerified ->
+                        if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                     it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
                     it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
                     it.offlineEdition -> AppScreen.PIN_ENTRY
@@ -679,6 +702,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 currentScreen = when {
+                    !BuildConfig.LICENSE_GATE_ENABLED && !it.offlinePinVerified ->
+                        if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                     it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
                     it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
                     it.offlineEdition -> AppScreen.PIN_ENTRY
@@ -799,70 +824,178 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private fun startOfflinePinCooldownTicker(initialSeconds: Long) {
+        offlinePinCooldownJob?.cancel()
+        if (initialSeconds <= 0L) return
+        offlinePinCooldownJob = viewModelScope.launch {
+            var remaining = initialSeconds
+            while (remaining > 0L) {
+                delay(1000L)
+                remaining--
+                _uiState.update {
+                    it.copy(
+                        offlinePinLockedSeconds = remaining,
+                        offlinePinError = if (remaining == 0L) null else "انتظر $remaining ثانية."
+                    )
+                }
+            }
+        }
+    }
+
     /**
      * Setup asks for the PIN twice; every later launch asks once. A wrong PIN goes through
-     * OfflinePinGate, which is where the counting, the waits and the admin-token threshold live.
+     * OfflinePinGate, which is where the counting and cooldowns live. Standalone offline installs
+     * without an admin token cap repeated failures at a timed cooldown so users are never bricked.
      */
     fun submitOfflinePin() {
         val state = _uiState.value
+        if (state.offlinePinBusy) return
         val settingUp = state.currentScreen == AppScreen.PIN_SETUP
-        val result = with(pinGate) {
-            if (settingUp) setPin(state.offlinePin, state.offlinePinConfirm) else submit(state.offlinePin)
-        }
-        when (result) {
-            OfflinePinGate.Result.Accepted -> {
-                // A lapsed token is the one thing that outranks the dashboard after a correct PIN:
-                // renewal is the only way forwarding comes back, so it has to be reachable.
-                val renewalDue = OfflineLaunchGate.renewalDueForEdition(
-                    editionStore.expiresAtMs(),
-                    System.currentTimeMillis()
-                )
-                _uiState.update {
-                    it.copy(
-                        currentScreen = LaunchDestination.afterPin(renewalDue),
-                        offlineRenewalDue = renewalDue,
-                        offlinePinVerified = true,
-                        offlinePinRecoverable = false,
-                        offlinePin = "",
-                        offlinePinConfirm = "",
-                        offlinePinError = null,
-                        offlinePinLockedSeconds = 0L,
-                        offlineNeedsAdmin = false,
-                        statusBannerMessage = if (settingUp) "تم حفظ الرقم السري" else null
+        _uiState.update { it.copy(offlinePinBusy = true, offlinePinError = null) }
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.Default) {
+                val standaloneMode = !BuildConfig.LICENSE_GATE_ENABLED && !editionStore.isOfflineEdition()
+                if (standaloneMode && !settingUp) {
+                    val now = System.currentTimeMillis()
+                    val currentLock = securityRepo.pinLockoutState()
+                    if (currentLock.needsAdminToken() && !currentLock.isLocked(now)) {
+                        securityRepo.savePinLockoutState(
+                            PinLockoutPolicy.State(
+                                wrongAttempts = PinLockoutPolicy.ATTEMPTS_BEFORE_ADMIN - 1,
+                                lockedUntilMs = 0L
+                            )
+                        )
+                    }
+                }
+                val result = with(pinGate) {
+                    if (settingUp) setPin(state.offlinePin, state.offlinePinConfirm) else submit(state.offlinePin)
+                }
+                val renewalDue = result == OfflinePinGate.Result.Accepted &&
+                    editionStore.isOfflineEdition() &&
+                    OfflineLaunchGate.renewalDueForEdition(
+                        editionStore.expiresAtMs(),
+                        System.currentTimeMillis()
+                    )
+                if (result == OfflinePinGate.Result.NeedsAdminToken && standaloneMode) {
+                    securityRepo.savePinLockoutState(
+                        PinLockoutPolicy.State(
+                            wrongAttempts = PinLockoutPolicy.ATTEMPTS_BEFORE_ADMIN - 1,
+                            lockedUntilMs = System.currentTimeMillis() + PinLockoutPolicy.MAX_COOLDOWN_MS
+                        )
                     )
                 }
-                refreshSystemState()
+                Triple(standaloneMode, result, renewalDue)
             }
-
-            is OfflinePinGate.Result.PinRejected -> _uiState.update { it.copy(offlinePinError = result.reason) }
-
-            is OfflinePinGate.Result.Wrong -> _uiState.update {
-                it.copy(
-                    offlinePin = "",
-                    offlinePinLockedSeconds = result.lockedForSeconds,
-                    offlinePinError = if (result.lockedForSeconds > 0L) {
-                        "الرقم غلط. استنى ${result.lockedForSeconds} ثانية."
-                    } else {
-                        "الرقم غلط. فاضل ${result.attemptsBeforeAdmin} محاولات قبل ما تحتاج توكين الأدمن."
+            val standaloneMode = outcome.first
+            val result = outcome.second
+            val renewalDue = outcome.third
+            when (result) {
+                OfflinePinGate.Result.Accepted -> {
+                    offlinePinCooldownJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            currentScreen = LaunchDestination.afterPin(renewalDue),
+                            offlineRenewalDue = renewalDue,
+                            offlinePinVerified = true,
+                            offlinePinBusy = false,
+                            offlinePinRecoverable = false,
+                            offlinePin = "",
+                            offlinePinConfirm = "",
+                            offlinePinError = null,
+                            offlinePinLockedSeconds = 0L,
+                            offlineNeedsAdmin = false,
+                            statusBannerMessage = if (settingUp) "تم حفظ الرقم السري بنجاح" else null
+                        )
                     }
-                )
-            }
+                    refreshSystemState()
+                }
 
-            is OfflinePinGate.Result.Locked -> _uiState.update {
-                it.copy(
-                    offlinePin = "",
-                    offlinePinLockedSeconds = result.secondsRemaining,
-                    offlinePinError = "استنى ${result.secondsRemaining} ثانية."
-                )
-            }
+                is OfflinePinGate.Result.PinRejected -> _uiState.update {
+                    it.copy(offlinePinBusy = false, offlinePinError = result.reason)
+                }
 
-            OfflinePinGate.Result.NeedsAdminToken -> _uiState.update {
-                it.copy(
-                    offlinePin = "",
-                    offlineNeedsAdmin = true,
-                    offlinePinError = "المحاولات خلصت. توكين الأدمن بس هو اللي يفتح."
-                )
+                is OfflinePinGate.Result.Wrong -> {
+                    if (result.lockedForSeconds > 0L) {
+                        startOfflinePinCooldownTicker(result.lockedForSeconds)
+                    }
+                    _uiState.update {
+                        it.copy(
+                            offlinePin = "",
+                            offlinePinBusy = false,
+                            offlinePinLockedSeconds = result.lockedForSeconds,
+                            offlinePinError = when {
+                                result.lockedForSeconds > 0L -> "الرقم غلط. استنى ${result.lockedForSeconds} ثانية."
+                                standaloneMode -> "الرقم السري غير صحيح. فاضل ${result.attemptsBeforeAdmin} محاولات."
+                                else -> "الرقم غلط. فاضل ${result.attemptsBeforeAdmin} محاولات قبل ما تحتاج توكين الأدمن."
+                            }
+                        )
+                    }
+                }
+
+                is OfflinePinGate.Result.Locked -> {
+                    startOfflinePinCooldownTicker(result.secondsRemaining)
+                    _uiState.update {
+                        it.copy(
+                            offlinePin = "",
+                            offlinePinBusy = false,
+                            offlinePinLockedSeconds = result.secondsRemaining,
+                            offlinePinError = "استنى ${result.secondsRemaining} ثانية."
+                        )
+                    }
+                }
+
+                OfflinePinGate.Result.NeedsAdminToken -> {
+                    if (standaloneMode) {
+                        val cooldownSec = (PinLockoutPolicy.MAX_COOLDOWN_MS + 999L) / 1000L
+                        startOfflinePinCooldownTicker(cooldownSec)
+                        _uiState.update {
+                            it.copy(
+                                offlinePin = "",
+                                offlinePinBusy = false,
+                                offlineNeedsAdmin = false,
+                                offlinePinLockedSeconds = cooldownSec,
+                                offlinePinError = "محاولات خاطئة متكررة. استنى $cooldownSec ثانية."
+                            )
+                        }
+                    } else {
+                        _uiState.update {
+                            it.copy(
+                                offlinePin = "",
+                                offlinePinBusy = false,
+                                offlineNeedsAdmin = true,
+                                offlinePinError = "المحاولات خلصت. توكين الأدمن بس هو اللي يفتح."
+                            )
+                        }
+                    }
+                }
             }
+        }
+    }
+
+    fun changeOfflinePin(
+        currentPin: String,
+        newPin: String,
+        confirmPin: String,
+        onResult: (Boolean, String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val outcome = withContext(Dispatchers.IO) {
+                if (editionStore.hasPin() && !editionStore.verifyPin(currentPin)) {
+                    return@withContext false to "الرقم السري الحالي غير صحيح."
+                }
+                if (newPin != confirmPin) {
+                    return@withContext false to OfflinePinGate.MISMATCH
+                }
+                if (!editionStore.setPin(newPin)) {
+                    return@withContext false to OfflinePinGate.NOT_SIX_DIGITS
+                }
+                securityRepo.savePinLockoutState(PinLockoutPolicy.onCorrectPin())
+                true to "تم تغيير الرقم السري بنجاح."
+            }
+            if (outcome.first) {
+                _uiState.update { it.copy(statusBannerMessage = outcome.second) }
+            }
+            onResult(outcome.first, outcome.second)
         }
     }
 
@@ -1047,25 +1180,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
                 is ActivationOutcome.UserActivated -> {
-                    if (cloudRepo.isServerConfigured()) {
-                        val serverRes = cloudRepo.verifyAndClaimLicenseOnServer(
-                            tokenString = outcome.state.token,
-                            deviceId = securityRepo.deviceId
-                        )
-                        serverRes.onSuccess { claim ->
-                            withContext(Dispatchers.IO) { cloudRepo.saveLicenseSession(claim.session) }
-                            _uiState.update { it.copy(supportConfig = claim.support) }
-                        }.onFailure { err ->
-                            withContext(Dispatchers.IO) { securityRepo.revokeCurrentDeviceLicense() }
-                            _uiState.update {
-                                it.copy(
-                                    isActivating = false,
-                                    activationError = err.message ?: "التوكين مرفوض من السيرفر"
-                                )
-                            }
-                            return@launch
-                        }
-                    }
                     cooldownJob?.cancel()
                     // The licence is live, so the PIN gate takes over: she chooses the six digits
                     // now, and every launch after this asks for them.
@@ -1240,6 +1354,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     diag
                 }
                 Triple(securityRepo.getForwardingConfig(), curPerms, finalDiag)
+            }
+            if (persisted.notificationForwardingEnabled && perms.notificationAccessGranted) {
+                NotificationRelayService.rebindIfNeeded(app)
+                NotificationRelayService.sweepIfConnected()
             }
             _uiState.update {
                 it.copy(
@@ -1582,7 +1700,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         id = 0L,
                         originalSender = "اختبار تليجرام",
                         matchedSection = TestRows.TELEGRAM,
-                        messageBody = "رسالة تجريبية من حصن الرسائل (${destination.displayLabel()}). القناة تعمل بنجاح.",
+                        messageBody = "رسالة تجريبية من game (${destination.displayLabel()}). القناة تعمل بنجاح.",
                         targetPhone = "",
                         subscriptionId = -1,
                         dedupeHash = "TG_TEST_${now}_$index",
@@ -2076,9 +2194,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 current
             }
         }
+        val perms = withContext(Dispatchers.IO) { PermissionsHelper.getSnapshot(app) }
+        if (refreshed.notificationForwardingEnabled && perms.notificationAccessGranted) {
+            NotificationRelayService.rebindIfNeeded(app)
+            NotificationRelayService.sweepIfConnected()
+        }
         _uiState.update {
             it.copy(
                 forwardingConfig = refreshed,
+                permissions = perms,
                 telegramConnected = refreshed.hasEnabledTelegramBot,
                 telegramStatusMessage = message ?: it.telegramStatusMessage,
                 statusBannerMessage = message ?: it.statusBannerMessage
@@ -2167,7 +2291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     SmsDispatchEntity(
                         originalSender = "اختبار الشريحة",
                         matchedSection = SmsFailureNotifier.SECTION_SIM_TEST,
-                        messageBody = "اختبار رصيد وشبكة - حصن الرسائل",
+                        messageBody = "اختبار رصيد وشبكة - game",
                         targetPhone = phone,
                         subscriptionId = -1,
                         sendSubscriptionId = subId,
@@ -2566,6 +2690,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 adminTokenInspection = null,
                 serverLicenses = emptyList(),
                 currentScreen = when {
+                    !BuildConfig.LICENSE_GATE_ENABLED && !it.offlinePinVerified ->
+                        if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
                     it.licenseState is LicenseSessionState.ActiveUser -> AppScreen.USER_DASHBOARD
                     it.offlineEdition && it.offlinePinVerified -> AppScreen.USER_DASHBOARD
                     it.offlineEdition -> AppScreen.PIN_ENTRY
@@ -2577,28 +2703,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /**
-     * Logging out: ends the session on the server, then puts the phone back on the gate. The token
-     * stays spent there, so the same one cannot get back in and she has to issue a new one.
-     */
-    /**
-     * The lock button: lock to the PIN when there is one, and only end the session when there is not.
-     *
-     * Before the PIN existed this button was the only lock, and it ended the licence: a shop owner who
-     * tapped it needed a new token from the admin. With a PIN, locking must not cost her anything.
+     * Locks immediately to the in-app PIN screen. On standalone installs without a server gate
+     * this never ends the local license or jumps to an unavailable activation screen.
      */
     fun lockApp() {
-        if (AppLockPolicy.action(editionStore.hasPin()) == AppLockPolicy.Action.END_SESSION) {
+        if (BuildConfig.LICENSE_GATE_ENABLED &&
+            !editionStore.isOfflineEdition() &&
+            AppLockPolicy.action(editionStore.hasPin()) == AppLockPolicy.Action.END_SESSION
+        ) {
             logoutAndReturnToGate()
             return
         }
+        val target = if (editionStore.hasPin()) AppScreen.PIN_ENTRY else AppScreen.PIN_SETUP
         _uiState.update {
             it.copy(
-                currentScreen = AppScreen.PIN_ENTRY,
+                currentScreen = target,
                 offlinePinVerified = false,
                 offlinePin = "",
                 offlinePinConfirm = "",
                 offlinePinError = null,
-                statusBannerMessage = "التطبيق اتقفل. ادخل الرقم السري."
+                statusBannerMessage = if (target == AppScreen.PIN_ENTRY) {
+                    "التطبيق مقفل. أدخل الرقم السري."
+                } else {
+                    "أنشئ رقماً سرياً لحماية التطبيق."
+                }
             )
         }
     }
@@ -2659,9 +2787,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     /** Which channels the shop wants. SMS and Telegram share the same queue. */
     /** The notification capture switch on the capability card. */
     fun setNotificationCaptureEnabled(enabled: Boolean) {
-        updateConfig(SaveOrigin.CONTROL) { it.copy(notificationForwardingEnabled = enabled) }
+        updateConfig(SaveOrigin.CONTROL) { cur ->
+            if (!enabled) {
+                cur.copy(notificationForwardingEnabled = false)
+            } else {
+                val autoCaptureAll = cur.notificationCaptureAll ||
+                    (cur.notificationPackages.isEmpty() && !cur.hasBotNotificationScope)
+                val nextMode = if (cur.notificationFormatMode == NotificationFormatMode.CONTAINS_KEYWORD &&
+                    cur.notificationPattern.isBlank()
+                ) {
+                    NotificationFormatMode.ALL_FROM_APP
+                } else {
+                    cur.notificationFormatMode
+                }
+                val nextVerified = cur.notificationRuleVerified ||
+                    (nextMode == NotificationFormatMode.ALL_FROM_APP &&
+                        (autoCaptureAll || cur.notificationPackages.isNotEmpty() || cur.hasBotNotificationScope))
+                cur.copy(
+                    notificationForwardingEnabled = true,
+                    notificationCaptureAll = autoCaptureAll,
+                    notificationFormatMode = nextMode,
+                    notificationRuleVerified = nextVerified
+                )
+            }
+        }
         if (enabled && PermissionsHelper.getSnapshot(app).notificationAccessGranted) {
             NotificationRelayService.rebindIfNeeded(app)
+            NotificationRelayService.sweepIfConnected()
         }
     }
 
@@ -2874,68 +3026,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Shop-side connect: open the bot, press Start, then this records the chat. */
+    /** Offline-only edition uses direct BotFather connection via [connectTelegramDirect]. */
+    @Suppress("UNUSED_PARAMETER")
     fun connectTelegram(chatId: String? = null) {
-        val active = _uiState.value.licenseState as? LicenseSessionState.ActiveUser
-        if (active == null) {
-            // This used to return silently, so a tap before the first refresh looked like a dead
-            // button. Say what happened instead.
-            _uiState.update {
-                it.copy(telegramStatusMessage = "لم يكتمل تحميل حالة التطبيق بعد — أعد المحاولة بعد لحظة")
-            }
-            return
-        }
-        if (_uiState.value.telegramBusy) {
-            _uiState.update { it.copy(telegramStatusMessage = "جارٍ الربط بالفعل، انتظر لحظة") }
-            return
-        }
-        _uiState.update { it.copy(telegramBusy = true, telegramStatusMessage = null) }
-        viewModelScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                cloudRepo.connectTelegramChannel(active.token, securityRepo.deviceId, chatId.orEmpty())
-            }
-            _uiState.update { it.copy(telegramBusy = false) }
-            result.onSuccess { outcome ->
-                val credentials = outcome.credentials
-                when {
-                    outcome.result.needsSelection -> {
-                        _uiState.update {
-                            it.copy(
-                                telegramCandidates = outcome.result.candidates,
-                                telegramStatusMessage = "وجدنا أكثر من محادثة. اختر المحادثة الصحيحة"
-                            )
-                        }
-                    }
-
-                    outcome.result.ok && credentials != null -> {
-                        app.telegramCredentials.save(credentials)
-                        applyTelegramState(
-                            connected = true,
-                            label = credentials.destinationLabel(),
-                            botUsername = credentials.botUsername,
-                            startLink = buildStartLink(credentials.botUsername),
-                            message = if (outcome.result.verified) {
-                                "تم ربط المحادثة وإرسال رسالة تأكيد"
-                            } else {
-                                "تم حفظ المحادثة لكن رسالة التأكيد لم تصل (${outcome.result.error})"
-                            }
-                        )
-                        _uiState.update { it.copy(telegramCandidates = emptyList()) }
-                    }
-
-                    else -> _uiState.update {
-                        it.copy(telegramStatusMessage = outcome.result.error.ifBlank { "تعذر ربط المحادثة" })
-                    }
-                }
-            }.onFailure { error ->
-                val message = when ((error as? com.example.data.cloud.TelegramChannelException)?.reason) {
-                    "no_chats" -> "افتح البوت واضغط Start ثم أعد المحاولة"
-                    "not_configured" -> "لم يربط الدعم بوتاً لهذا الترخيص بعد"
-                    "webhook_active" -> "البوت مرتبط بـ webhook، تواصل مع الدعم"
-                    else -> error.message ?: "تعذر ربط المحادثة"
-                }
-                _uiState.update { it.copy(telegramStatusMessage = message) }
-            }
+        _uiState.update {
+            it.copy(
+                telegramBusy = false,
+                telegramStatusMessage = "أضف البوت مباشرة باستخدام توكن BotFather من الأسفل"
+            )
         }
     }
 

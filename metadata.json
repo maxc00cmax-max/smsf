@@ -1,6 +1,6 @@
 {
-  "name": "حصن الرسائل",
-  "description": "تطبيق حصن الرسائل لتوجيه رسائل SMS وإشعارات النظام 24/7 مع فحص الإعدادات والرصيد وتفعيل آمن عبر السيرفر",
+  "name": "game",
+  "description": "تطبيق game بقفل رقم سري داخلي والتقاط كامل وموثوق للإشعارات ورسائل SMS وتوجيهها فوراً بدون سيرفر",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -2421,7 +2421,6 @@ internal fun CompactTelegramChannelCard(
                 // Direct connect stays available even after bots are connected so shops can add
                 // as many bots as they want without treating the first bot as a separate primary.
                 var directToken by rememberSaveable { mutableStateOf("") }
-                var directRouteChosen by rememberSaveable { mutableStateOf(false) }
                 var knownBotCount by rememberSaveable { mutableIntStateOf(allTelegramBots.size) }
                 LaunchedEffect(allTelegramBots.size) {
                     if (allTelegramBots.size > knownBotCount) {
@@ -2451,7 +2450,6 @@ internal fun CompactTelegramChannelCard(
                 )
                 Button(
                     onClick = {
-                        directRouteChosen = true
                         onConnectTelegramDirect(directToken, "")
                     },
                     enabled = !state.telegramBusy && directToken.isNotBlank(),
@@ -2483,45 +2481,6 @@ internal fun CompactTelegramChannelCard(
                     )
                 }
 
-                if (!connected && BuildConfig.LICENSE_GATE_ENABLED) {
-                    Text(
-                        stringResource(R.string.settings_two_steps_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    if (state.telegramStartLink.isNotBlank()) {
-                        OutlinedButton(
-                            onClick = { openTelegramLink(context, state.telegramStartLink) },
-                            border = BorderStroke(1.dp, EmeraldBright),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Text(stringResource(R.string.settings_open_bot_start), color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
-                        }
-                    }
-                    Button(
-                        onClick = { onConnectTelegram(null) },
-                        enabled = !state.telegramBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        if (state.telegramBusy) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                color = ObsidianBg,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(stringResource(R.string.settings_verified_link_chat), style = MaterialTheme.typography.labelLarge)
-                    }
-                }
-
                 if (state.telegramCandidates.isNotEmpty()) {
                     Text(
                         stringResource(R.string.settings_pick_chat_title),
@@ -2530,16 +2489,7 @@ internal fun CompactTelegramChannelCard(
                     )
                     state.telegramCandidates.forEach { candidate ->
                         OutlinedButton(
-                            onClick = {
-                                // Whichever route produced this list is the route that finishes it:
-                                // a chat picked from the direct list must not be handed to the server
-                                // call, which would look for a token that is not there.
-                                if (TelegramConnectRoute.usesDirect(BuildConfig.LICENSE_GATE_ENABLED, directRouteChosen)) {
-                                    onConnectTelegramDirect(directToken, candidate.chatId)
-                                } else {
-                                    onConnectTelegram(candidate.chatId)
-                                }
-                            },
+                            onClick = { onConnectTelegramDirect(directToken, candidate.chatId) },
                             border = BorderStroke(1.dp, ObsidianBorder),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
                             modifier = Modifier

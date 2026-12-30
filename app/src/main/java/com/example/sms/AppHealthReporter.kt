@@ -242,15 +242,15 @@ object AppHealthReporter {
     }
 
     fun buildDisconnectMessage(botLabel: String): String =
-        "⚠️ تم فصل/إيقاف هذا البوت ($botLabel) في تطبيق حصن الرسائل.\n" +
+        "⚠️ تم فصل/إيقاف هذا البوت ($botLabel) في تطبيق game.\n" +
             "لن تصلك رسائل جديدة حتى تتم إعادة تفعيله من داخل التطبيق."
 
     fun buildReconnectMessage(botLabel: String): String =
-        "✅ تمت إعادة تفعيل هذا البوت ($botLabel) في تطبيق حصن الرسائل.\n" +
+        "✅ تمت إعادة تفعيل هذا البوت ($botLabel) في تطبيق game.\n" +
             "البوت متصل وجاهز لاستقبال الرسائل."
 
     fun buildServiceStateMessage(enabled: Boolean): String = if (enabled) {
-        "▶️ تم تشغيل خدمة التحويل في حصن الرسائل — التطبيق يعمل الآن."
+        "▶️ تم تشغيل خدمة التحويل في game — التطبيق يعمل الآن."
     } else {
         "⏸ تم إيقاف خدمة التحويل مؤقتاً من داخل التطبيق.\nلن تُحوّل رسائل جديدة حتى إعادة التشغيل."
     }

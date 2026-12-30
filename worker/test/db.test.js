@@ -110,3 +110,41 @@ test("a store without a database binding refuses to be built", () => {
 test("the table the store uses is the one the schema creates", () => {
   assert.equal(TABLE, "docs");
 });
+
+test("update merges dotted paths safely without replacing siblings or allowing prototype pollution", async () => {
+  const db = fresh();
+  const ref = db.collection("licenses").doc("tg1");
+  await ref.set({
+    status: "active",
+    telegram: { botUsername: "my_bot", chatId: "123", status: "active" }
+  });
+  await ref.update({
+    "telegram.lastFetchAtMs": 5555,
+    "telegram.lastFetchDeviceId": "DEV-AAAA-BBBB-CCCC",
+    "__proto__.polluted": true,
+    "constructor.prototype.polluted": true,
+    updatedAtMs: 5555
+  });
+  const after = (await ref.get()).data();
+  assert.equal(after.telegram.botUsername, "my_bot");
+  assert.equal(after.telegram.chatId, "123");
+  assert.equal(after.telegram.lastFetchAtMs, 5555);
+  assert.equal(after.telegram.lastFetchDeviceId, "DEV-AAAA-BBBB-CCCC");
+  assert.equal(after.updatedAtMs, 5555);
+  assert.equal(Object.prototype.hasOwnProperty.call(after, "telegram.lastFetchAtMs"), false);
+  assert.equal(({}).polluted, undefined);
+});
+
+test("incrementThrottleFailure counts concurrently and resets after the window expires", async () => {
+  const db = fresh();
+  const now = 1_700_000_000_000;
+  const windowMs = 60_000;
+  const counts = await Promise.all([
+    db.incrementThrottleFailure("admin_auth_throttle", "src-1", now, windowMs),
+    db.incrementThrottleFailure("admin_auth_throttle", "src-1", now, windowMs),
+    db.incrementThrottleFailure("admin_auth_throttle", "src-1", now, windowMs)
+  ]);
+  assert.deepEqual(counts.sort((a, b) => a - b), [1, 2, 3]);
+  const reset = await db.incrementThrottleFailure("admin_auth_throttle", "src-1", now + windowMs + 1, windowMs);
+  assert.equal(reset, 1);
+});

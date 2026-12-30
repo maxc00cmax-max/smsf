@@ -45,6 +45,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     if (entity.status == DispatchStatus.SENDING) {
                                         dao.updateStatus(dispatchId, DispatchStatus.SENT, null, now)
                                     }
+                                    EvidenceLedger.onSendSuccess(
+                                        context = context,
+                                        channel = entity.channel,
+                                        target = entity.targetPhone.ifBlank { entity.destinationLabel },
+                                        nowMs = now
+                                    )
                                     if (isSimTest) {
                                         SmsFailureNotifier.updateSimTestState(
                                             SimTestOutcome(
@@ -73,6 +79,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     true
                                 }
                                 if (terminal) {
+                                    EvidenceLedger.onSendFailure(context, "carrier_$resultCode", reason, now)
                                     SmsFailureNotifier.reportFailure(
                                         context = context,
                                         dispatchId = dispatchId,
@@ -95,6 +102,12 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                         return@withTransaction false
                                     }
                                     dao.updateStatus(dispatchId, DispatchStatus.DELIVERED, null, now)
+                                    EvidenceLedger.onSendSuccess(
+                                        context = context,
+                                        channel = entity.channel,
+                                        target = entity.targetPhone.ifBlank { entity.destinationLabel },
+                                        nowMs = now
+                                    )
                                     if (isSimTest) {
                                         SmsFailureNotifier.updateSimTestState(
                                             SimTestOutcome(
@@ -111,6 +124,7 @@ class SmsStatusReceiver : BroadcastReceiver() {
                                     val reason = "تعذر تسليم الرسالة للرقم المستهدف (رمز الشبكة: $resultCode)."
                                     val targetPhone = entity.targetPhone
                                     dao.updateStatus(dispatchId, DispatchStatus.SENT_UNCONFIRMED, reason, now)
+                                    EvidenceLedger.onSendFailure(context, "delivery_$resultCode", reason, now)
                                     SmsFailureNotifier.reportFailure(
                                         context = context,
                                         dispatchId = dispatchId,

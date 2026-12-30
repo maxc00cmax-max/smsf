@@ -23,7 +23,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -49,7 +48,6 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.example.ui.MainUiState
 import com.example.ui.theme.CrimsonAlert
-import com.example.ui.theme.EmeraldBright
 import com.example.ui.theme.EmeraldPrimary
 import com.example.ui.theme.ObsidianBg
 import com.example.ui.theme.TextPrimary
@@ -66,8 +64,6 @@ import com.example.ui.theme.TextSecondary
 fun AdminLoginScreen(
     state: MainUiState,
     onTokenChange: (String) -> Unit,
-    onServerUrlChange: (String) -> Unit,
-    onSaveServerUrl: () -> Unit,
     onSubmit: () -> Unit,
     onCancel: () -> Unit
 ) {
@@ -88,7 +84,6 @@ fun AdminLoginScreen(
     }
 
     val canSubmit = state.adminLoginInput.isNotBlank() && !state.isActivating
-    val serverReady = state.isServerConfigured
     // Hidden by default: this is the credential that opens the panel, and a shoulder is cheaper to
     // avoid than to explain.
     var revealToken by rememberSaveable { mutableStateOf(false) }
@@ -173,45 +168,6 @@ fun AdminLoginScreen(
                         .testTag("admin_token_submit")
                 ) {
                     Text("دخول")
-                }
-
-                // On the pilot build the backend address is baked in and there is nothing here for
-                // her to do, so the field, its save button and the line about it stay off the screen.
-                // A build without a baked address keeps all three.
-                if (state.adminServerFieldVisible) {
-                    Spacer(Modifier.padding(top = 22.dp))
-                    Text(
-                        text = if (serverReady) "رابط السيرفر محفوظ" else "مفيش رابط سيرفر محفوظ على الجهاز ده",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (serverReady) EmeraldBright else CrimsonAlert,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.padding(top = 6.dp))
-                    OutlinedTextField(
-                        value = state.adminServerUrlDraft,
-                        onValueChange = onServerUrlChange,
-                        label = { Text("رابط السيرفر") },
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.None,
-                            keyboardType = KeyboardType.Uri
-                        ),
-                        textStyle = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("admin_server_url_input")
-                    )
-                    Spacer(Modifier.padding(top = 6.dp))
-                    OutlinedButton(
-                        onClick = onSaveServerUrl,
-                        enabled = state.adminServerUrlDraft.isNotBlank() && !state.isActivating,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("admin_server_url_save")
-                    ) {
-                        Text("احفظ الرابط", color = EmeraldBright)
-                    }
                 }
 
                 Spacer(Modifier.padding(top = 10.dp))

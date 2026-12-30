@@ -34,26 +34,79 @@ data class SecurityAuditReport(
 
 object TamperIntegrityMonitor {
 
+    private const val DYNAMIC_CACHE_TTL_MS = 10_000L
+
+    private data class StaticInstallCheck(
+        val packageName: String,
+        val sigHash: String,
+        val sigMismatch: Boolean,
+        val cloneEnv: Boolean
+    )
+
+    private data class DynamicEnvSnapshot(
+        val checkedAtElapsedMs: Long,
+        val root: Boolean,
+        val hookWithoutPort: Boolean,
+        val fridaPort: Boolean,
+        val proxyOrVpn: Boolean,
+        val keystoreOk: Boolean
+    )
+
+    private val lock = Any()
+    @Volatile private var staticCache: StaticInstallCheck? = null
+    @Volatile private var dynamicCache: DynamicEnvSnapshot? = null
+
+    internal fun clearCacheForTest() {
+        synchronized(lock) {
+            staticCache = null
+            dynamicCache = null
+        }
+    }
+
     fun audit(context: Context, vault: VaultStore, clockTampered: Boolean): SecurityAuditReport {
         val debugger = checkDebugger()
-        val root = checkRoot()
-        val hook = checkHookFrameworks() || checkFridaPort()
-        val sigHash = readApkSignatureSha256(context)
-        val sigMismatch = ApkSignaturePins.isMismatch(ApkSignaturePins.expectedHashes(BuildConfig.DEBUG), sigHash)
-        val proxyOrVpn = checkProxyOrVpn(context)
-        val cloneEnv = checkCloneEnvironment(context)
-        val keystoreOk = vault.isHardwareKeystoreAvailable()
+        val pkgName = context.packageName
+        val staticInfo = staticCache?.takeIf { it.packageName == pkgName } ?: synchronized(lock) {
+            staticCache?.takeIf { it.packageName == pkgName } ?: run {
+                val sigHash = readApkSignatureSha256(context)
+                val sigMismatch = ApkSignaturePins.isMismatch(ApkSignaturePins.expectedHashes(BuildConfig.DEBUG), sigHash)
+                val cloneEnv = checkCloneEnvironment(context)
+                StaticInstallCheck(pkgName, sigHash, sigMismatch, cloneEnv).also { staticCache = it }
+            }
+        }
+
+        val nowElapsed = android.os.SystemClock.elapsedRealtime()
+        val cachedDyn = dynamicCache
+        val dyn = if (cachedDyn != null && nowElapsed - cachedDyn.checkedAtElapsedMs in 0L until DYNAMIC_CACHE_TTL_MS) {
+            cachedDyn
+        } else {
+            synchronized(lock) {
+                val rechecked = dynamicCache
+                if (rechecked != null && nowElapsed - rechecked.checkedAtElapsedMs in 0L until DYNAMIC_CACHE_TTL_MS) {
+                    rechecked
+                } else {
+                    DynamicEnvSnapshot(
+                        checkedAtElapsedMs = nowElapsed,
+                        root = checkRoot(),
+                        hookWithoutPort = checkHookFrameworks(),
+                        fridaPort = checkFridaPort(),
+                        proxyOrVpn = checkProxyOrVpn(context),
+                        keystoreOk = vault.isHardwareKeystoreAvailable()
+                    ).also { dynamicCache = it }
+                }
+            }
+        }
 
         return SecurityAuditReport(
             isDebuggerDetected = debugger,
-            isRootDetected = root,
-            isHookFrameworkDetected = hook,
-            isSignatureMismatch = sigMismatch,
+            isRootDetected = dyn.root,
+            isHookFrameworkDetected = dyn.hookWithoutPort || dyn.fridaPort,
+            isSignatureMismatch = staticInfo.sigMismatch,
             isClockTampered = clockTampered,
-            isProxyOrVpnDetected = proxyOrVpn,
-            isCloneOrVirtualDetected = cloneEnv,
-            isKeystoreBacked = keystoreOk,
-            apkSignatureSha256 = sigHash
+            isProxyOrVpnDetected = dyn.proxyOrVpn,
+            isCloneOrVirtualDetected = staticInfo.cloneEnv,
+            isKeystoreBacked = dyn.keystoreOk,
+            apkSignatureSha256 = staticInfo.sigHash
         )
     }
 

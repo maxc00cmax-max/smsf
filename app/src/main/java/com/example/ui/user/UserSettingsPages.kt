@@ -17,15 +17,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.FilterAlt
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -34,12 +37,16 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.example.ui.theme.CrimsonAlert
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -271,7 +278,9 @@ fun UserSettingsSubPageScreen(
     onSendHealthReportToBots: () -> Unit = {},
     onRunLiveSimTest: (String?, Int?) -> Unit,
     onDismissDiagnostic: () -> Unit,
-    onEndSession: () -> Unit
+    onEndSession: () -> Unit,
+    onLockApp: () -> Unit = {},
+    onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "غير متاح") }
 ) {
     BackHandler { onBack() }
 
@@ -477,6 +486,12 @@ fun UserSettingsSubPageScreen(
                     }
 
                     SettingsSubPage.MAINTENANCE -> {
+                        item(key = "app_pin_security_page") {
+                            AppPinSecurityCard(
+                                onLockApp = onLockApp,
+                                onChangePin = onChangePin
+                            )
+                        }
                         item(key = "retention_page") {
                             CompactRetentionCard(
                                 state = state,
@@ -515,6 +530,154 @@ private fun InfoCalloutCard(title: String, body: String) {
         Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = EmeraldBright, fontWeight = FontWeight.Bold)
             Text(body, style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+        }
+    }
+}
+
+@Composable
+private fun AppPinSecurityCard(
+    onLockApp: () -> Unit,
+    onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit
+) {
+    var showChangeDialog by remember { mutableStateOf(false) }
+    var currentPin by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var pinFeedback by remember { mutableStateOf<String?>(null) }
+
+    if (showChangeDialog) {
+        AlertDialog(
+            onDismissRequest = { showChangeDialog = false },
+            containerColor = ObsidianSurface,
+            title = {
+                Text("تغيير الرقم السري", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = currentPin,
+                        onValueChange = { currentPin = it.filter(Char::isDigit).take(6); pinFeedback = null },
+                        label = { Text("الرقم السري الحالي") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("current_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { newPin = it.filter(Char::isDigit).take(6); pinFeedback = null },
+                        label = { Text("الرقم السري الجديد (٦ أرقام)") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("new_pin_input")
+                    )
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { confirmPin = it.filter(Char::isDigit).take(6); pinFeedback = null },
+                        label = { Text("تأكيد الرقم الجديد") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("confirm_new_pin_input")
+                    )
+                    pinFeedback?.let { msg ->
+                        Text(msg, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onChangePin(currentPin, newPin, confirmPin) { ok, message ->
+                            if (ok) {
+                                currentPin = ""
+                                newPin = ""
+                                confirmPin = ""
+                                pinFeedback = null
+                                showChangeDialog = false
+                            } else {
+                                pinFeedback = message
+                            }
+                        }
+                    },
+                    enabled = currentPin.length == 6 && newPin.length == 6 && confirmPin.length == 6,
+                    colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("confirm_change_pin_button")
+                ) {
+                    Text("حفظ الرقم")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showChangeDialog = false },
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("cancel_change_pin_button")
+                ) {
+                    Text("إلغاء", color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
+        border = BorderStroke(1.dp, ObsidianBorder),
+        shape = RoundedCornerShape(10.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("app_pin_security_card")
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Filled.Lock, contentDescription = null, tint = EmeraldBright, modifier = Modifier.size(18.dp))
+                Text("حماية التطبيق بالرقم السري", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            }
+            Text(
+                text = "التطبيق محمي برقم سري مكون من ٦ أرقام من إنشائك. خدمة الالتقاط بالخلفية تستمر بالعمل حتى عند قفل الواجهة.",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary
+            )
+            OutlinedButton(
+                onClick = {
+                    currentPin = ""
+                    newPin = ""
+                    confirmPin = ""
+                    pinFeedback = null
+                    showChangeDialog = true
+                },
+                border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.7f)),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_change_pin_button")
+            ) {
+                Text("تغيير الرقم السري", color = EmeraldBright, style = MaterialTheme.typography.labelLarge)
+            }
+            Button(
+                onClick = onLockApp,
+                colors = ButtonDefaults.buttonColors(containerColor = EmeraldPrimary, contentColor = ObsidianBg),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("settings_lock_now_button")
+            ) {
+                Text("قفل التطبيق الآن", style = MaterialTheme.typography.labelLarge)
+            }
         }
     }
 }

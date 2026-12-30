@@ -13,17 +13,32 @@ import org.json.JSONObject
  */
 class DispatchDestinationStore(private val vault: VaultStore) {
 
+    @Volatile
+    private var cachedDecoded: Pair<String, List<DispatchDestination>>? = null
+
     @Synchronized
     fun load(): List<DispatchDestination> {
         val raw = vault.getString(DESTINATIONS_PREF).orEmpty()
-        if (raw.isBlank()) return emptyList()
-        return runCatching { decode(raw) }.getOrDefault(emptyList())
+        if (raw.isBlank()) {
+            cachedDecoded = null
+            return emptyList()
+        }
+        val cached = cachedDecoded
+        if (cached != null && cached.first == raw) {
+            return cached.second
+        }
+        val decoded = runCatching { decode(raw) }.getOrDefault(emptyList())
+        cachedDecoded = raw to decoded
+        return decoded
     }
 
     @Synchronized
     fun save(destinations: List<DispatchDestination>) {
-        vault.putString(DESTINATIONS_PREF, encode(destinations))
+        val snapshot = destinations.toList()
+        val encoded = encode(snapshot)
+        vault.putString(DESTINATIONS_PREF, encoded)
         vault.flushWrites()
+        cachedDecoded = encoded to snapshot
     }
 
     /** Adds or replaces one destination and returns the whole list. */

@@ -64,6 +64,8 @@ object TelegramProbe {
             .writeTimeout(15, TimeUnit.SECONDS)
             // No call may outlive this, whatever the socket does.
             .callTimeout(25, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
 

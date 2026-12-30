@@ -39,6 +39,45 @@ function changesOf(result) {
   return 0;
 }
 
+const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function clonePlain(value) {
+  if (Array.isArray(value)) return value.map(clonePlain);
+  if (value && typeof value === "object" && !(value instanceof Date)) {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (FORBIDDEN_KEYS.has(k)) continue;
+      out[k] = clonePlain(v);
+    }
+    return out;
+  }
+  return value;
+}
+
+function applyDottedPatch(current, patch) {
+  const out = clonePlain(current || {});
+  if (!patch || typeof patch !== "object") return out;
+  for (const [rawKey, value] of Object.entries(patch)) {
+    if (!rawKey.includes(".")) {
+      if (FORBIDDEN_KEYS.has(rawKey)) continue;
+      out[rawKey] = clonePlain(value);
+      continue;
+    }
+    const parts = rawKey.split(".");
+    if (parts.some((p) => !p || FORBIDDEN_KEYS.has(p))) continue;
+    let cursor = out;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const seg = parts[i];
+      if (!cursor[seg] || typeof cursor[seg] !== "object" || Array.isArray(cursor[seg])) {
+        cursor[seg] = {};
+      }
+      cursor = cursor[seg];
+    }
+    cursor[parts[parts.length - 1]] = clonePlain(value);
+  }
+  return out;
+}
+
 function snapshot(data, id) {
   return {
     id,
@@ -82,7 +121,7 @@ class DocRef {
   async update(patch) {
     const current = (await this.get()).data();
     if (!current) throw new Error("no_document");
-    await this.set({ ...current, ...(patch || {}) });
+    await this.set(applyDottedPatch(current, patch || {}));
   }
 
   async delete() {
@@ -249,6 +288,33 @@ class Store {
       .bind(String(deviceId), Number(nowMs), Number(nowMs), collection, id)
       .run();
     return changesOf(result) > 0;
+  }
+
+  async incrementThrottleFailure(collection, id, nowMs, windowMs) {
+    const now = Number(nowMs);
+    const windowCutoff = now - Number(windowMs);
+    const expireIso = new Date(now + 2 * Number(windowMs)).toISOString();
+    const initialBody = encode({ windowStartMs: now, failures: 1, expireAt: expireIso });
+    const row = await this.d1
+      .prepare(
+        `INSERT INTO ${TABLE} (collection, doc_id, body, updated_at_ms) VALUES (?, ?, ?, ?)
+         ON CONFLICT(collection, doc_id) DO UPDATE SET
+           body = CASE
+             WHEN CAST(COALESCE(json_extract(body, '$.windowStartMs'), 0) AS INTEGER) < ?
+               THEN json_object('windowStartMs', ?, 'failures', 1, 'expireAt', ?)
+             ELSE json_set(
+               body,
+               '$.failures', CAST(COALESCE(json_extract(body, '$.failures'), 0) AS INTEGER) + 1,
+               '$.expireAt', ?
+             )
+           END,
+           updated_at_ms = excluded.updated_at_ms
+         RETURNING body`
+      )
+      .bind(collection, id, initialBody, now, windowCutoff, now, expireIso, expireIso)
+      .first();
+    const data = decode(row);
+    return Number((data && data.failures) || 1);
   }
 
   // Firestore deleted expired documents through a TTL policy. D1 has none, so the Worker's

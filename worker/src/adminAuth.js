@@ -119,7 +119,11 @@ async function checkThrottle({ db, source, nowMs = Date.now() }) {
 }
 
 async function recordFailure({ db, source, nowMs = Date.now() }) {
-  const ref = db.collection(THROTTLE_COLLECTION).doc(throttleDocId(source));
+  const id = throttleDocId(source);
+  if (typeof db.incrementThrottleFailure === "function") {
+    return db.incrementThrottleFailure(THROTTLE_COLLECTION, id, nowMs, FAILURE_WINDOW_MS);
+  }
+  const ref = db.collection(THROTTLE_COLLECTION).doc(id);
   const snap = await ref.get();
   const data = snap && snap.exists ? snap.data() || {} : {};
   const windowStartMs = Number(data.windowStartMs || 0);

@@ -33,8 +33,6 @@ import com.example.data.SecurityRepository
 import com.example.data.VaultBotStateStore
 import com.example.data.channel.TelegramBotHttpTransport
 import com.example.data.channel.TelegramChannel
-import com.example.security.HeartbeatDecision
-import com.example.security.LicenseHeartbeatPolicy
 import com.example.security.LicenseHeartbeatState
 import com.example.security.OfflineEditionStore
 import kotlinx.coroutines.CoroutineScope
@@ -136,7 +134,9 @@ class SmsForwardService : Service() {
                     if (audit.hasCriticalThreat) {
                         runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
                     }
-                    drainWithWakeLock()
+                    if (license !is LicenseSessionState.ActiveUser || audit.hasCriticalThreat) {
+                        drainWithWakeLock()
+                    }
                     stopSelfCleanly()
                 }
             }
@@ -466,24 +466,9 @@ class SmsForwardService : Service() {
                         if (audit.hasCriticalThreat) {
                             runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
                         }
-                        drainWithWakeLock()
-                        stopSelfCleanly()
-                        shouldBreak = true
-                        return@guarded
-                    }
-
-                    runHeartbeatIfDue(app, repo, license, now)
-                    val decision = LicenseHeartbeatPolicy.decide(
-                        repo.getHeartbeatState(),
-                        now,
-                        repo.isServerHeartbeatRequired()
-                    )
-
-                    // A revoked or expired licence ends the service: the rows are marked failed with
-                    // the reason the shop sees in the log, then the foreground notification goes away.
-                    if (decision == HeartbeatDecision.BLOCK_REVOKED || decision == HeartbeatDecision.BLOCK_EXPIRED) {
-                        drainWithWakeLock()
-                        refreshNotificationAsync()
+                        if (license !is LicenseSessionState.ActiveUser || audit.hasCriticalThreat) {
+                            drainWithWakeLock()
+                        }
                         stopSelfCleanly()
                         shouldBreak = true
                         return@guarded
@@ -506,11 +491,7 @@ class SmsForwardService : Service() {
                         runCatching { AppHealthReporter.notifyIfHealthChanged(this@SmsForwardService) }
                     }
 
-                    // No backend, or one we cannot reach inside the grace window: keep running, keep
-                    // the queue intact, and let the notification say why nothing is going out.
-                    if (!LicenseHeartbeatPolicy.stopsForwarding(decision)) {
-                        drainWithWakeLock()
-                    }
+                    drainWithWakeLock()
                     refreshNotificationAsync()
                     val queued = runCatching { app.database.smsDispatchDao().countQueued() }.getOrDefault(1)
                     nextDelayMs = nextLoopDelayMs(queued)
@@ -524,44 +505,6 @@ class SmsForwardService : Service() {
                 }
             }
         }
-    }
-
-    /**
-     * Re-checks the licence against the backend when the interval is due. The interval carries a
-     * jitter derived from the last successful check, so shops activated together do not all call
-     * the server in the same minute, and the value stays stable across loop iterations.
-     */
-    private suspend fun runHeartbeatIfDue(
-        app: HisnApplication,
-        repo: SecurityRepository,
-        license: LicenseSessionState.ActiveUser,
-        nowMs: Long
-    ) {
-        if (license.isUngated) return
-        if (!repo.isServerHeartbeatRequired()) return
-        val state = repo.getHeartbeatState()
-        if (!LicenseHeartbeatPolicy.isDue(state, nowMs, jitteredIntervalMs(state))) return
-
-        val result = app.cloudRepository.checkServerLicenseStatus(license.token, repo.deviceId)
-        val next = result.fold(
-            onSuccess = { (status, _) ->
-                state.copy(
-                    lastAttemptAtMs = nowMs,
-                    lastSuccessAtMs = nowMs,
-                    lastStatus = status,
-                    consecutiveFailures = 0
-                )
-            },
-            onFailure = {
-                state.copy(lastAttemptAtMs = nowMs, consecutiveFailures = state.consecutiveFailures + 1)
-            }
-        )
-        repo.saveHeartbeatState(next)
-    }
-
-    private fun jitteredIntervalMs(state: LicenseHeartbeatState): Long {
-        val seed = ((state.lastSuccessAtMs ushr 20) and 0xFFFF).toInt()
-        return LicenseHeartbeatPolicy.nextDelayMs(seed / 65536.0)
     }
 
     /**
@@ -614,18 +557,10 @@ class SmsForwardService : Service() {
         val repo = app.securityRepository
         val license = repo.evaluateActiveLicense()
         val config = repo.getForwardingConfig()
-        val decision = LicenseHeartbeatPolicy.decide(
-            repo.getHeartbeatState(),
-            System.currentTimeMillis(),
-            repo.isServerHeartbeatRequired()
-        )
         val destination = config.destinationLabel()
-
         val text = when {
             license !is LicenseSessionState.ActiveUser ->
                 getString(R.string.service_notification_locked)
-            LicenseHeartbeatPolicy.stopsForwarding(decision) ->
-                LicenseHeartbeatPolicy.reasonArabic(decision)
             !config.isForwardingEnabled || !config.isReadyToForward ->
                 getString(R.string.service_notification_text_paused)
             config.isNotificationSourceReady && !config.isSmsSourceReady && config.notificationCaptureAll ->

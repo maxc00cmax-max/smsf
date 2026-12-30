@@ -2,6 +2,7 @@ package com.example.sms
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Notification
+import android.content.Context
 import android.view.accessibility.AccessibilityEvent
 import com.example.data.NotificationCapturePolicy
 import kotlinx.coroutines.CoroutineScope
@@ -28,13 +29,18 @@ class NotificationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        _isServiceConnected.value = true
+        FrameworkCallbackGuard.guard {
+            _isServiceConnected.value = true
+            NotificationDedupeTracker.warm(applicationContext)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         FrameworkCallbackGuard.guard {
             val ev = event ?: return@guard
-            if (ev.eventType != AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED) return@guard
+            val isNotifOrAnnouncement = ev.eventType == AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED ||
+                ev.eventType == AccessibilityEvent.TYPE_ANNOUNCEMENT
+            if (!isNotifOrAnnouncement) return@guard
             val pkg = ev.packageName?.toString()?.trim().orEmpty()
             if (pkg.isEmpty() || pkg == packageName) return@guard
 
@@ -47,7 +53,8 @@ class NotificationAccessibilityService : AccessibilityService() {
                 notification = notification,
                 eventTexts = ev.text.orEmpty(),
                 captureOngoing = policy.captureOngoing,
-                nowMs = System.currentTimeMillis()
+                nowMs = System.currentTimeMillis(),
+                context = applicationContext
             ) ?: return@guard
 
             serviceScope.launch {
@@ -99,7 +106,8 @@ class NotificationAccessibilityService : AccessibilityService() {
             notification: Notification?,
             eventTexts: List<CharSequence?>,
             captureOngoing: Boolean,
-            nowMs: Long
+            nowMs: Long,
+            context: Context? = null
         ): AccessibilityPayload? {
             val cleanPkg = packageName.trim()
             if (cleanPkg.isEmpty()) return null
@@ -129,7 +137,7 @@ class NotificationAccessibilityService : AccessibilityService() {
                     .mapNotNull { it?.toString()?.trim()?.takeIf { line -> line.isNotEmpty() } }
                     .joinToString("\n")
                 val fallbackBody = if (messagingLines.isEmpty()) {
-                    NotificationMessageExtractor.extractBodyDeep(notification)
+                    NotificationMessageExtractor.extractBodyDeep(notification, context, cleanPkg)
                         .ifBlank { rawEventFallback }
                 } else ""
                 if (title.isBlank() && fallbackBody.isBlank() && messagingLines.isEmpty()) {

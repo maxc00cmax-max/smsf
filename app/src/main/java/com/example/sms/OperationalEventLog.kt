@@ -11,6 +11,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Readable operational event log for failures, automatic recoveries, and network/VPN transitions.
@@ -46,6 +47,7 @@ object OperationalEventLog {
 
     @Volatile private var warmed = false
     private val lock = Any()
+    private val writeSeq = AtomicLong(0L)
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "hisn-event-log").apply { isDaemon = true }
     }
@@ -79,17 +81,18 @@ object OperationalEventLog {
             reason = BotPoolCoordinator.sanitizeForUser(reason),
             resolution = if (resolution.isBlank()) "" else BotPoolCoordinator.sanitizeForUser(resolution)
         )
-        val updated = synchronized(lock) {
-            val next = (listOf(clean) + _entries.value).take(MAX_ENTRIES)
-            _entries.value = next
-            next
+        val seq = synchronized(lock) {
+            _entries.value = (listOf(clean) + _entries.value).take(MAX_ENTRIES)
+            writeSeq.incrementAndGet()
         }
         val appCtx = context.applicationContext
         executor.execute {
+            if (seq != writeSeq.get()) return@execute
+            val latest = synchronized(lock) { _entries.value }
             runCatching {
                 appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
-                    .putString(KEY_ENTRIES, encode(updated))
+                    .putString(KEY_ENTRIES, encode(latest))
                     .apply()
             }
         }

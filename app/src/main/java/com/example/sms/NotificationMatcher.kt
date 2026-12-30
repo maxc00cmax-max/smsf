@@ -7,6 +7,30 @@ import java.util.regex.PatternSyntaxException
 
 object NotificationMatcher {
 
+    private const val MAX_CACHED_REGEXES = 64
+    private val UNSAFE_REGEX_CONSTRUCT = Regex("\\\\[1-9]|\\(\\?[=!<]")
+    private val regexCacheLock = Any()
+    private val regexCache = object : LinkedHashMap<String, Regex?>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Regex?>?): Boolean =
+            size > MAX_CACHED_REGEXES
+    }
+
+    private fun compiledSafeRegex(trimmed: String): Regex? {
+        if (trimmed.isEmpty() || trimmed.length > 200) return null
+        synchronized(regexCacheLock) {
+            if (regexCache.containsKey(trimmed)) return regexCache[trimmed]
+        }
+        val compiled = if (hasUnsafeRegexConstructs(trimmed) || !IcuRegex.isIcuSafe(trimmed)) {
+            null
+        } else {
+            runCatching { Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)) }.getOrNull()
+        }
+        synchronized(regexCacheLock) {
+            regexCache[trimmed] = compiled
+        }
+        return compiled
+    }
+
     fun extractNotificationText(title: String, body: String): String {
         val cleanTitle = title.trim()
         val cleanBody = body.trim()
@@ -52,7 +76,7 @@ object NotificationMatcher {
 
     private fun hasUnsafeRegexConstructs(pattern: String): Boolean {
         // Reject backreferences (\1..\9) and lookaround assertions that can trigger catastrophic backtracking
-        if (Regex("\\\\[1-9]|\\(\\?[=!<]").containsMatchIn(pattern)) return true
+        if (UNSAFE_REGEX_CONSTRUCT.containsMatchIn(pattern)) return true
 
         val stackHasQuantifier = ArrayDeque<Boolean>()
         var escaped = false
@@ -126,13 +150,8 @@ object NotificationMatcher {
                 }
             }
             NotificationFormatMode.REGEX_PATTERN -> {
-                val trimmed = pattern.trim()
-                if (trimmed.isEmpty() || hasUnsafeRegexConstructs(trimmed)) return false
-                if (!IcuRegex.isIcuSafe(trimmed)) return false
-                runCatching {
-                    Regex(trimmed, setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
-                        .containsMatchIn(combined)
-                }.getOrDefault(false)
+                val regex = compiledSafeRegex(pattern.trim()) ?: return false
+                regex.containsMatchIn(combined)
             }
         }
     }

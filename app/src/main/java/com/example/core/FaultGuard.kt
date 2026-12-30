@@ -53,6 +53,7 @@ object FaultGuard {
     data class Disabled(val feature: String, val reason: String, val sinceMs: Long)
 
     private const val PREFS = "hisn_fault_guard"
+    private val stateLock = Any()
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -62,20 +63,25 @@ object FaultGuard {
     private fun reasonKey(feature: String) = "disabled_reason_$feature"
 
     fun isEnabled(context: Context, feature: String): Boolean {
-        val since = prefs(context).getLong(sinceKey(feature), 0L)
-        if (since <= 0L) return true
-        // A disabled feature comes back on its own, so a bug cannot strand it forever.
-        if (System.currentTimeMillis() - since >= AUTO_RECOVER_MS) {
+        val shouldRecover = synchronized(stateLock) {
+            val since = prefs(context).getLong(sinceKey(feature), 0L)
+            if (since <= 0L) return true
+            System.currentTimeMillis() - since >= AUTO_RECOVER_MS
+        }
+        if (shouldRecover) {
             reEnable(context, feature, notify = true)
             return true
         }
         return false
     }
 
-    fun disabled(context: Context): List<Disabled> = Feature.ALL.mapNotNull { feature ->
-        val since = prefs(context).getLong(sinceKey(feature), 0L)
-        if (since <= 0L) null
-        else Disabled(feature, prefs(context).getString(reasonKey(feature), "").orEmpty(), since)
+    fun disabled(context: Context): List<Disabled> = synchronized(stateLock) {
+        val store = prefs(context)
+        Feature.ALL.mapNotNull { feature ->
+            val since = store.getLong(sinceKey(feature), 0L)
+            if (since <= 0L) null
+            else Disabled(feature, store.getString(reasonKey(feature), "").orEmpty(), since)
+        }
     }
 
     /**
@@ -83,28 +89,38 @@ object FaultGuard {
      * Disabling is written once; a second fault on an already disabled feature changes nothing.
      */
     fun recordFault(context: Context, feature: String, reason: String, nowMs: Long = System.currentTimeMillis()): Boolean {
-        val store = prefs(context)
-        val previous = store.getString(timesKey(feature), "").orEmpty()
-            .split(',').mapNotNull { it.trim().toLongOrNull() }
-        val verdict = decide(previous, nowMs)
-        store.edit().putString(timesKey(feature), verdict.recentFaults.joinToString(",")).apply()
-        if (verdict.disableNow && store.getLong(sinceKey(feature), 0L) <= 0L) {
-            store.edit()
-                .putLong(sinceKey(feature), nowMs)
-                .putString(reasonKey(feature), TextCut.at(reason.trim(), 160))
-                .apply()
-            return false
+        return synchronized(stateLock) {
+            val store = prefs(context)
+            val previous = store.getString(timesKey(feature), "").orEmpty()
+                .split(',').mapNotNull { it.trim().toLongOrNull() }
+            val verdict = decide(previous, nowMs)
+            val editor = store.edit().putString(timesKey(feature), verdict.recentFaults.joinToString(","))
+            val alreadyDisabled = store.getLong(sinceKey(feature), 0L) > 0L
+            if (verdict.disableNow && !alreadyDisabled) {
+                editor
+                    .putLong(sinceKey(feature), nowMs)
+                    .putString(reasonKey(feature), TextCut.at(reason.trim(), 160))
+                    .apply()
+                false
+            } else {
+                editor.apply()
+                !alreadyDisabled
+            }
         }
-        return store.getLong(sinceKey(feature), 0L) <= 0L
     }
 
     fun reEnable(context: Context, feature: String, notify: Boolean = false) {
-        prefs(context).edit()
-            .remove(sinceKey(feature))
-            .remove(reasonKey(feature))
-            .putString(timesKey(feature), "")
-            .apply()
-        if (notify) {
+        val shouldNotify = synchronized(stateLock) {
+            val store = prefs(context)
+            val wasDisabled = store.getLong(sinceKey(feature), 0L) > 0L
+            store.edit()
+                .remove(sinceKey(feature))
+                .remove(reasonKey(feature))
+                .putString(timesKey(feature), "")
+                .apply()
+            notify && wasDisabled
+        }
+        if (shouldNotify) {
             runCatching {
                 com.example.sms.FailureAlertNotifier.postMessage(
                     context,

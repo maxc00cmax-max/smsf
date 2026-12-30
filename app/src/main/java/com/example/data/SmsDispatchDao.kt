@@ -131,7 +131,7 @@ interface SmsDispatchDao {
     @Query(
         """
         UPDATE sms_dispatches SET status = 'SENDING', updatedAtMs = :nowMs
-        WHERE id = :id AND status = 'PENDING'
+        WHERE id = :id AND status IN ('PENDING', 'RETRY_SCHEDULED', 'DEFERRED')
         """
     )
     suspend fun claimForSend(id: Long, nowMs: Long): Int
@@ -188,7 +188,7 @@ interface SmsDispatchDao {
     @Query(
         """
         UPDATE sms_dispatches SET status = 'PENDING', nextRetryAtMs = 0, updatedAtMs = :nowMs
-        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED', 'SENT_UNCONFIRMED')
+        WHERE id = :id AND status IN ('FAILED', 'RETRY_SCHEDULED', 'SENT_UNCONFIRMED', 'DEFERRED', 'DROPPED')
         """
     )
     suspend fun resetForManualRetry(id: Long, nowMs: Long)

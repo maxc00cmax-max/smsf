@@ -54,4 +54,23 @@ class NotificationGroupTrackerTest {
         NotificationGroupTracker.noteChild(group, 5_000L)
         assertFalse(NotificationGroupTracker.shouldSkipSummary(group, 4_000L))
     }
+
+    @Test
+    fun aSummaryWithRepeatingChildTextIsSkippedWhileGeniuinelyNewContentPasses() {
+        NotificationGroupTracker.noteChild(group, 1_000L, "تحويل وارد بمبلغ 500 جنيه من العميل")
+        assertTrue(
+            NotificationGroupTracker.shouldSkipSummary(
+                group,
+                "تحويل وارد بمبلغ 500 جنيه من العميل",
+                2_000L
+            )
+        )
+        assertFalse(
+            NotificationGroupTracker.shouldSkipSummary(
+                group,
+                "رسالة جديدة مستقلة تماما: تم سحب 1200 جنيه",
+                2_000L
+            )
+        )
+    }
 }

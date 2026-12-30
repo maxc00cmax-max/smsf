@@ -24,7 +24,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ExitToApp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Icon
@@ -114,6 +114,7 @@ fun UserDashboardScreen(
     onEndSession: () -> Unit,
     onReturnToAdmin: () -> Unit,
     onLockApp: () -> Unit,
+    onChangePin: (String, String, String, (Boolean, String) -> Unit) -> Unit = { _, _, _, cb -> cb(false, "غير متاح") },
     onStartOfflineTokenEntry: () -> Unit,
     onStartAdminLogin: () -> Unit,
     onBannerShown: () -> Unit
@@ -161,7 +162,9 @@ fun UserDashboardScreen(
             onSendHealthReportToBots = onSendHealthReportToBots,
             onRunLiveSimTest = onRunLiveSimTest,
             onDismissDiagnostic = onDismissSettingsDiagnostic,
-            onEndSession = onEndSession
+            onEndSession = onEndSession,
+            onLockApp = onLockApp,
+            onChangePin = onChangePin
         )
         return
     }
@@ -243,17 +246,18 @@ fun UserDashboardScreen(
                             ) {
                                 Icon(Icons.Filled.Refresh, stringResource(R.string.action_refresh), tint = TextSecondary, modifier = Modifier.size(18.dp))
                             }
-                            // Nothing to lock in the ungated build, and tapping it would land on a
-                            // screen that asks for a token, which that build must never do.
-                            if (BuildConfig.LICENSE_GATE_ENABLED) {
-                                IconButton(
-                                    onClick = onLockApp,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .testTag("lock_app_button")
-                                ) {
-                                    Icon(Icons.Filled.ExitToApp, stringResource(R.string.action_logout), tint = CrimsonAlert, modifier = Modifier.size(18.dp))
-                                }
+                            IconButton(
+                                onClick = onLockApp,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("lock_app_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.Lock,
+                                    stringResource(R.string.action_lock),
+                                    tint = EmeraldBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }

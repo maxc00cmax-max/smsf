@@ -41,17 +41,21 @@ object NotificationGroupTracker {
         shouldSkipSummary(groupKey, summaryText = "", nowMs = nowMs)
 
     fun shouldSkipSummary(groupKey: String, summaryText: String, nowMs: Long): Boolean {
+        val normalizedSummary = normalize(summaryText)
+        val texts = recentChildTexts[groupKey].orEmpty()
+            .filter { (nowMs - it.second) in 0 until TEXT_MATCH_WINDOW_MS }
+        if (normalizedSummary.length >= MIN_CHILD_MATCH_CHARS) {
+            if (texts.any { (child, _) -> normalizedSummary.contains(child) || child.contains(normalizedSummary) }) {
+                return true
+            }
+            if (texts.isNotEmpty()) {
+                return false
+            }
+        }
         val last = lastChildAtMs[groupKey]
         if (last != null) {
             val age = nowMs - last
             if (age in 0 until WINDOW_MS) return true
-        }
-        val normalizedSummary = normalize(summaryText)
-        if (normalizedSummary.length >= MIN_CHILD_MATCH_CHARS) {
-            val texts = recentChildTexts[groupKey].orEmpty()
-            if (texts.any { (child, atMs) -> (nowMs - atMs) in 0 until TEXT_MATCH_WINDOW_MS && normalizedSummary.contains(child) }) {
-                return true
-            }
         }
         return false
     }
@@ -69,11 +73,11 @@ object NotificationGroupTracker {
     private fun pruneStale(nowMs: Long) {
         val iterator = lastChildAtMs.entries.iterator()
         while (iterator.hasNext()) {
-            val key = iterator.next().key
-            val age = nowMs - (lastChildAtMs[key] ?: 0L)
+            val entry = iterator.next()
+            val age = nowMs - entry.value
             if (age >= STALE_AFTER_MS || age < 0L) {
                 iterator.remove()
-                recentChildTexts.remove(key)
+                recentChildTexts.remove(entry.key)
             }
         }
     }

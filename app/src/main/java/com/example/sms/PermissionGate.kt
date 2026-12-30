@@ -283,7 +283,7 @@ object PermissionWizardPolicy {
         }
 
         val hint = if (nextSetting.item == GateItem.NOTIFICATION_ACCESS) {
-            "اضغط على «حصن الرسائل» مرة واحدة؛ لو ظهر «إعداد مقيد» ارجع واضغط التالي لفتح معلومات التطبيق."
+            "اضغط على «game» مرة واحدة؛ لو ظهر «إعداد مقيد» ارجع واضغط التالي لفتح معلومات التطبيق."
         } else {
             nextSetting.whyArabic
         }

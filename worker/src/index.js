@@ -136,6 +136,7 @@ class ResponseBuilder {
  * buffer megabytes it will never use.
  */
 const MAX_BODY_BYTES = 8 * 1024;
+const UTF8_ENCODER = new TextEncoder();
 
 /** @returns {{ok: boolean, body: object}} ok=false means the body was over the cap. */
 async function readJsonBody(request) {
@@ -145,7 +146,7 @@ async function readJsonBody(request) {
   try {
     const text = await request.text();
     if (!text) return { ok: true, body: {} };
-    if (text.length > MAX_BODY_BYTES) return { ok: false, body: {} };
+    if (UTF8_ENCODER.encode(text).length > MAX_BODY_BYTES) return { ok: false, body: {} };
     const parsed = JSON.parse(text);
     return { ok: true, body: parsed && typeof parsed === "object" ? parsed : {} };
   } catch {
@@ -400,8 +401,8 @@ async function route({ req, res, env, db }) {
       // Paged: the admin app asks for one page at a time, so a shop with more than a hundred
       // licences can still see the rest instead of a silent cut at the first hundred.
       const body = req.body || {};
-      const limit = Math.min(Math.max(Number(body.limit) || 100, 1), 100);
-      const offset = Math.max(Number(body.offset) || 0, 0);
+      const limit = Math.min(Math.max(Math.floor(Number(body.limit) || 100), 1), 100);
+      const offset = Math.min(Math.max(Math.floor(Number(body.offset) || 0), 0), 100_000);
       const snap = await db
         .collection("licenses")
         .orderBy("createdAtMs", "desc")

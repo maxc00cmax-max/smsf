@@ -87,3 +87,11 @@ test("the admin session route has a per-minute ceiling of its own", async () => 
   const limited = await call(target, "POST", "/v1/admin/session", {});
   assert.equal(limited.status, 429);
 });
+
+test("a multi-byte UTF-8 body exceeding 8 KB bytes is refused even when shorter than 8192 UTF-16 chars", async () => {
+  const target = env();
+  const arabic = "أ".repeat(5_000); // 5000 chars (< 8192), ~10000 UTF-8 bytes (> 8192)
+  const out = await call(target, "POST", "/v1/license/activate", JSON.stringify({ token: arabic }));
+  assert.equal(out.status, 413);
+  assert.equal(out.body.ok, false);
+});

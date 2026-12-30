@@ -65,18 +65,28 @@ object BotRoutingPolicy {
         val hasCustomPkgs = destination.notificationPackageFilter.isNotEmpty()
         val hasCustomPattern = destination.notificationPatternFilter.isNotBlank()
 
+        val resolveCustomPattern: (Set<String>) -> Boolean = { pkgs ->
+            val rawPattern = destination.notificationPatternFilter.trim()
+            val (mode, effectivePattern) = if (rawPattern.startsWith("regex:", ignoreCase = true)) {
+                NotificationFormatMode.REGEX_PATTERN to rawPattern.substring(6).trim()
+            } else {
+                NotificationFormatMode.CONTAINS_KEYWORD to rawPattern
+            }
+            NotificationMatcher.matches(
+                selectedPackages = pkgs,
+                mode = mode,
+                pattern = effectivePattern,
+                packageName = packageName,
+                title = title,
+                body = body,
+                captureAll = false
+            )
+        }
+
         if (hasCustomPkgs) {
             if (packageName !in destination.notificationPackageFilter) return false
             return if (hasCustomPattern) {
-                NotificationMatcher.matches(
-                    selectedPackages = destination.notificationPackageFilter,
-                    mode = NotificationFormatMode.CONTAINS_KEYWORD,
-                    pattern = destination.notificationPatternFilter,
-                    packageName = packageName,
-                    title = title,
-                    body = body,
-                    captureAll = false
-                )
+                resolveCustomPattern(destination.notificationPackageFilter)
             } else {
                 NotificationMatcher.extractNotificationText(title, body).isNotBlank()
             }
@@ -89,15 +99,7 @@ object BotRoutingPolicy {
                 packageName
             )
             if (!allowedByGlobalScope) return false
-            return NotificationMatcher.matches(
-                selectedPackages = setOf(packageName),
-                mode = NotificationFormatMode.CONTAINS_KEYWORD,
-                pattern = destination.notificationPatternFilter,
-                packageName = packageName,
-                title = title,
-                body = body,
-                captureAll = false
-            )
+            return resolveCustomPattern(setOf(packageName))
         }
 
         return NotificationMatcher.matches(

@@ -43,8 +43,12 @@ class SmsChannel(
             ?: return ChannelSendResult.Rejected("sim_unavailable")
         val smsManager = SimSlotHelper.resolveSmsManager(context, subId)
 
+        val isSms = item.subscriptionId >= 0 ||
+            item.dedupeHash.startsWith("sms:") ||
+            item.dedupeHash.startsWith("sms_") ||
+            item.dedupeHash.startsWith("inbox:")
         val typeLine = ForwardedText.typeLine(
-            isSms = item.subscriptionId >= 0,
+            isSms = isSms,
             smsBox = item.originalSender,
             appName = item.matchedSection
         )

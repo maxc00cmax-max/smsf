@@ -15,6 +15,7 @@ object SmsInboxCatchUp {
     private const val MAX_ROWS = 200
     private val SIM_COLUMN_CANDIDATES = arrayOf("sub_id", "sim_id", "subscription_id")
     private const val FRESH_HINT_WINDOW_MS = 15_000L
+    private const val RECENT_BROADCAST_INBOX_WINDOW_MS = 10_000L
     private val scanMutex = Mutex()
     @Volatile private var resolvedSimColumn: String? = null
     @Volatile private var simColumnProbed = false
@@ -119,7 +120,10 @@ object SmsInboxCatchUp {
                     while (seen++ < MAX_ROWS && cursor.moveToNext()) {
                         if (SmsNotificationOverlap.matches(cursor.getString(1).orEmpty(), cursor.getString(2).orEmpty(), title, body)) {
                             val rowId = cursor.getLong(0)
+                            val rowAddress = cursor.getString(1).orEmpty()
+                            val rowBody = cursor.getString(2).orEmpty()
                             val rowDate = cursor.getLong(3)
+                            add(com.example.data.DispatchIdentity.smsKey(rowAddress, rowBody))
                             add(providerIdentity(rowDate, rowId))
                             if (simCol != null) {
                                 val subscriptionId = if (cursor.isNull(4)) -1 else cursor.getInt(4)
@@ -131,6 +135,44 @@ object SmsInboxCatchUp {
                 }
             }.orEmpty()
         }.getOrDefault(emptyList())
+    }
+
+    internal fun inboxContainsRecent(
+        context: Context,
+        grouped: Map<String, String>,
+        nowMs: Long
+    ): Boolean {
+        val nonBlank = grouped.entries.filter { it.value.isNotBlank() }
+        if (nonBlank.isEmpty() || !PermissionsHelper.hasSmsReadPermission(context)) return false
+        val expectedKeys = nonBlank.map { (sender, body) ->
+            com.example.data.DispatchIdentity.smsKey(sender, body)
+        }.toSet()
+        return runCatching {
+            context.contentResolver.query(
+                Telephony.Sms.Inbox.CONTENT_URI,
+                arrayOf("_id", Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+                "${Telephony.Sms.DATE} BETWEEN ? AND ?",
+                arrayOf(
+                    (nowMs - RECENT_BROADCAST_INBOX_WINDOW_MS).toString(),
+                    (nowMs + RECENT_BROADCAST_INBOX_WINDOW_MS).toString()
+                ),
+                "${Telephony.Sms.DATE} DESC, _id DESC"
+            )?.use { cursor ->
+                val seenKeys = HashSet<String>(expectedKeys.size)
+                var seen = 0
+                while (seen++ < MAX_ROWS && cursor.moveToNext()) {
+                    val key = com.example.data.DispatchIdentity.smsKey(
+                        cursor.getString(1).orEmpty(),
+                        cursor.getString(2).orEmpty()
+                    )
+                    if (key in expectedKeys) {
+                        seenKeys.add(key)
+                        if (seenKeys.size == expectedKeys.size) return@use true
+                    }
+                }
+                false
+            } ?: false
+        }.getOrDefault(false)
     }
 
     private fun providerIdentity(date: Long, id: Long): String = "inbox:$date:$id"

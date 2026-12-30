@@ -24,12 +24,10 @@ android {
     val cloudUrl = (project.findProperty("CLOUD_BACKEND_URL") ?: System.getenv("CLOUD_BACKEND_URL") ?: "").toString().replace("\"", "")
     buildConfigField("String", "CLOUD_BACKEND_URL", "\"$cloudUrl\"")
 
-    // The licence gate. Build with -PlicenseGate=false for the ungated variant: the audited
-    // licensing code is still compiled in and still works, it is simply not required to use the
-    // app. Default is on, so a normal build is the gated one.
-    val licenseGateEnabled = (project.findProperty("licenseGate") ?: "true")
+    // Offline-only edition: no cloud license server is required.
+    val licenseGateEnabled = (project.findProperty("licenseGate") ?: "false")
       .toString()
-      .lowercase() != "false"
+      .lowercase() == "true"
     buildConfigField("boolean", "LICENSE_GATE_ENABLED", licenseGateEnabled.toString())
 
     // The public half of the key that signs the offline edition's tokens, base64 X.509. Empty by

@@ -151,7 +151,7 @@ object SettingsAnalyzer {
                 level = DiagnosticLevel.FAILED,
                 summaryArabic = "فشل الاختبار: إذن قراءة الإشعارات غير مفعل.",
                 details = listOf(
-                    "فعّل «حصن الرسائل» من شاشة الوصول للإشعارات.",
+                    "فعّل «game» من شاشة الوصول للإشعارات.",
                     "في أندرويد 13+ إذا كان الزر مقفولاً (إعداد مقيد): افتح معلومات التطبيق ← ⋮ ← السماح بالإعدادات المقيدة."
                 ),
                 actions = listOf(DiagnosticAction.OPEN_NOTIFICATION_ACCESS, DiagnosticAction.OPEN_APP_INFO)

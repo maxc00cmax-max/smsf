@@ -25,7 +25,7 @@ object StuckQueueAlert {
 
     data class Report(val count: Int, val reasonArabic: String, val oldestAgeMs: Long) {
         fun textArabic(): String = buildString {
-            append("⚠️ حصن الرسائل: $count رسالة لسه ماوصلتش.")
+            append("⚠️ game: $count رسالة لسه ماوصلتش.")
             if (reasonArabic.isNotBlank()) append("\nالسبب: ").append(reasonArabic)
             append("\nأقدم رسالة مستنية من ")
             append(ProofPolicy.ageArabic(oldestAgeMs)).append('.')

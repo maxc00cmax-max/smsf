@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Proof that the pipeline actually ran, kept apart from the settings that say it should.
@@ -236,6 +237,7 @@ object EvidenceLedger {
     @Volatile
     private var warmed = false
     private val lock = Any()
+    private val writeSeq = AtomicLong(0L)
     private val writer = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hisn-evidence").apply { isDaemon = true }
     }
@@ -343,15 +345,16 @@ object EvidenceLedger {
 
     private fun update(context: Context, transform: (EvidenceSnapshot) -> EvidenceSnapshot) {
         warm(context)
-        val updated = synchronized(lock) {
-            val next = transform(_snapshot.value)
-            _snapshot.value = next
-            next
+        val seq = synchronized(lock) {
+            _snapshot.value = transform(_snapshot.value)
+            writeSeq.incrementAndGet()
         }
         val appContext = context.applicationContext
         writer.execute {
+            if (seq != writeSeq.get()) return@execute
+            val latest = synchronized(lock) { _snapshot.value }
             runCatching {
-                prefs(appContext).edit().putString(KEY_SNAPSHOT, encode(updated)).apply()
+                prefs(appContext).edit().putString(KEY_SNAPSHOT, encode(latest)).apply()
             }
         }
     }

@@ -40,10 +40,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.R
-import com.example.security.HeartbeatDecision
-import com.example.security.LicenseHeartbeatPolicy
 import com.example.sms.BackgroundImmunityHelper
 import com.example.sms.InstalledAppsHelper
 import com.example.sms.PermissionsHelper
@@ -299,24 +296,6 @@ fun LazyListScope.userHeroSection(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = AmberAccent,
                                     modifier = Modifier.testTag("status_service_down_reason")
-                                )
-                            }
-                            val heartbeatDecision = LicenseHeartbeatPolicy.decide(
-                                state.licenseHeartbeat,
-                                System.currentTimeMillis(),
-                                BuildConfig.LICENSE_GATE_ENABLED &&
-                                    !state.offlineEdition &&
-                                    state.isServerConfigured
-                            )
-                            if (heartbeatDecision != HeartbeatDecision.PROCEED) {
-                                Text(
-                                    text = LicenseHeartbeatPolicy.reasonArabic(heartbeatDecision),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (LicenseHeartbeatPolicy.stopsForwarding(heartbeatDecision)) {
-                                        CrimsonAlert
-                                    } else {
-                                        AmberAccent
-                                    }
                                 )
                             }
                         }

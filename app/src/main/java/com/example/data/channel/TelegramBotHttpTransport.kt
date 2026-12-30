@@ -65,7 +65,8 @@ class TelegramBotHttpTransport(
                 .url("https://api.telegram.org/bot$token/sendMessage")
                 .post(payload.toString().toRequestBody(JSON_MEDIA))
                 .build()
-            httpClient.newCall(request).execute().use { response ->
+            val client = if (httpClient === sharedClient) sendClient else httpClient
+            client.newCall(request).execute().use { response ->
                 val json = runCatching { JSONObject(response.body?.string().orEmpty()) }.getOrNull()
                 response.isSuccessful && json?.optBoolean("ok", false) == true
             }
@@ -110,6 +111,16 @@ class TelegramBotHttpTransport(
                 // Long polling is a deliberate wait; the whole-call bound sits above it.
                 .callTimeout(LONG_POLL_SECONDS + 40L, TimeUnit.SECONDS)
                 .retryOnConnectionFailure(true)
+                .followRedirects(false)
+                .followSslRedirects(false)
+                .build()
+        }
+
+        /** Derived client for sendMessage so a stalled send never blocks for 70-90s. */
+        internal val sendClient: OkHttpClient by lazy {
+            sharedClient.newBuilder()
+                .readTimeout(20, TimeUnit.SECONDS)
+                .callTimeout(30, TimeUnit.SECONDS)
                 .build()
         }
 

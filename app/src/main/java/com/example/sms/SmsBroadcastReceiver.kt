@@ -156,22 +156,26 @@ class SmsBroadcastReceiver : BroadcastReceiver() {
             hintSubId = hintSubId,
             insertedIds = insertedIds
         )
-        if (written == 0 && insertedIds.isEmpty()) {
+        var alreadyInInbox = written > 0 || insertedIds.isNotEmpty() ||
+            SmsInboxCatchUp.inboxContainsRecent(context, grouped, now)
+        if (written == 0 && insertedIds.isEmpty() && !alreadyInInbox && PermissionsHelper.hasSmsReadPermission(context)) {
             delay(INBOX_FAST_RECHECK_MS)
+            val recheckNow = System.currentTimeMillis()
             written = SmsInboxCatchUp.run(
                 context = context,
                 securityRepo = app.securityRepository,
                 config = config,
                 database = app.database,
-                nowMs = System.currentTimeMillis(),
+                nowMs = recheckNow,
                 hintSubId = hintSubId,
                 insertedIds = insertedIds
             )
+            alreadyInInbox = written > 0 || SmsInboxCatchUp.inboxContainsRecent(context, grouped, recheckNow)
         }
         // Strict capture fallback: if the default SMS app or OEM provider delays writing to
         // content://sms/inbox, has READ_SMS unavailable, just initialized watermark, or carries an
         // older carrier timestamp, enqueue directly from the broadcast PDUs so ZERO messages drop.
-        if (written == 0 && insertedIds.isEmpty()) {
+        if (written == 0 && insertedIds.isEmpty() && !alreadyInInbox) {
             val pduMessages = buildPduMessages(grouped, hintSubId, now)
             if (pduMessages.isNotEmpty()) {
                 written = app.database.withTransaction {

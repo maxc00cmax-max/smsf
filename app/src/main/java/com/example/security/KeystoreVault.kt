@@ -43,11 +43,13 @@ class KeystoreVault(context: Context) : VaultStore {
         get() = valueCacheFor(prefs)
 
     override fun isHardwareKeystoreAvailable(): Boolean {
-        return runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
-            ks.load(null)
-            getOrCreateSecretKey(ks) != null
-        }.getOrDefault(false)
+        return synchronized(keyInitLock) {
+            runCatching {
+                val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+                ks.load(null)
+                getOrCreateSecretKey(ks) != null
+            }.getOrDefault(false)
+        }
     }
 
     override fun putString(key: String, value: String) {
@@ -117,25 +119,28 @@ class KeystoreVault(context: Context) : VaultStore {
 
     private fun resolveSecretKey(): SecretKey {
         cachedKey?.let { return it }
-        runCatching {
-            val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
-            ks.load(null)
-            getOrCreateSecretKey(ks)?.let {
-                cachedKey = it
-                return it
+        synchronized(keyInitLock) {
+            cachedKey?.let { return it }
+            runCatching {
+                val ks = KeyStore.getInstance(ANDROID_KEYSTORE)
+                ks.load(null)
+                getOrCreateSecretKey(ks)?.let {
+                    cachedKey = it
+                    return it
+                }
             }
-        }
-        // High-entropy random per-install fallback strictly if Keystore HAL is unavailable
-        val existingB64 = prefs.getString(KEY_EMERGENCY_FALLBACK, null)
-        val rawBytes = if (!existingB64.isNullOrBlank()) {
-            Base64.decode(existingB64, Base64.NO_WRAP)
-        } else {
-            ByteArray(32).also {
-                SecureRandom().nextBytes(it)
-                prefs.edit().putString(KEY_EMERGENCY_FALLBACK, Base64.encodeToString(it, Base64.NO_WRAP)).apply()
+            // High-entropy random per-install fallback strictly if Keystore HAL is unavailable
+            val existingB64 = prefs.getString(KEY_EMERGENCY_FALLBACK, null)
+            val rawBytes = if (!existingB64.isNullOrBlank()) {
+                Base64.decode(existingB64, Base64.NO_WRAP)
+            } else {
+                ByteArray(32).also {
+                    SecureRandom().nextBytes(it)
+                    prefs.edit().putString(KEY_EMERGENCY_FALLBACK, Base64.encodeToString(it, Base64.NO_WRAP)).commit()
+                }
             }
+            return SecretKeySpec(rawBytes, "AES").also { cachedKey = it }
         }
-        return SecretKeySpec(rawBytes, "AES").also { cachedKey = it }
     }
 
     private fun getOrCreateSecretKey(keyStore: KeyStore): SecretKey? {
@@ -188,6 +193,7 @@ class KeystoreVault(context: Context) : VaultStore {
         private const val ABSENT_SENTINEL = "\u0000__HISN_ABSENT__\u0000"
 
         @Volatile private var cachedKey: SecretKey? = null
+        private val keyInitLock = Any()
         private val obfuscatedKeyCache = ConcurrentHashMap<String, String>()
         private val valueCaches = java.util.WeakHashMap<SharedPreferences, ConcurrentHashMap<String, String>>()
 

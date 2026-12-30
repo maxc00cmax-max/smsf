@@ -35,9 +35,13 @@ object LaunchDestination {
         val offlineRecoveringAdmin: Boolean = false
     )
 
-    /** Whether this install is behind a PIN: the offline edition always, the gated build once licensed. */
+    /**
+     * Whether this install is behind a PIN:
+     * - Standalone builds (!gatedBuild) and offline token installs are ALWAYS locked behind a PIN.
+     * - Gated builds enter behind a PIN once activated.
+     */
     fun pinGateApplies(state: State): Boolean =
-        state.offlineEdition || (state.gatedBuild && state.licenceActive)
+        !state.gatedBuild || state.offlineEdition || (state.gatedBuild && state.licenceActive)
 
     fun nextScreen(state: State): AppScreen = when {
         // Holding the admin recovery screen avoids kicking a user back to PIN entry when she

@@ -116,6 +116,7 @@ object SmsFailureNotifier {
         vault.remove(KEY_ALERT_CODE)
         vault.remove(KEY_ALERT_BALANCE)
         vault.remove(KEY_ALERT_IS_TEST)
+        vault.flushWrites()
         _urgentAlert.value = null
     }
 
@@ -179,6 +180,7 @@ object SmsFailureNotifier {
         vault.putBoolean(KEY_ALERT_BALANCE, alert.isBalanceLikelyIssue)
         vault.putBoolean(KEY_ALERT_IS_TEST, alert.isSimTest)
         vault.putLong(KEY_ALERT_TS, alert.timestampMs)
+        vault.flushWrites()
     }
 
     private fun postUrgentNotification(context: Context, alert: UrgentFailureAlert) {

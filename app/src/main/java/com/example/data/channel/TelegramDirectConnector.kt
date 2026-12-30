@@ -149,7 +149,7 @@ class TelegramDirectConnector(
     }
 
     companion object {
-        const val TEST_MESSAGE = "رسالة تجريبية من حصن الرسائل. إن وصلتك هذه الرسالة فقناة تليجرام تعمل."
+        const val TEST_MESSAGE = "رسالة تجريبية من game. إن وصلتك هذه الرسالة فقناة تليجرام تعمل."
 
         // BotFather tokens look like 123456789:AA... with a numeric bot id and URL-safe payload.
         private val BOT_TOKEN_PATTERN = Regex("^[0-9]{5,16}:[A-Za-z0-9_-]{25,100}$")
@@ -160,6 +160,8 @@ class TelegramDirectConnector(
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .callTimeout(30, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .build()
 

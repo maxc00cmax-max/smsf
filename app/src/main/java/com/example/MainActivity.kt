@@ -68,15 +68,12 @@ class MainActivity : ComponentActivity() {
                         state = uiState,
                         onInputChange = viewModel::updateActivationInput,
                         onSubmit = viewModel::submitActivation,
-                        onSaveBackendUrl = viewModel::saveCloudBackendUrl,
                         onCancelOfflineRecovery = viewModel::cancelOfflineAdminRecovery
                     )
 
                     AppScreen.ADMIN_LOGIN -> AdminLoginScreen(
                         state = uiState,
                         onTokenChange = viewModel::updateAdminLoginInput,
-                        onServerUrlChange = viewModel::updateAdminServerUrlDraft,
-                        onSaveServerUrl = viewModel::saveAdminServerUrl,
                         onSubmit = viewModel::submitAdminLogin,
                         onCancel = viewModel::cancelAdminLogin
                     )
@@ -131,6 +128,7 @@ class MainActivity : ComponentActivity() {
                         onEndSession = viewModel::logoutAndReturnToGate,
                         onReturnToAdmin = viewModel::returnToAdminFromUserPreview,
                         onLockApp = { viewModel.lockApp() },
+                        onChangePin = viewModel::changeOfflinePin,
                         onStartOfflineTokenEntry = viewModel::startOfflineTokenEntry,
                         onStartAdminLogin = viewModel::startAdminLogin,
                         onBannerShown = viewModel::clearBanner
@@ -143,10 +141,6 @@ class MainActivity : ComponentActivity() {
                         onCaptureTelegramChat = viewModel::captureTelegramChatForGeneratedToken,
                         onVerifyTelegramBot = viewModel::verifyTelegramForGeneratedToken,
                         onInspectToken = viewModel::inspectTokenAsAdmin,
-                        onRefreshServerLicenses = viewModel::refreshServerLicensesAsAdmin,
-                        onSetServerLicenseStatus = viewModel::setServerLicenseStatusAsAdmin,
-                        onAttachBotToLicense = viewModel::attachTelegramBotToLicenseAsAdmin,
-                        onLoadMoreServerLicenses = viewModel::loadMoreServerLicensesAsAdmin,
                         onSaveSupportConfig = viewModel::saveSupportConfigAsAdmin,
                         onToggleScreenProtection = viewModel::setScreenCaptureProtection,
                         onRefreshAudit = viewModel::refreshSystemState,
@@ -166,7 +160,6 @@ class MainActivity : ComponentActivity() {
         if (now - lastResumeSyncElapsedMs < RESUME_DEDUPE_MS) return
         lastResumeSyncElapsedMs = now
         viewModel.refreshSystemState()
-        viewModel.syncSupportAndLicenseWithServer()
     }
 
     private companion object {

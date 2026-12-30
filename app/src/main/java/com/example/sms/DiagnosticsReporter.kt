@@ -34,6 +34,8 @@ object DiagnosticsReporter {
             .readTimeout(10, TimeUnit.SECONDS)
             .writeTimeout(10, TimeUnit.SECONDS)
             .callTimeout(15, TimeUnit.SECONDS)
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
     }
     private val executor = Executors.newSingleThreadExecutor { runnable ->

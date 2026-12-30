@@ -64,7 +64,7 @@ class BotPoolCoordinator {
         val raw = counter.getAndIncrement()
         val nextStored = (raw + 1) and 0x3FFFFFFF
         if (raw >= 0x3FFFFFFF) {
-            counter.set(nextStored)
+            counter.compareAndSet(raw + 1, nextStored)
         }
         cursorWriter?.invoke(chatKey, nextStored)
         return Math.floorMod(raw, poolSize)
@@ -177,10 +177,26 @@ class BotPoolCoordinator {
         throttleMs: Long = IMMEDIATE_ALERT_THROTTLE_MS
     ): Boolean {
         val key = "$botId|$reasonKey"
-        val prev = lastAlertKeyAtMs[key] ?: 0L
-        if (prev > 0L && nowMs - prev < throttleMs) return false
-        lastAlertKeyAtMs[key] = nowMs
-        return true
+        var allowed = false
+        lastAlertKeyAtMs.compute(key) { _, prev ->
+            if (prev != null && prev > 0L && nowMs - prev < throttleMs) {
+                prev
+            } else {
+                allowed = true
+                nowMs
+            }
+        }
+        if (lastAlertKeyAtMs.size > MAX_ALERT_KEYS) {
+            val cutoff = maxOf(throttleMs, IMMEDIATE_ALERT_THROTTLE_MS)
+            lastAlertKeyAtMs.entries.removeIf { nowMs - it.value >= cutoff }
+            if (lastAlertKeyAtMs.size > MAX_ALERT_KEYS) {
+                lastAlertKeyAtMs.entries
+                    .sortedBy { it.value }
+                    .take(lastAlertKeyAtMs.size - MAX_ALERT_KEYS)
+                    .forEach { lastAlertKeyAtMs.remove(it.key, it.value) }
+            }
+        }
+        return allowed
     }
 
     fun resetBot(botId: String) {
@@ -199,6 +215,7 @@ class BotPoolCoordinator {
         const val MIN_RATE_LIMIT_MS = 5_000L
         const val MAX_RATE_LIMIT_MS = 60L * 60L * 1000L
         const val IMMEDIATE_ALERT_THROTTLE_MS = 60_000L
+        const val MAX_ALERT_KEYS = 256
         private const val CURSOR_PREFS_NAME = "hisn_bot_pool_rr"
 
         /** Process-wide shared pool so retries, restarts, and manual saves share the same health state. */
@@ -245,7 +262,7 @@ class BotPoolCoordinator {
             lastMessagePreview: String = "",
             pendingCount: Int = 0
         ): String = buildString {
-            append("⚠️ تنبيه عاجل من حصن الرسائل\n")
+            append("⚠️ تنبيه عاجل من game\n")
             append("• البوت المتأثر: ${sanitizeForUser(failedBotLabel)}\n")
             append("• السبب: ${sanitizeForUser(reasonArabic)}")
             if (!rescuedByBotLabel.isNullOrBlank()) {

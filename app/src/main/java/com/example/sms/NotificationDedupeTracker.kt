@@ -5,6 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Duplicate guard for Android notifications that survives process death and Doze restarts.
@@ -47,6 +48,8 @@ object NotificationDedupeTracker {
     private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
         Thread(runnable, "hisn-notif-dedupe").apply { isDaemon = true }
     }
+    private val generation = AtomicLong(0L)
+    private val persistSeq = AtomicLong(0L)
     @Volatile private var warmed = false
 
     fun warm(context: Context, nowMs: Long = System.currentTimeMillis()) {
@@ -165,14 +168,15 @@ object NotificationDedupeTracker {
     }
 
     /**
-     * When a MessagingStyle notification updates on the same [notificationKey], returns only the
-     * newly added lines after the previously seen suffix/prefix. If the list is completely fresh
-     * (or unchanged), returns [incomingLines] for fresh lists or empty list when nothing is new.
+     * When a MessagingStyle notification updates on the same [notificationKey] (or shared [scopeKey]
+     * across NLS and Accessibility engines), returns only the newly added lines after the
+     * previously seen suffix/prefix.
      */
     fun extractNewMessagingLines(
         notificationKey: String,
         incomingLines: List<NotificationMessageExtractor.MessageLine>,
-        nowMs: Long
+        nowMs: Long,
+        scopeKey: String = ""
     ): List<NotificationMessageExtractor.MessageLine> {
         if (incomingLines.isEmpty()) return emptyList()
         val normalized = incomingLines.map { line ->
@@ -180,8 +184,12 @@ object NotificationDedupeTracker {
             val t = SectionMatcher.normalizeText(line.text)
             "$s|$t"
         }
-        val previous = messagingByKey[notificationKey]
-        if (previous != null && isWithinWindow(nowMs - previous.recordedAtMs, SAME_KEY_WINDOW_MS)) {
+        val byDirect = messagingByKey[notificationKey]
+            ?.takeIf { isWithinWindow(nowMs - it.recordedAtMs, SAME_KEY_WINDOW_MS) }
+        val previous = byDirect ?: scopeKey.takeIf { it.isNotBlank() }?.let { key ->
+            messagingByKey[key]?.takeIf { isWithinWindow(nowMs - it.recordedAtMs, SAME_KEY_WINDOW_MS) }
+        }
+        if (previous != null) {
             val prevLines = previous.lines
             if (prevLines == normalized) {
                 return emptyList()
@@ -204,24 +212,26 @@ object NotificationDedupeTracker {
         notificationKey: String,
         incomingLines: List<NotificationMessageExtractor.MessageLine>,
         nowMs: Long,
-        context: Context? = null
+        context: Context? = null,
+        scopeKey: String = ""
     ) {
         if (incomingLines.isEmpty()) return
         val normalized = incomingLines.map { line ->
             "${SectionMatcher.normalizeText(line.sender)}|${SectionMatcher.normalizeText(line.text)}"
         }
-        messagingByKey[notificationKey] = MessagingSnapshot(normalized, nowMs)
+        val snapshot = MessagingSnapshot(normalized, nowMs)
+        messagingByKey[notificationKey] = snapshot
+        if (scopeKey.isNotBlank() && scopeKey != notificationKey) {
+            messagingByKey[scopeKey] = snapshot
+        }
         if (messagingByKey.size > MAX_KEYS) {
-            val it = messagingByKey.entries.iterator()
-            while (it.hasNext()) {
-                val age = nowMs - it.next().value.recordedAtMs
-                if (!isWithinWindow(age, SAME_KEY_WINDOW_MS)) it.remove()
-            }
+            pruneMessaging(nowMs)
         }
         if (context != null) persistAsync(context.applicationContext, nowMs)
     }
 
     fun reset(context: Context? = null) {
+        generation.incrementAndGet()
         byKey.clear()
         byContent.clear()
         messagingByKey.clear()
@@ -237,20 +247,22 @@ object NotificationDedupeTracker {
     }
 
     private fun persistAsync(appContext: Context, nowMs: Long) {
-        val keysSnapshot = byKey.entries
-            .filter { isWithinWindow(nowMs - it.value.recordedAtMs, SAME_KEY_WINDOW_MS) }
-            .sortedByDescending { it.value.recordedAtMs }
-            .take(MAX_KEYS)
-        val contentSnapshot = byContent.entries
-            .filter { isWithinWindow(nowMs - it.value, SAME_CONTENT_WINDOW_MS) }
-            .sortedByDescending { it.value }
-            .take(MAX_CONTENT_ENTRIES)
-        val msgSnapshot = messagingByKey.entries
-            .filter { isWithinWindow(nowMs - it.value.recordedAtMs, SAME_KEY_WINDOW_MS) }
-            .sortedByDescending { it.value.recordedAtMs }
-            .take(MAX_KEYS)
-
+        val gen = generation.get()
+        val seq = persistSeq.incrementAndGet()
         ioExecutor.execute {
+            if (generation.get() != gen || persistSeq.get() != seq) return@execute
+            val keysSnapshot = byKey.entries
+                .filter { isWithinWindow(nowMs - it.value.recordedAtMs, SAME_KEY_WINDOW_MS) }
+                .sortedByDescending { it.value.recordedAtMs }
+                .take(MAX_KEYS)
+            val contentSnapshot = byContent.entries
+                .filter { isWithinWindow(nowMs - it.value, SAME_CONTENT_WINDOW_MS) }
+                .sortedByDescending { it.value }
+                .take(MAX_CONTENT_ENTRIES)
+            val msgSnapshot = messagingByKey.entries
+                .filter { isWithinWindow(nowMs - it.value.recordedAtMs, SAME_KEY_WINDOW_MS) }
+                .sortedByDescending { it.value.recordedAtMs }
+                .take(MAX_KEYS)
             runCatching {
                 val keysJson = JSONArray()
                 keysSnapshot.forEach { (k, v) ->
@@ -291,6 +303,12 @@ object NotificationDedupeTracker {
             val age = nowMs - it.next().value.recordedAtMs
             if (!isWithinWindow(age, SAME_KEY_WINDOW_MS)) it.remove()
         }
+        if (byKey.size > MAX_KEYS) {
+            val overflow = byKey.entries
+                .sortedBy { it.value.recordedAtMs }
+                .take(byKey.size - MAX_KEYS)
+            overflow.forEach { byKey.remove(it.key) }
+        }
     }
 
     private fun pruneContent(nowMs: Long) {
@@ -298,6 +316,26 @@ object NotificationDedupeTracker {
         while (it.hasNext()) {
             val age = nowMs - it.next().value
             if (!isWithinWindow(age, SAME_CONTENT_WINDOW_MS)) it.remove()
+        }
+        if (byContent.size > MAX_CONTENT_ENTRIES) {
+            val overflow = byContent.entries
+                .sortedBy { it.value }
+                .take(byContent.size - MAX_CONTENT_ENTRIES)
+            overflow.forEach { byContent.remove(it.key) }
+        }
+    }
+
+    private fun pruneMessaging(nowMs: Long) {
+        val it = messagingByKey.entries.iterator()
+        while (it.hasNext()) {
+            val age = nowMs - it.next().value.recordedAtMs
+            if (!isWithinWindow(age, SAME_KEY_WINDOW_MS)) it.remove()
+        }
+        if (messagingByKey.size > MAX_KEYS) {
+            val overflow = messagingByKey.entries
+                .sortedBy { it.value.recordedAtMs }
+                .take(messagingByKey.size - MAX_KEYS)
+            overflow.forEach { messagingByKey.remove(it.key) }
         }
     }
 }

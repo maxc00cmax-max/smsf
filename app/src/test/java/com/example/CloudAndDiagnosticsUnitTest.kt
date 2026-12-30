@@ -242,9 +242,7 @@ class CloudAndDiagnosticsUnitTest {
     }
 
     @Test
-    fun `a normal build keeps the licence gate on`() {
-        // The ungated variant exists for one shop's pilot, built with -PlicenseGate=false. A
-        // normal release must never ship without the gate, so this fails if the default flips.
-        assertTrue(com.example.BuildConfig.LICENSE_GATE_ENABLED)
+    fun `offline-only build disables the server licence gate by default`() {
+        assertFalse(com.example.BuildConfig.LICENSE_GATE_ENABLED)
     }
 }

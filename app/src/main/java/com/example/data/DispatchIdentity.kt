@@ -19,10 +19,10 @@ object DispatchIdentity {
     /** How long two identical bodies to the same destination count as one event. */
     const val WINDOW_MS = 5L * 60L * 1000L
 
-    fun smsKey(sender: String, body: String): String = hash("sms|${normalize(sender)}|${normalize(body)}")
+    fun smsKey(sender: String, body: String): String = "sms:${hash("sms|${normalize(sender)}|${normalize(body)}")}"
 
     fun notificationKey(packageName: String, label: String, body: String): String =
-        hash("notif|$packageName|$label|${normalize(body)}")
+        "notif:${hash("notif|$packageName|$label|${normalize(body)}")}"
 
     /** Body-only key: what the send-time guard compares, because both routes carry the same text. */
     fun bodyKey(body: String): String = hash("body|${normalize(body)}")

@@ -105,7 +105,7 @@ data class ForwardingConfig(
         get() = (notificationCaptureAll || notificationPackages.isNotEmpty()) &&
             (notificationFormatMode == NotificationFormatMode.ALL_FROM_APP || notificationPattern.isNotBlank())
 
-    private val hasBotNotificationScope: Boolean
+    val hasBotNotificationScope: Boolean
         get() = enabledDestinations().any { dest ->
             dest.acceptNotifications &&
                 (dest.notificationPackageFilter.isNotEmpty() ||

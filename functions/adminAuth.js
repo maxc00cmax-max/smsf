@@ -120,17 +120,23 @@ async function checkThrottle({ db, source, nowMs = Date.now() }) {
 
 async function recordFailure({ db, source, nowMs = Date.now() }) {
   const ref = db.collection(THROTTLE_COLLECTION).doc(throttleDocId(source));
-  const snap = await ref.get();
-  const data = snap && snap.exists ? snap.data() || {} : {};
-  const windowStartMs = Number(data.windowStartMs || 0);
-  const withinWindow = nowMs - windowStartMs <= FAILURE_WINDOW_MS;
-  const failures = withinWindow ? Number(data.failures || 0) + 1 : 1;
-  await ref.set({
-    windowStartMs: withinWindow ? windowStartMs : nowMs,
-    failures,
-    expireAt: new Date(nowMs + 2 * FAILURE_WINDOW_MS)
-  });
-  return failures;
+  const apply = async (reader, writer) => {
+    const snap = await reader(ref);
+    const data = snap && snap.exists ? snap.data() || {} : {};
+    const windowStartMs = Number(data.windowStartMs || 0);
+    const withinWindow = nowMs - windowStartMs <= FAILURE_WINDOW_MS;
+    const failures = withinWindow ? Number(data.failures || 0) + 1 : 1;
+    await writer(ref, {
+      windowStartMs: withinWindow ? windowStartMs : nowMs,
+      failures,
+      expireAt: new Date(nowMs + 2 * FAILURE_WINDOW_MS)
+    });
+    return failures;
+  };
+  if (typeof db.runTransaction === "function") {
+    return db.runTransaction((tx) => apply((r) => tx.get(r), (r, d) => tx.set(r, d)));
+  }
+  return apply((r) => r.get(), (r, d) => r.set(d));
 }
 
 async function clearFailures({ db, source }) {

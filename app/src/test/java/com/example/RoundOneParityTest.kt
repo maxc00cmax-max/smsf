@@ -86,16 +86,22 @@ class RoundOneParityTest {
     }
 
     @Test
-    fun `the no-login build is left exactly as it was`() {
-        // It was never asked to have a PIN on an install that never activated a token, and adding
-        // one here would be scope she did not ask for.
-        assertFalse(
-            "the ungated build must not gain a PIN gate",
+    fun `the standalone ungated build enforces mandatory in-app PIN before dashboard`() {
+        assertTrue(
+            "the standalone build must always require an in-app PIN",
             LaunchDestination.pinGateApplies(state(gatedBuild = false, licenceActive = true))
         )
         assertEquals(
+            AppScreen.PIN_SETUP,
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true, hasPin = false, offlinePinVerified = false))
+        )
+        assertEquals(
+            AppScreen.PIN_ENTRY,
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true, hasPin = true, offlinePinVerified = false))
+        )
+        assertEquals(
             AppScreen.USER_DASHBOARD,
-            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true))
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true, hasPin = true, offlinePinVerified = true))
         )
     }
 

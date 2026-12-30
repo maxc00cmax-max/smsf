@@ -170,25 +170,9 @@ class SecurityRepository(
         vault.remove(KEY_ADMIN_SESSION_EXPIRES)
     }
 
-    fun getCloudBackendUrl(): String {
-        val saved = vault.getString(KEY_CLOUD_BACKEND_URL)?.trim().orEmpty()
-        if (saved.isNotBlank() && isSafePublicHttpsBaseUrl(saved)) return saved
-        val buildUrl = BuildConfig.CLOUD_BACKEND_URL.trim().trimEnd('/')
-        return if (isSafePublicHttpsBaseUrl(buildUrl)) buildUrl else ""
-    }
+    fun getCloudBackendUrl(): String = ""
 
-    fun saveCloudBackendUrl(rawUrl: String): Boolean {
-        val trimmed = rawUrl.trim().trimEnd('/')
-        if (trimmed.isEmpty()) {
-            vault.remove(KEY_CLOUD_BACKEND_URL)
-            return true
-        }
-        if (!isSafePublicHttpsBaseUrl(trimmed)) {
-            return false
-        }
-        vault.putString(KEY_CLOUD_BACKEND_URL, trimmed)
-        return true
-    }
+    fun saveCloudBackendUrl(@Suppress("UNUSED_PARAMETER") rawUrl: String): Boolean = false
 
     fun isScreenCaptureProtectionEnabled(): Boolean {
         val explicit = vault.getString(KEY_SCREEN_SECURE_OVERRIDE)
@@ -233,21 +217,24 @@ class SecurityRepository(
         val smsVerified = vault.getBoolean(KEY_CFG_SMS_VERIFIED, false)
 
         val notifEnabled = vault.getBoolean(KEY_CFG_NOTIF_ENABLED, false)
-        val notifCaptureAll = vault.getBoolean(KEY_CFG_NOTIF_ALL, false)
-        val notifCaptureOngoing = vault.getBoolean(KEY_CFG_NOTIF_ONGOING, true)
         val notifPkgs = vault.getString(KEY_CFG_NOTIF_PKGS)
             .orEmpty()
             .split(",")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
             .toSet()
+        val notifCaptureAll = vault.getBoolean(KEY_CFG_NOTIF_ALL, notifEnabled && notifPkgs.isEmpty())
+        val notifCaptureOngoing = vault.getBoolean(KEY_CFG_NOTIF_ONGOING, true)
         val notifModeName = vault.getString(KEY_CFG_NOTIF_MODE)
         val notifMode = runCatching {
             if (notifModeName != null) NotificationFormatMode.valueOf(notifModeName)
-            else NotificationFormatMode.CONTAINS_KEYWORD
-        }.getOrDefault(NotificationFormatMode.CONTAINS_KEYWORD)
+            else NotificationFormatMode.ALL_FROM_APP
+        }.getOrDefault(NotificationFormatMode.ALL_FROM_APP)
         val notifPattern = vault.getString(KEY_CFG_NOTIF_PATTERN).orEmpty()
-        val notifVerified = vault.getBoolean(KEY_CFG_NOTIF_VERIFIED, false)
+        val notifVerified = vault.getBoolean(
+            KEY_CFG_NOTIF_VERIFIED,
+            notifMode == NotificationFormatMode.ALL_FROM_APP && (notifCaptureAll || notifPkgs.isNotEmpty())
+        )
 
         val phone = vault.getString(KEY_CFG_PHONE).orEmpty()
         val subId = vault.getInt(KEY_CFG_SUB_ID, -1)
@@ -421,19 +408,11 @@ class SecurityRepository(
         vault.remove(KEY_PENDING_LICENSE_REQUEST)
     }
 
-    /** True when a backend URL is saved and it passes the public-HTTPS check. */
-    fun isCloudBackendConfigured(): Boolean =
-        isSafePublicHttpsBaseUrl(getCloudBackendUrl().trim().trimEnd('/'))
+    /** Server license backend is removed in the offline-only build. */
+    fun isCloudBackendConfigured(): Boolean = false
 
-    /**
-     * True only when this install actually relies on the cloud license server for heartbeats.
-     * Offline-token activations and ungated (-PlicenseGate=false) builds must never be paused or
-     * flagged as unverified even if a build-time CLOUD_BACKEND_URL is baked in.
-     */
-    fun isServerHeartbeatRequired(): Boolean =
-        BuildConfig.LICENSE_GATE_ENABLED &&
-            !OfflineEditionStore(vault).isOfflineEdition() &&
-            isCloudBackendConfigured()
+    /** Offline-only build never requires a server heartbeat. */
+    fun isServerHeartbeatRequired(): Boolean = false
 
     fun getHeartbeatState(): LicenseHeartbeatState = LicenseHeartbeatState(
         lastAttemptAtMs = vault.getLong(KEY_HB_LAST_ATTEMPT_MS, 0L),

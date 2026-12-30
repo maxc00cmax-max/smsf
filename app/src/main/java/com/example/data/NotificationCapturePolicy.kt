@@ -52,14 +52,26 @@ object NotificationCapturePolicy {
             enabled && NotificationCaptureRule.allowsPackage(captureAll, packages, packageName)
     }
 
+    @Volatile
+    private var cachedPackagesEntry: Pair<String, Set<String>>? = null
+
     fun load(context: Context): Snapshot {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val packages = prefs.getString(KEY_PACKAGES, null)
-            .orEmpty()
-            .split(",")
-            .map { it.trim() }
-            .filter { it.isNotEmpty() }
-            .toSet()
+        val rawPackages = prefs.getString(KEY_PACKAGES, null).orEmpty()
+        val packages = if (rawPackages.isEmpty()) {
+            emptySet()
+        } else {
+            val cached = cachedPackagesEntry
+            if (cached != null && cached.first == rawPackages) {
+                cached.second
+            } else {
+                rawPackages
+                    .split(",")
+                    .mapNotNull { it.trim().takeIf(String::isNotEmpty) }
+                    .toSet()
+                    .also { parsed -> cachedPackagesEntry = rawPackages to parsed }
+            }
+        }
         return Snapshot(
             enabled = prefs.getBoolean(KEY_ENABLED, false),
             packages = packages,
@@ -75,10 +87,13 @@ object NotificationCapturePolicy {
         captureAll: Boolean = false,
         captureOngoing: Boolean = true
     ) {
+        val cleanSet = packages.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.toSet()
+        val encoded = cleanSet.joinToString(",")
+        cachedPackagesEntry = encoded to cleanSet
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_ENABLED, enabled)
-            .putString(KEY_PACKAGES, packages.joinToString(","))
+            .putString(KEY_PACKAGES, encoded)
             .putBoolean(KEY_CAPTURE_ALL, captureAll)
             .putBoolean(KEY_CAPTURE_ONGOING, captureOngoing)
             .apply()

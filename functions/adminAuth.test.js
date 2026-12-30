@@ -128,3 +128,47 @@ test("the normalized token is the same shape the app will send", () => {
   assert.equal(adminAuth.normalizeAdminToken("  adm-shield 12٣4 \u200f"), "ADMSHIELD1234");
   assert.equal(adminAuth.normalizeAdminToken("ADM\u2013SHIELD\u20141234"), "ADMSHIELD1234");
 });
+
+test("recordFailure uses runTransaction when available so concurrent failures never drop", async () => {
+  const docs = new Map();
+  let txChain = Promise.resolve();
+  let txCalls = 0;
+  function refFor(path) {
+    return {
+      async get() {
+        const value = docs.get(path);
+        return { exists: Boolean(value), data: () => value };
+      },
+      async set(data) {
+        docs.set(path, data);
+      },
+      async delete() {
+        docs.delete(path);
+      }
+    };
+  }
+  const db = {
+    collection(name) {
+      return { doc: (id) => refFor(`${name}/${id}`) };
+    },
+    runTransaction(fn) {
+      txCalls += 1;
+      const run = txChain.then(() =>
+        fn({
+          get: (r) => r.get(),
+          set: (r, d) => r.set(d)
+        })
+      );
+      txChain = run.catch(() => {});
+      return run;
+    }
+  };
+  const now = 1_700_000_000_000;
+  const counts = await Promise.all([
+    adminAuth.recordFailure({ db, source: "9.9.9.9", nowMs: now }),
+    adminAuth.recordFailure({ db, source: "9.9.9.9", nowMs: now }),
+    adminAuth.recordFailure({ db, source: "9.9.9.9", nowMs: now })
+  ]);
+  assert.equal(txCalls, 3);
+  assert.deepEqual(counts.sort((a, b) => a - b), [1, 2, 3]);
+});

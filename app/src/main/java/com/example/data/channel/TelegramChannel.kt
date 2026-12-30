@@ -73,7 +73,12 @@ class TelegramChannel(
         val sender = item.originalSender.ifBlank { "غير معروف" }
         val delayed = item.createdAtMs > 0L && (nowMs - item.createdAtMs) >= DELAYED_THRESHOLD_MS
         val dot = if (delayed) "🔴" else "🟡"
-        val isNotification = item.subscriptionId == -1 && !item.dedupeHash.startsWith("inbox:")
+        val isNotification = item.dedupeHash.startsWith("notif:") ||
+            item.dedupeHash.startsWith("notif_") ||
+            (item.subscriptionId == -1 &&
+                !item.dedupeHash.startsWith("sms:") &&
+                !item.dedupeHash.startsWith("sms_") &&
+                !item.dedupeHash.startsWith("inbox:"))
         val sourceTag = if (isNotification) "إشعار" else "SMS"
         val header = if (item.id > 0L) "$dot #${item.id} | $sourceTag | $section" else "$dot $sourceTag | $section"
         val formatted = ForwardedText.append("$header\n$sender\n$body", item.id, item.createdAtMs)

@@ -216,7 +216,7 @@ object AppReadinessEvaluator {
                 ReadinessIssue(
                     id = "notif_access_missing",
                     titleArabic = "إذن قراءة الإشعارات غير مفعّل",
-                    detailArabic = "فعّل «حصن الرسائل» من الوصول للإشعارات (وفي أندرويد 13+ اسمح بالإعدادات المقيدة من معلومات التطبيق ⋮).",
+                    detailArabic = "فعّل «game» من الوصول للإشعارات (وفي أندرويد 13+ اسمح بالإعدادات المقيدة من معلومات التطبيق ⋮).",
                     severity = ReadinessSeverity.CRITICAL,
                     fixLabelArabic = "تفعيل الإذن",
                     fixTarget = ReadinessFixTarget.OPEN_NOTIFICATION_ACCESS

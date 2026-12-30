@@ -28,29 +28,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Block
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -82,11 +76,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.LicenseUseStatePolicy
-import com.example.data.cloud.CloudLicenseModel
 import com.example.ui.FormatUtils
 import com.example.ui.MainUiState
 import com.example.ui.components.HisnSwitch
@@ -124,10 +115,6 @@ fun AdminDashboardScreen(
     onCaptureTelegramChat: () -> Unit,
     onVerifyTelegramBot: () -> Unit,
     onInspectToken: (String, String) -> Unit,
-    onRefreshServerLicenses: () -> Unit,
-    onSetServerLicenseStatus: (String, String) -> Unit,
-    onAttachBotToLicense: (String, String) -> Unit,
-    onLoadMoreServerLicenses: () -> Unit,
     onSaveSupportConfig: (String, String, String, Boolean) -> Unit,
     onToggleScreenProtection: (Boolean) -> Unit,
     onRefreshAudit: () -> Unit,
@@ -197,16 +184,7 @@ fun AdminDashboardScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Icon(Icons.Filled.AdminPanelSettings, null, tint = AmberAccent, modifier = Modifier.size(20.dp))
-                                Column {
-                                    Text(stringResource(R.string.admin_panel_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                    Text(
-                                        text = stringResource(if (state.isServerConfigured) R.string.admin_server_connected else R.string.admin_server_missing),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = if (state.isServerConfigured) EmeraldBright else AmberAccent,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(stringResource(R.string.admin_panel_title), style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -259,20 +237,6 @@ fun AdminDashboardScreen(
                                 selected = selectedTab == 2,
                                 onClick = {
                                     selectedTab = 2
-                                    onRefreshServerLicenses()
-                                },
-                                text = {
-                                    Text(
-                                        stringResource(R.string.admin_server_tab, state.serverLicenses.size),
-                                        style = MaterialTheme.typography.labelMedium
-                                    )
-                                },
-                                icon = { Icon(Icons.Filled.Cloud, null, modifier = Modifier.size(15.dp)) }
-                            )
-                            Tab(
-                                selected = selectedTab == 3,
-                                onClick = {
-                                    selectedTab = 3
                                     onRefreshAudit()
                                 },
                                 text = { Text(stringResource(R.string.admin_security_tab), style = MaterialTheme.typography.labelMedium) },
@@ -296,14 +260,7 @@ fun AdminDashboardScreen(
                         state = state,
                         onInspectToken = onInspectToken
                     )
-                    2 -> ServerLicensesTab(
-                        state = state,
-                        onRefresh = onRefreshServerLicenses,
-                        onSetStatus = onSetServerLicenseStatus,
-                        onAttachBot = onAttachBotToLicense,
-                        onLoadMore = onLoadMoreServerLicenses
-                    )
-                    3 -> AdminSupportAndSecurityTab(
+                    2 -> AdminSupportAndSecurityTab(
                         state = state,
                         onSaveSupportConfig = onSaveSupportConfig,
                         onRefreshAudit = onRefreshAudit,
@@ -777,225 +734,6 @@ private fun InspectorTab(
                                 color = if (matched) EmeraldBright else CrimsonAlert
                             )
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ServerLicensesTab(
-    state: MainUiState,
-    onRefresh: () -> Unit,
-    onSetStatus: (String, String) -> Unit,
-    onAttachBot: (String, String) -> Unit,
-    onLoadMore: () -> Unit
-) {
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        contentPadding = PaddingValues(vertical = 8.dp)
-    ) {
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = stringResource(if (state.isServerConfigured) R.string.admin_cloud_licences else R.string.admin_no_server_needed),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (state.isServerConfigured) TextSecondary else EmeraldBright
-                )
-                OutlinedButton(
-                    onClick = onRefresh,
-                    enabled = state.isServerConfigured && !state.isLoadingServerLicenses,
-                    border = BorderStroke(1.dp, ObsidianBorder),
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                    modifier = Modifier.heightIn(min = 48.dp)
-                ) {
-                    if (state.isLoadingServerLicenses) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = EmeraldBright)
-                    } else {
-                        Icon(Icons.Filled.Refresh, null, tint = EmeraldBright, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(stringResource(R.string.action_refresh), color = EmeraldBright, style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-        }
-
-        if (state.serverLicenses.isEmpty()) {
-            item {
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, ObsidianBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = if (state.isServerConfigured) {
-                            stringResource(R.string.admin_cloud_empty)
-                        } else {
-                            stringResource(R.string.admin_cloud_empty_hint)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(10.dp)
-                    )
-                }
-            }
-        } else {
-            items(state.serverLicenses, key = { it.tokenHash }) { lic ->
-                var botEditing by remember { mutableStateOf(false) }
-                var botTokenInput by remember { mutableStateOf("") }
-                val isRevoked = lic.revokedRemotely
-                val expired = lic.expiresAtMs > 0L && System.currentTimeMillis() >= lic.expiresAtMs
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = ObsidianSurface),
-                    border = BorderStroke(1.dp, if (isRevoked) CrimsonAlert.copy(alpha = 0.7f) else ObsidianBorder),
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = lic.label.ifBlank { lic.tokenPreview },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            val (statusText, statusColor) = when {
-                                isRevoked -> stringResource(R.string.admin_state_revoked) to CrimsonAlert
-                                expired -> stringResource(R.string.admin_state_expired) to CrimsonAlert
-                                lic.boundDeviceId.isNotBlank() -> stringResource(R.string.admin_state_active) to EmeraldBright
-                                else -> stringResource(R.string.admin_state_ready) to AmberAccent
-                            }
-                            Text(statusText, style = MaterialTheme.typography.labelMedium, color = statusColor, fontWeight = FontWeight.Bold)
-                        }
-                        Text(stringResource(R.string.admin_token_preview, lic.tokenPreview), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        // Whether the one login has been used, and whether it was logged out after.
-                        Text(
-                            text = LicenseUseStatePolicy.label(lic.firstUsedAtMs, lic.loggedOutAtMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted
-                        )
-                        Text(
-                            text = stringResource(R.string.admin_device_line, lic.boundDeviceId.ifBlank { lic.targetDeviceId }),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextMuted
-                        )
-                        if (lic.expiresAtMs > 0L) {
-                            Text(
-                                stringResource(R.string.admin_expires_line, FormatUtils.formatDateTime(lic.expiresAtMs)),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextMuted
-                            )
-                        }
-                        HorizontalDivider(color = ObsidianBorder.copy(alpha = 0.45f))
-                        OutlinedButton(
-                            onClick = {
-                                val next = if (isRevoked) CloudLicenseModel.STATUS_ACTIVE else CloudLicenseModel.STATUS_REVOKED
-                                onSetStatus(lic.tokenHash, next)
-                            },
-                            border = BorderStroke(1.dp, if (isRevoked) EmeraldPrimary else CrimsonAlert),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isRevoked) Icons.Filled.CheckCircle else Icons.Filled.Block,
-                                contentDescription = null,
-                                tint = if (isRevoked) EmeraldBright else CrimsonAlert,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                text = stringResource(if (isRevoked) R.string.admin_reactivate else R.string.admin_revoke_remote),
-                                color = if (isRevoked) EmeraldBright else CrimsonAlert,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-
-                        // Attaching or replacing the bot on an existing licence: a shop that changes
-                        // phones or loses its bot does not need a brand new licence for it.
-                        OutlinedButton(
-                            onClick = { botEditing = !botEditing },
-                            border = BorderStroke(1.dp, EmeraldBright),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                        ) {
-                            Text(
-                                text = stringResource(if (botEditing) R.string.action_cancel else R.string.admin_link_bot),
-                                color = EmeraldBright,
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                        }
-                        if (botEditing) {
-                            OutlinedTextField(
-                                value = botTokenInput,
-                                onValueChange = { botTokenInput = it },
-                                label = { Text(stringResource(R.string.admin_bot_token_label)) },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = EmeraldBright,
-                                    unfocusedBorderColor = ObsidianBorder
-                                )
-                            )
-                            Button(
-                                onClick = {
-                                    onAttachBot(lic.tokenHash, botTokenInput.trim())
-                                    botTokenInput = ""
-                                    botEditing = false
-                                },
-                                enabled = botTokenInput.isNotBlank(),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = EmeraldPrimary,
-                                    contentColor = ObsidianBg
-                                ),
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                            ) {
-                                Text(stringResource(R.string.admin_save_bot), style = MaterialTheme.typography.labelMedium)
-                            }
-                            state.adminTelegramStatus?.let { message ->
-                                Text(message, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (state.serverLicensesHasMore) {
-                item {
-                    OutlinedButton(
-                        onClick = onLoadMore,
-                        enabled = !state.isLoadingMoreServerLicenses,
-                        border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.6f)),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                    ) {
-                        Text(
-                            stringResource(R.string.admin_load_more),
-                            color = EmeraldBright,
-                            style = MaterialTheme.typography.labelMedium
-                        )
                     }
                 }
             }

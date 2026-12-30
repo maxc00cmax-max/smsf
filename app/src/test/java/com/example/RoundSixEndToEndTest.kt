@@ -21,6 +21,7 @@ class RoundSixEndToEndTest {
         adminSessionActive: Boolean = false,
         adminSessionExpired: Boolean = false,
         offlineEdition: Boolean = false,
+        gatedBuild: Boolean = true,
         offlinePinVerified: Boolean = false,
         hasPin: Boolean = false,
         licenceActive: Boolean = false
@@ -29,6 +30,7 @@ class RoundSixEndToEndTest {
         adminSessionActive = adminSessionActive,
         adminSessionExpired = adminSessionExpired,
         offlineEdition = offlineEdition,
+        gatedBuild = gatedBuild,
         offlinePinVerified = offlinePinVerified,
         hasPin = hasPin,
         licenceActive = licenceActive
@@ -45,8 +47,8 @@ class RoundSixEndToEndTest {
                 AppScreen.ACTIVATION
             ),
             Row(
-                "an install that holds a live licence opens the dashboard",
-                state(licenceActive = true),
+                "an install that holds a live licence and verified PIN opens the dashboard",
+                state(licenceActive = true, hasPin = true, offlinePinVerified = true),
                 AppScreen.USER_DASHBOARD
             ),
             Row(
@@ -91,12 +93,12 @@ class RoundSixEndToEndTest {
             ),
             Row(
                 "a screen she opened for the token is never bounced by a background refresh",
-                state(currentScreen = AppScreen.OFFLINE_TOKEN_ENTRY, licenceActive = true),
+                state(currentScreen = AppScreen.OFFLINE_TOKEN_ENTRY, licenceActive = true, hasPin = true, offlinePinVerified = true),
                 AppScreen.OFFLINE_TOKEN_ENTRY
             ),
             Row(
                 "the admin door she opened stays put for the same reason",
-                state(currentScreen = AppScreen.ADMIN_LOGIN, licenceActive = true),
+                state(currentScreen = AppScreen.ADMIN_LOGIN, licenceActive = true, hasPin = true, offlinePinVerified = true),
                 AppScreen.ADMIN_LOGIN
             ),
             Row(
@@ -105,7 +107,9 @@ class RoundSixEndToEndTest {
                     currentScreen = AppScreen.ADMIN_DASHBOARD,
                     adminSessionActive = true,
                     adminSessionExpired = true,
-                    licenceActive = true
+                    licenceActive = true,
+                    hasPin = true,
+                    offlinePinVerified = true
                 ),
                 AppScreen.ADMIN_LOGIN
             ),
@@ -114,7 +118,9 @@ class RoundSixEndToEndTest {
                 state(
                     currentScreen = AppScreen.ADMIN_DASHBOARD,
                     adminSessionActive = true,
-                    licenceActive = true
+                    licenceActive = true,
+                    hasPin = true,
+                    offlinePinVerified = true
                 ),
                 AppScreen.ADMIN_DASHBOARD
             ),
@@ -123,7 +129,9 @@ class RoundSixEndToEndTest {
                 state(
                     currentScreen = AppScreen.USER_DASHBOARD,
                     adminSessionActive = true,
-                    licenceActive = true
+                    licenceActive = true,
+                    hasPin = true,
+                    offlinePinVerified = true
                 ),
                 AppScreen.USER_DASHBOARD
             ),
@@ -142,7 +150,9 @@ class RoundSixEndToEndTest {
                     currentScreen = AppScreen.ADMIN_DASHBOARD,
                     adminSessionActive = false,
                     adminSessionExpired = true,
-                    licenceActive = true
+                    licenceActive = true,
+                    hasPin = true,
+                    offlinePinVerified = true
                 ),
                 AppScreen.USER_DASHBOARD
             )
@@ -189,14 +199,30 @@ class RoundSixEndToEndTest {
     }
 
     @Test
-    fun `a licensed install never sees the PIN`() {
+    fun `a licensed install on the server build activates before setting a PIN`() {
         assertEquals(
             AppScreen.ACTIVATION,
-            LaunchDestination.nextScreen(state(licenceActive = false))
+            LaunchDestination.nextScreen(state(gatedBuild = true, licenceActive = false))
         )
         assertEquals(
             AppScreen.USER_DASHBOARD,
-            LaunchDestination.nextScreen(state(licenceActive = true))
+            LaunchDestination.nextScreen(state(gatedBuild = true, licenceActive = true, hasPin = true, offlinePinVerified = true))
+        )
+    }
+
+    @Test
+    fun `a standalone offline install never opens without its in-app PIN`() {
+        assertEquals(
+            AppScreen.PIN_SETUP,
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true))
+        )
+        assertEquals(
+            AppScreen.PIN_ENTRY,
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true, hasPin = true))
+        )
+        assertEquals(
+            AppScreen.USER_DASHBOARD,
+            LaunchDestination.nextScreen(state(gatedBuild = false, licenceActive = true, hasPin = true, offlinePinVerified = true))
         )
     }
 }

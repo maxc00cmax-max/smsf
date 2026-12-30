@@ -133,7 +133,7 @@ class NotificationRelayService : NotificationListenerService() {
             ?.ifEmpty { publicExtras?.let { NotificationMessageExtractor.extractMessagingStyleLines(it) }.orEmpty() }
             .orEmpty()
         val fallbackBody = if (messagingLines.isEmpty()) {
-            NotificationMessageExtractor.extractBodyDeep(notification)
+            NotificationMessageExtractor.extractBodyDeep(notification, applicationContext, pkg)
         } else ""
         val eventKey = item.key ?: "$pkg:${item.id}:${item.tag.orEmpty()}"
         val whenMs = notification.`when`
@@ -600,7 +600,13 @@ class NotificationRelayService : NotificationListenerService() {
                         identities = identities,
                         destinationIds = destinationIds
                     )
-                ) { identity, destinationId -> dao.countRecentWithHash(identity, destinationId, Long.MIN_VALUE) > 0 }
+                ) { identity, destinationId ->
+                    dao.countRecentWithHash(
+                        identity,
+                        destinationId,
+                        now - com.example.data.DispatchIdentity.WINDOW_MS
+                    ) > 0
+                }
                 if (mirrored.isNotEmpty()) return mirrored
             }
             return emptySet()

@@ -27,7 +27,10 @@ object NotificationCaptureLog {
     @Volatile
     private var warmed = false
     private val warmLock = Any()
-    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val generation = java.util.concurrent.atomic.AtomicLong(0L)
+    private val persistExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "hisn-capture-log").apply { isDaemon = true }
+    }
 
     /** Loads what was persisted, once. Safe to call from any thread, on any screen. */
     fun warm(context: Context) {
@@ -42,13 +45,17 @@ object NotificationCaptureLog {
 
     fun record(context: Context, decision: CaptureDecision) {
         warm(context)
-        val updated = synchronized(warmLock) {
+        val updated: List<CaptureDecision>
+        val gen: Long
+        synchronized(warmLock) {
             val next = prepend(_entries.value, decision)
             _entries.value = next
-            next
+            updated = next
+            gen = generation.get()
         }
         val appCtx = context.applicationContext
         persistExecutor.execute {
+            if (generation.get() != gen) return@execute
             runCatching {
                 prefs(appCtx).edit().putString(KEY_ENTRIES, encode(updated)).apply()
             }
@@ -57,6 +64,7 @@ object NotificationCaptureLog {
 
     fun clear(context: Context) {
         synchronized(warmLock) {
+            generation.incrementAndGet()
             _entries.value = emptyList()
         }
         val appCtx = context.applicationContext

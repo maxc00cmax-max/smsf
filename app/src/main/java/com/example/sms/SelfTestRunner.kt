@@ -286,7 +286,7 @@ class SelfTestRunner(private val context: Context) {
             manager?.createNotificationChannel(
                 NotificationChannel(
                     PROBE_CHANNEL_ID,
-                    "اختبار حصن",
+                    "اختبار game",
                     NotificationManager.IMPORTANCE_MIN
                 ).apply { setShowBadge(false) }
             )
@@ -299,7 +299,7 @@ class SelfTestRunner(private val context: Context) {
         }
         val notification = builder
             .setSmallIcon(com.example.R.drawable.ic_notification_shield)
-            .setContentTitle("اختبار حصن الرسائل")
+            .setContentTitle("اختبار game")
             .setContentText(token)
             .setAutoCancel(true)
             .build()
@@ -311,7 +311,7 @@ class SelfTestRunner(private val context: Context) {
     }
 
     private suspend fun runDeliveryProbe(targets: List<DispatchDestination>): Pair<Boolean, String> {
-        val text = "🔧 اختبار حصن الرسائل — إن وصلتك هذه الرسالة فالإرسال يعمل.\n" +
+        val text = "🔧 اختبار game — إن وصلتك هذه الرسالة فالإرسال يعمل.\n" +
             "لو لم تصلك، فالمشكلة في هذا البوت تحديداً."
         val failures = ArrayList<String>(targets.size)
         var deliveredTo: String? = null

@@ -9,11 +9,17 @@ sealed interface ClockStatus {
 
 class ClockGuard(private val vault: VaultStore) {
 
+    private val lock = Any()
+    private var lastPersistedWallMs = Long.MIN_VALUE
+    private var lastPersistedElapsedMs = Long.MIN_VALUE
+    private var lastPersistedBootCount = Int.MIN_VALUE
+    private var hasPersistedCheckpoint = false
+
     fun checkAndAdvanceClock(
         nowWallMs: Long = System.currentTimeMillis(),
         elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
         bootCount: Int = -1
-    ): ClockStatus {
+    ): ClockStatus = synchronized(lock) {
         val alreadyTampered = vault.getBoolean(KEY_TAMPERED, false)
         val maxSeenWallMs = vault.getLong(KEY_MAX_WALL_MS, 0L)
         val lastWallMs = vault.getLong(KEY_LAST_WALL_MS, 0L)
@@ -24,6 +30,7 @@ class ClockGuard(private val vault: VaultStore) {
         if (maxSeenWallMs > 0L && nowWallMs + BACKWARD_TOLERANCE_MS < maxSeenWallMs) {
             vault.putBoolean(KEY_TAMPERED, true)
             vault.flushWrites()
+            hasPersistedCheckpoint = false
             return ClockStatus.Tampered
         }
 
@@ -35,6 +42,7 @@ class ClockGuard(private val vault: VaultStore) {
             if (nowWallMs < minExpectedWall) {
                 vault.putBoolean(KEY_TAMPERED, true)
                 vault.flushWrites()
+                hasPersistedCheckpoint = false
                 return ClockStatus.Tampered
             }
         }
@@ -44,13 +52,32 @@ class ClockGuard(private val vault: VaultStore) {
             return ClockStatus.Tampered
         }
 
-        vault.putBoolean(KEY_TAMPERED, false)
-        val newMaxWall = maxOf(maxSeenWallMs, nowWallMs)
-        vault.putLong(KEY_MAX_WALL_MS, newMaxWall)
-        vault.putLong(KEY_LAST_WALL_MS, nowWallMs)
-        vault.putLong(KEY_LAST_ELAPSED_MS, elapsedRealtimeMs)
-        if (bootCount >= 0) vault.putInt(KEY_LAST_BOOT_COUNT, bootCount)
-        return ClockStatus.Valid(nowWallMs)
+        val wallDelta = kotlin.math.abs(nowWallMs - lastPersistedWallMs)
+        val elapsedDelta = kotlin.math.abs(elapsedRealtimeMs - lastPersistedElapsedMs)
+        val bootChanged = bootCount >= 0 && bootCount != lastPersistedBootCount
+        val needsPersist = !hasPersistedCheckpoint ||
+            alreadyTampered ||
+            wallDelta >= ANCHOR_PERSIST_INTERVAL_MS ||
+            elapsedDelta >= ANCHOR_PERSIST_INTERVAL_MS ||
+            bootChanged
+
+        if (needsPersist) {
+            if (alreadyTampered || !hasPersistedCheckpoint) {
+                vault.putBoolean(KEY_TAMPERED, false)
+            }
+            val newMaxWall = maxOf(maxSeenWallMs, nowWallMs)
+            if (newMaxWall != maxSeenWallMs) {
+                vault.putLong(KEY_MAX_WALL_MS, newMaxWall)
+            }
+            vault.putLong(KEY_LAST_WALL_MS, nowWallMs)
+            vault.putLong(KEY_LAST_ELAPSED_MS, elapsedRealtimeMs)
+            if (bootCount >= 0) vault.putInt(KEY_LAST_BOOT_COUNT, bootCount)
+            lastPersistedWallMs = nowWallMs
+            lastPersistedElapsedMs = elapsedRealtimeMs
+            lastPersistedBootCount = bootCount
+            hasPersistedCheckpoint = true
+        }
+        ClockStatus.Valid(nowWallMs)
     }
 
     fun resetAnchorOnFreshActivation(
@@ -72,16 +99,20 @@ class ClockGuard(private val vault: VaultStore) {
         nowWallMs: Long = System.currentTimeMillis(),
         elapsedRealtimeMs: Long = SystemClock.elapsedRealtime(),
         bootCount: Int = -1
-    ) {
+    ) = synchronized(lock) {
         vault.putBoolean(KEY_TAMPERED, false)
         vault.putLong(KEY_MAX_WALL_MS, nowWallMs)
         vault.putLong(KEY_LAST_WALL_MS, nowWallMs)
         vault.putLong(KEY_LAST_ELAPSED_MS, elapsedRealtimeMs)
         if (bootCount >= 0) vault.putInt(KEY_LAST_BOOT_COUNT, bootCount)
         vault.flushWrites()
+        lastPersistedWallMs = nowWallMs
+        lastPersistedElapsedMs = elapsedRealtimeMs
+        lastPersistedBootCount = bootCount
+        hasPersistedCheckpoint = true
     }
 
-    fun isTampered(): Boolean = vault.getBoolean(KEY_TAMPERED, false)
+    fun isTampered(): Boolean = synchronized(lock) { vault.getBoolean(KEY_TAMPERED, false) }
 
     companion object {
         private const val KEY_MAX_WALL_MS = "cg_max_wall_ms"
@@ -92,5 +123,6 @@ class ClockGuard(private val vault: VaultStore) {
 
         private const val BACKWARD_TOLERANCE_MS = 120_000L // 2 minutes
         private const val SESSION_DRIFT_TOLERANCE_MS = 180_000L // 3 minutes
+        private const val ANCHOR_PERSIST_INTERVAL_MS = 15_000L
     }
 }

@@ -15,6 +15,7 @@ import com.example.data.channel.SmsChannel
 import com.example.data.channel.TelegramChannel
 import com.example.security.HeartbeatDecision
 import com.example.security.LicenseHeartbeatPolicy
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -77,7 +78,9 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock 0
             }
 
-            val smsBlocked = !PermissionsHelper.getSnapshot(context).sendSms && config.channelSelection.usesSms
+            if (!mayDrain(config)) return@withLock 0
+
+            val smsBlocked = !PermissionsHelper.getSnapshot(context).sendSms
             var processed = 0
             var attemptedThisPass = 0
             val blockedChannels = mutableSetOf<String>()
@@ -116,7 +119,23 @@ class SmsDispatcher(private val context: Context) {
                     val queueKey = item.destinationId.ifBlank { item.channel }
                     if (queueKey in blockedChannels) continue
                     attemptedThisPass++
-                    val outcome = dispatchOne(item, securityRepo.getForwardingConfig())
+                    val outcome = try {
+                        dispatchOne(item, config)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        val reason = t.message?.trim().orEmpty().ifBlank { t.javaClass.simpleName }
+                        DiagnosticsReporter.report("drain_dispatch_one", t)
+                        val gaveUp = if (item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST) {
+                            dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
+                            true
+                        } else {
+                            scheduleRetryOrFail(dispatchDao, item, reason)
+                        }
+                        EvidenceLedger.onSendFailure(context, "dispatch_exception", reason)
+                        if (gaveUp) reportFailure(item, -9, reason, item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST)
+                        if (gaveUp) AttemptOutcome.FAILED else AttemptOutcome.RETRY_LATER
+                    }
                     if (outcome == AttemptOutcome.SENT) {
                         processed++
                         madeProgress = true
@@ -132,6 +151,7 @@ class SmsDispatcher(private val context: Context) {
                 // must never be held for ever by a single trigger, and the next one continues.
                 if (!DrainPass.shouldContinue(processed, System.currentTimeMillis() - passStartedAtMs)) break
             }
+            EvidenceLedger.onDrain(context, progressed = processed > 0, nowMs = System.currentTimeMillis())
             processed
         }
     }
@@ -176,6 +196,7 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock false
             }
             val config = securityRepo.getForwardingConfig()
+            if (!isSimTest && !config.isForwardingEnabled) return@withLock false
 
             // A Telegram destination needs no SMS permission, so the gate is per row, not per app.
             val needsSmsPermission = entity.channel == DispatchChannelNames.SMS
@@ -193,7 +214,23 @@ class SmsDispatcher(private val context: Context) {
                 return@withLock false
             }
 
-            dispatchOne(entity, config) == AttemptOutcome.SENT
+            try {
+                dispatchOne(entity, config) == AttemptOutcome.SENT
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val reason = t.message?.trim().orEmpty().ifBlank { t.javaClass.simpleName }
+                DiagnosticsReporter.report("single_dispatch_one", t)
+                val gaveUp = if (isSimTest) {
+                    dispatchDao.updateStatus(entity.id, DispatchStatus.FAILED, reason, System.currentTimeMillis())
+                    true
+                } else {
+                    scheduleRetryOrFail(dispatchDao, entity, reason)
+                }
+                EvidenceLedger.onSendFailure(context, "dispatch_exception", reason)
+                if (gaveUp) reportFailure(entity, -9, reason, isSimTest)
+                false
+            }
         }
     }
 
@@ -217,8 +254,20 @@ class SmsDispatcher(private val context: Context) {
         item: SmsDispatchEntity,
         config: ForwardingConfig
     ): AttemptOutcome {
-        dispatchDao.updateStatus(item.id, DispatchStatus.SENDING, null, System.currentTimeMillis())
+        val claimNow = System.currentTimeMillis()
+        if (dispatchDao.claimForSend(item.id, claimNow) == 0) return AttemptOutcome.CLAIMED_ELSEWHERE
         val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
+        if (!isSimTest && dispatchDao.countDeliveredSameBody(
+                destinationId = item.destinationId,
+                body = item.messageBody,
+                id = item.id,
+                sinceMs = claimNow - com.example.data.DispatchIdentity.WINDOW_MS
+            ) > 0
+        ) {
+            dispatchDao.updateStatus(item.id, DispatchStatus.SUPPRESSED, "تم منع إرسال مكرر لنفس النص", claimNow)
+            return AttemptOutcome.SUPPRESSED
+        }
+        EvidenceLedger.onSendAttempt(context, claimNow)
         // The forwarded line keeps the number exactly as it arrived: 🟡/🔴 #id | type | source.
         // No contact-name lookup, so no READ_CONTACTS permission and no rename she did not ask for.
         val dispatchItem = item
@@ -259,11 +308,18 @@ class SmsDispatcher(private val context: Context) {
                         "نجح الإرسال عبر تليجرام وعادت الحالة الطبيعية."
                     )
                 }
+                EvidenceLedger.onSendSuccess(
+                    context = context,
+                    channel = item.channel,
+                    target = if (item.channel == DispatchChannelNames.TELEGRAM) item.destinationLabel else item.targetPhone,
+                    nowMs = now
+                )
                 AttemptOutcome.SENT
             }
 
             is ChannelSendResult.Retry -> {
                 val reason = reasonArabic(item.channel, result.reason)
+                EvidenceLedger.onSendFailure(context, result.reason, reason, now)
                 // One alert per message, at the moment it becomes terminal. A retry that is going
                 // to be attempted again in thirty seconds is not news the shop can act on, and a
                 // shop with a dead SIM was getting an urgent alert every few minutes.
@@ -279,6 +335,7 @@ class SmsDispatcher(private val context: Context) {
 
             is ChannelSendResult.Deferred -> {
                 val reason = reasonArabic(item.channel, result.reason)
+                EvidenceLedger.onSendFailure(context, result.reason, reason, now)
                 val gaveUp = deferOrFail(item, reason, result.delayMs, now)
                 if (gaveUp) {
                     reportFailure(item, -4, reason, isSimTest)
@@ -288,6 +345,7 @@ class SmsDispatcher(private val context: Context) {
 
             is ChannelSendResult.Unconfirmed -> {
                 val reason = reasonArabic(item.channel, result.reason)
+                EvidenceLedger.onSendFailure(context, result.reason, reason, now)
                 dispatchDao.updateStatus(item.id, DispatchStatus.SENT_UNCONFIRMED, reason, now)
                 if (item.channel == DispatchChannelNames.TELEGRAM) {
                     reportFailure(item, -6, reason, isSimTest)
@@ -297,6 +355,7 @@ class SmsDispatcher(private val context: Context) {
 
             is ChannelSendResult.Rejected -> {
                 val reason = reasonArabic(item.channel, result.reason)
+                EvidenceLedger.onSendFailure(context, result.reason, reason, now)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
                 reportFailure(item, -3, reason, isSimTest)
                 AttemptOutcome.FAILED
@@ -304,6 +363,7 @@ class SmsDispatcher(private val context: Context) {
 
             is ChannelSendResult.CredentialInvalid -> {
                 val reason = reasonArabic(item.channel, result.reason)
+                EvidenceLedger.onSendFailure(context, result.reason, reason, now)
                 dispatchDao.updateStatus(item.id, DispatchStatus.FAILED, reason, now)
                 reportFailure(item, -5, reason, isSimTest)
                 AttemptOutcome.FAILED
