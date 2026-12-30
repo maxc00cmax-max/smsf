@@ -28,6 +28,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -69,6 +73,7 @@ fun ReadinessDiagnosticCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    var fixDialogIssue by remember { mutableStateOf<com.example.sms.ReadinessIssue?>(null) }
     val container = when {
         report.hasCriticalBlocker -> CrimsonContainer
         report.issues.isNotEmpty() -> AmberContainer
@@ -191,9 +196,50 @@ fun ReadinessDiagnosticCard(
                                 color = TextSecondary
                             )
                         }
-                        TextButton(
-                            onClick = {
-                                when (issue.fixTarget) {
+                        if (issue.fixTarget != ReadinessFixTarget.NONE) {
+                            TextButton(
+                                onClick = { fixDialogIssue = issue },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("readiness_fix_${issue.id}")
+                            ) {
+                                Text(
+                                    text = issue.fixLabelArabic,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (issue.severity == ReadinessSeverity.CRITICAL) CrimsonAlert else AmberAccent,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        } else {
+                            // No one-tap repair for this line: it says so instead of offering a button
+                            // that would jump somewhere unrelated.
+                            Text(
+                                text = StatusFixPolicy.NO_ACTION_SUFFIX,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                modifier = Modifier.testTag("readiness_nofix_${issue.id}")
+                            )
+                        }
+                    }
+                }
+            }
+            if (report.issues.size > 5) {
+                Text(
+                    text = "توجد ${report.issues.size - 5} ملاحظة إضافية — أصلح العناصر بالأعلى أولاً ثم اضغط فحص وإصلاح.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary
+                )
+            }
+        }
+    }
+
+    // The tap explains first, then jumps: what is in the way, why the message did not go out
+    // because of it, and the one step that clears it.
+    fixDialogIssue?.let { issue ->
+        StatusFixDialog(
+            fix = StatusFixPolicy.forIssue(issue),
+            onAction = {
+                when (issue.fixTarget) {
                                     ReadinessFixTarget.ENABLE_FORWARDING -> onToggleForwarding(true)
                                     ReadinessFixTarget.SMS_SOURCE_PAGE -> onOpenPage(SettingsSubPage.SMS_SOURCE)
                                     ReadinessFixTarget.NOTIFICATION_TARGET_PAGE -> onOpenPage(SettingsSubPage.NOTIFICATION_TARGET)
@@ -246,29 +292,9 @@ fun ReadinessDiagnosticCard(
                                     ReadinessFixTarget.RETRY_DROPPED -> onRequeueNotDelivered()
                                     ReadinessFixTarget.RUN_SELF_TEST -> onRunSelfTest()
                                     ReadinessFixTarget.NONE -> onRefreshPermissions()
-                                }
-                            },
-                            modifier = Modifier
-                                .heightIn(min = 48.dp)
-                                .testTag("readiness_fix_${issue.id}")
-                        ) {
-                            Text(
-                                text = issue.fixLabelArabic,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (issue.severity == ReadinessSeverity.CRITICAL) CrimsonAlert else AmberAccent,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
                 }
-            }
-            if (report.issues.size > 5) {
-                Text(
-                    text = "توجد ${report.issues.size - 5} ملاحظة إضافية — أصلح العناصر بالأعلى أولاً ثم اضغط فحص وإصلاح.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = TextSecondary
-                )
-            }
-        }
+            },
+            onDismiss = { fixDialogIssue = null }
+        )
     }
 }

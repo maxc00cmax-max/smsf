@@ -15,7 +15,12 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -87,6 +92,10 @@ private fun CapabilityRow(
     onToggle: (Boolean) -> Unit,
     onFix: (() -> Unit)? = null
 ) {
+    var showFix by remember { mutableStateOf(false) }
+    val label = arabicLabel(state.capability)
+    val status = statusText(state)
+    val fix = StatusFixPolicy.forCapability(label, status, state.display)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -94,14 +103,20 @@ private fun CapabilityRow(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp)
+                .clickable(enabled = fix.clickable) { showFix = true }
+                .testTag("capability_status_${state.capability.name}")
+        ) {
             Text(
-                text = arabicLabel(state.capability),
+                text = label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextPrimary
             )
             Text(
-                text = statusText(state),
+                text = status,
                 style = MaterialTheme.typography.labelSmall,
                 color = statusColor(state),
                 maxLines = 3
@@ -126,6 +141,14 @@ private fun CapabilityRow(
             onCheckedChange = onToggle,
             colors = SwitchDefaults.colors(checkedTrackColor = EmeraldBright),
             modifier = Modifier.testTag("capability_switch_${state.capability.name}")
+        )
+    }
+
+    if (showFix) {
+        StatusFixDialog(
+            fix = fix,
+            onAction = { onFix?.invoke() },
+            onDismiss = { showFix = false }
         )
     }
 }
@@ -165,4 +188,5 @@ private fun statusColor(state: CapabilityState) = when (state.display) {
     CapabilityDisplay.OFF -> TextMuted
     CapabilityDisplay.PROVEN -> EmeraldBright
     CapabilityDisplay.BLOCKED, CapabilityDisplay.UNPROVEN -> AmberAccent
+
 }

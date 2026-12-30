@@ -24,7 +24,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,6 +76,10 @@ fun EvidenceStatusCard(
         else -> ProofState.UNKNOWN
     }
     val accent = colorFor(overall)
+    // "No proof yet" is not a failure and has no system screen behind it, so the tap explains what
+    // the card is missing and runs the one thing that produces proof.
+    var showFix by remember { mutableStateOf(false) }
+    val fix = StatusFixPolicy.forEvidence(overall, capture, delivery)
     // A VPN is part of the path, so it is part of the picture: a slow send with the tunnel up reads
     // differently from a slow send without it.
     val vpnContext = LocalContext.current
@@ -97,7 +106,10 @@ fun EvidenceStatusCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(enabled = fix.clickable) { showFix = true }
+                        .testTag("evidence_status_title"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -174,6 +186,14 @@ fun EvidenceStatusCard(
                 }
             }
         }
+    }
+
+    if (showFix) {
+        StatusFixDialog(
+            fix = fix,
+            onAction = onRunSelfTest,
+            onDismiss = { showFix = false }
+        )
     }
 }
 
