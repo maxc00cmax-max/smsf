@@ -1834,10 +1834,18 @@ internal fun CompactNotificationRuleCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${entry.appLabel} · ${entry.reasonArabic()}",
+                            text = buildString {
+                                append(entry.appLabel)
+                                append(" · ")
+                                append(entry.reasonArabic())
+                                if (entry.detail.isNotBlank()) {
+                                    append("\n")
+                                    append(entry.detail)
+                                }
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = if (entry.forwarded) EmeraldBright else TextSecondary,
-                            maxLines = 2,
+                            maxLines = 4,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )

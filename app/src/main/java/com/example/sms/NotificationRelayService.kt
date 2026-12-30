@@ -525,11 +525,17 @@ class NotificationRelayService : NotificationListenerService() {
                     BotRoutingPolicy.allowsNotification(destination, config, pkg, title, body)
                 }
                 if (matchingTargets.isEmpty()) {
-                    // The only real refusal: the shop's own filter. Its text is logged so the row is
-                    // not a mystery, and nothing is deleted.
+                    // The only real refusal: the shop's own filter. The line names the destination
+                    // that refused and what its filter actually allows, so there is something to go
+                    // and fix. Its text is logged and nothing is deleted.
+                    val refusals = targets.joinToString(" | ") { destination ->
+                        val why = BotRoutingPolicy.refusalReason(destination, config, pkg, title, body)
+                            ?: "مسموح"
+                        "${destination.displayLabel()}: $why"
+                    }
                     recordDecisionFor(
                         appContext, postTimeMs, pkg, title,
-                        CaptureOutcome.NOT_MATCHED, config.notificationFormatMode.name, combined
+                        CaptureOutcome.NOT_MATCHED, refusals, combined
                     )
                     return emptyList()
                 }

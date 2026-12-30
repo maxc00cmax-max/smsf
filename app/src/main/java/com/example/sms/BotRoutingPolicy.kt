@@ -59,8 +59,22 @@ object BotRoutingPolicy {
         packageName: String,
         title: String,
         body: String
-    ): Boolean {
-        if (!destination.acceptNotifications) return false
+    ): Boolean = refusalReason(destination, config, packageName, title, body) == null
+
+    /**
+     * Why this destination refused the notification, in words the log can show, or null when it
+     * did not refuse. One function, so the reason a row is logged with is the reason the routing
+     * actually applied. An empty per-destination filter is not "no apps": it means "inherit the
+     * global selection".
+     */
+    fun refusalReason(
+        destination: DispatchDestination,
+        config: ForwardingConfig,
+        packageName: String,
+        title: String,
+        body: String
+    ): String? {
+        if (!destination.acceptNotifications) return "الوجهة مقفول عليها استقبال إشعارات التطبيقات"
 
         val hasCustomPkgs = destination.notificationPackageFilter.isNotEmpty()
         val hasCustomPattern = destination.notificationPatternFilter.isNotBlank()
@@ -84,11 +98,16 @@ object BotRoutingPolicy {
         }
 
         if (hasCustomPkgs) {
-            if (packageName !in destination.notificationPackageFilter) return false
+            if (packageName !in destination.notificationPackageFilter) {
+                val allowed = destination.notificationPackageFilter.sorted().joinToString(", ")
+                return "فلتر التطبيقات بتاعها بيسمح بـ: $allowed — والتطبيق ده مش فيه"
+            }
             return if (hasCustomPattern) {
-                resolveCustomPattern(destination.notificationPackageFilter)
+                if (resolveCustomPattern(destination.notificationPackageFilter)) null
+                else "فلتر النص «${destination.notificationPatternFilter.trim()}» مش مطابق"
             } else {
-                NotificationMatcher.extractNotificationText(title, body).isNotBlank()
+                if (NotificationMatcher.extractNotificationText(title, body).isNotBlank()) null
+                else "الإشعار بلا نص"
             }
         }
 
@@ -98,20 +117,62 @@ object BotRoutingPolicy {
                 config.notificationPackages,
                 packageName
             )
-            if (!allowedByGlobalScope) return false
-            return resolveCustomPattern(setOf(packageName))
+            if (!allowedByGlobalScope) return globalScopeRefusal(config)
+            return if (resolveCustomPattern(setOf(packageName))) null
+            else "فلتر النص «${destination.notificationPatternFilter.trim()}» مش مطابق"
         }
 
-        return NotificationMatcher.matches(
-            selectedPackages = config.notificationPackages,
-            mode = config.notificationFormatMode,
-            pattern = config.notificationPattern,
-            packageName = packageName,
-            title = title,
-            body = body,
-            captureAll = config.notificationCaptureAll
-        )
+        return if (NotificationMatcher.matches(
+                selectedPackages = config.notificationPackages,
+                mode = config.notificationFormatMode,
+                pattern = config.notificationPattern,
+                packageName = packageName,
+                title = title,
+                body = body,
+                captureAll = config.notificationCaptureAll
+            )
+        ) {
+            null
+        } else {
+            globalRefusal(config, packageName, title, body)
+        }
     }
+
+    /** The global rule's own words, so a refusal never points at a destination that has no filter. */
+    private fun globalRefusal(
+        config: ForwardingConfig,
+        packageName: String,
+        title: String,
+        body: String
+    ): String {
+        if (!NotificationCaptureRule.allowsPackage(
+                config.notificationCaptureAll,
+                config.notificationPackages,
+                packageName
+            )
+        ) {
+            return globalScopeRefusal(config)
+        }
+        return when (config.notificationFormatMode) {
+            NotificationFormatMode.ALL_FROM_APP -> "الإعداد العام يسمح بكل التطبيقات — الرفض مش من الإعداد العام"
+            NotificationFormatMode.CONTAINS_KEYWORD ->
+                if (config.notificationPattern.isBlank()) {
+                    "المود «كلمة» والكلمة فاضية — ده بيرفض كل حاجة. اختاري «الكل» أو اكتبي كلمة"
+                } else {
+                    "كلمة الفلتر العامة «${config.notificationPattern.trim()}» مش موجودة في الإشعار"
+                }
+            NotificationFormatMode.REGEX_PATTERN ->
+                "صيغة الـRegex العامة «${config.notificationPattern.trim()}» مش مطابقة أو غير صالحة"
+        }
+    }
+
+    private fun globalScopeRefusal(config: ForwardingConfig): String =
+        if (config.notificationCaptureAll) {
+            "الإعداد العام مش مطابق"
+        } else {
+            val allowed = config.notificationPackages.sorted().joinToString(", ").ifBlank { "مفيش تطبيقات مختارة" }
+            "«كل التطبيقات» مقفول في الإعداد العام، والمختار: $allowed"
+        }
 
     /**
      * Returns every package that the fast notification listener snapshot must let through:
