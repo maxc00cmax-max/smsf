@@ -106,9 +106,11 @@ private fun CapabilityRow(
         Column(
             modifier = Modifier
                 .weight(1f)
+                .heightIn(min = 48.dp)
                 .padding(end = 8.dp)
                 .clickable(enabled = fix.clickable) { showFix = true }
-                .testTag("capability_status_${state.capability.name}")
+                .testTag("capability_status_${state.capability.name}"),
+            verticalArrangement = Arrangement.Center
         ) {
             Text(
                 text = label,

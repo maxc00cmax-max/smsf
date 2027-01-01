@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -50,10 +51,12 @@ import com.example.data.DispatchStatusLabel
 import com.example.data.MissedInboundEntity
 import com.example.data.MissedReason
 import com.example.data.SmsDispatchEntity
+import com.example.sms.HeldCapturePresenter
 import com.example.sms.OperationalEventLog
 import com.example.sms.SmsFailureNotifier
 import com.example.ui.FormatUtils
 import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.AmberContainer
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.EmeraldBright
@@ -79,23 +82,25 @@ fun LazyListScope.userLogsSection(
     onRetryDispatch: (Long) -> Unit,
     onClearHistory: () -> Unit
 ) {
+    val isWaitingRow: (SmsDispatchEntity) -> Boolean = { row ->
+        row.status == DispatchStatus.PENDING ||
+            row.status == DispatchStatus.SENDING ||
+            row.status == DispatchStatus.RETRY_SCHEDULED ||
+            row.status == DispatchStatus.DEFERRED ||
+            HeldCapturePresenter.isHeldCapture(row.status, row.errorReason)
+    }
     val filtered = when (filterIdx) {
         1 -> dispatches.filter { it.status == DispatchStatus.SENT || it.status == DispatchStatus.DELIVERED }
-        2 -> dispatches.filter { it.status == DispatchStatus.FAILED }
-        3 -> dispatches.filter {
-            it.status == DispatchStatus.PENDING ||
-                it.status == DispatchStatus.SENDING ||
-                it.status == DispatchStatus.RETRY_SCHEDULED ||
-                it.status == DispatchStatus.DEFERRED
+        2 -> dispatches.filter {
+            it.status == DispatchStatus.FAILED && !HeldCapturePresenter.isHeldCapture(it.status, it.errorReason)
         }
+        3 -> dispatches.filter(isWaitingRow)
         else -> dispatches
     }
     val visibleItems = if (showAllLogs) filtered else filtered.take(10)
-    val pendingCount = dispatches.count {
-        it.status == DispatchStatus.PENDING ||
-            it.status == DispatchStatus.SENDING ||
-            it.status == DispatchStatus.RETRY_SCHEDULED ||
-            it.status == DispatchStatus.DEFERRED
+    val pendingCount = dispatches.count(isWaitingRow)
+    val realFailedCount = dispatches.count {
+        it.status == DispatchStatus.FAILED && !HeldCapturePresenter.isHeldCapture(it.status, it.errorReason)
     }
 
     item(key = "logs_maintenance_and_events") {
@@ -127,8 +132,15 @@ fun LazyListScope.userLogsSection(
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     LogFilterChip(stringResource(R.string.logs_filter_all), filterIdx == 0) { onFilterChange(0) }
                     LogFilterChip(stringResource(R.string.logs_filter_success), filterIdx == 1) { onFilterChange(1) }
-                    LogFilterChip(stringResource(R.string.logs_filter_failed), filterIdx == 2, isAlert = true) { onFilterChange(2) }
-                    LogFilterChip("معلّق ($pendingCount)", filterIdx == 3) { onFilterChange(3) }
+                    LogFilterChip(
+                        label = "${stringResource(R.string.logs_filter_failed)} ($realFailedCount)",
+                        selected = filterIdx == 2,
+                        isAlert = true
+                    ) { onFilterChange(2) }
+                    LogFilterChip(
+                        label = "معلّق / محتجز ($pendingCount)",
+                        selected = filterIdx == 3
+                    ) { onFilterChange(3) }
                 }
 
                 if (visibleItems.isEmpty()) {
@@ -191,38 +203,52 @@ private fun CompactDispatchCard(
     onRetry: () -> Unit
 ) {
     val isSimTest = item.matchedSection == SmsFailureNotifier.SECTION_SIM_TEST
-    val statusLabel = DispatchStatusLabel.arabic(item.status, item.retryCount)
-    val statusColor = when (item.status) {
-        DispatchStatus.DELIVERED -> EmeraldBright
-        DispatchStatus.SENT -> EmeraldPrimary
-        DispatchStatus.PENDING,
-        DispatchStatus.SENDING,
-        DispatchStatus.RETRY_SCHEDULED,
-        DispatchStatus.DEFERRED -> AmberAccent
-        DispatchStatus.SENT_UNCONFIRMED -> AmberAccent
-        DispatchStatus.FAILED -> CrimsonAlert
+    val isHeld = HeldCapturePresenter.isHeldCapture(item.status, item.errorReason)
+    val statusLabel = if (isHeld) "محتجز" else DispatchStatusLabel.arabic(item.status, item.retryCount)
+    val statusColor = when {
+        isHeld -> AmberAccent
+        item.status == DispatchStatus.DELIVERED -> EmeraldBright
+        item.status == DispatchStatus.SENT -> EmeraldPrimary
+        item.status == DispatchStatus.PENDING ||
+            item.status == DispatchStatus.SENDING ||
+            item.status == DispatchStatus.RETRY_SCHEDULED ||
+            item.status == DispatchStatus.DEFERRED -> AmberAccent
+        item.status == DispatchStatus.SENT_UNCONFIRMED -> AmberAccent
         else -> CrimsonAlert
+    }
+    val borderColor = when {
+        isHeld -> AmberAccent.copy(alpha = 0.55f)
+        item.status == DispatchStatus.FAILED -> CrimsonAlert.copy(alpha = 0.6f)
+        else -> ObsidianBorder
+    }
+    val cardColor = if (isHeld) AmberContainer.copy(alpha = 0.45f) else ObsidianSurface
+    val displayReason = HeldCapturePresenter.arabicReason(item.errorReason)
+    val targetText = if (isSimTest) {
+        stringResource(R.string.logs_test_target, item.targetPhone)
+    } else {
+        val dest = item.destinationLabel.ifBlank { item.targetPhone }.ifBlank {
+            if (isHeld) "بانتظار وجهة" else "بدون وجهة"
+        }
+        "${item.originalSender} ← $dest"
     }
 
     Surface(
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, if (item.status == DispatchStatus.FAILED) CrimsonAlert.copy(alpha = 0.6f) else ObsidianBorder),
-        shape = RoundedCornerShape(8.dp),
-        modifier = Modifier.fillMaxWidth()
+        color = cardColor,
+        border = BorderStroke(1.dp, borderColor),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(if (isHeld) "held_dispatch_card_${item.id}" else "dispatch_card_${item.id}")
     ) {
-        Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isSimTest) {
-                        stringResource(R.string.logs_test_target, item.targetPhone)
-                    } else {
-                        "${item.originalSender} ← ${item.destinationLabel.ifBlank { item.targetPhone }}"
-                    },
-                    style = MaterialTheme.typography.labelMedium,
+                    text = targetText,
+                    style = MaterialTheme.typography.labelLarge,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -231,19 +257,28 @@ private fun CompactDispatchCard(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(
-                        imageVector = if (item.status == DispatchStatus.FAILED) Icons.Filled.Error else Icons.Filled.CheckCircle,
+                        imageVector = when {
+                            isHeld -> Icons.Filled.Schedule
+                            item.status == DispatchStatus.FAILED -> Icons.Filled.Error
+                            else -> Icons.Filled.CheckCircle
+                        },
                         contentDescription = null,
                         tint = statusColor,
-                        modifier = Modifier.size(12.dp)
+                        modifier = Modifier.size(14.dp)
                     )
-                    Text(text = statusLabel, style = MaterialTheme.typography.labelMedium, color = statusColor)
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = statusColor,
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
             Text(
                 text = item.messageBody,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
             Row(
@@ -256,10 +291,18 @@ private fun CompactDispatchCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = TextMuted
                 )
-                if (DispatchStatusLabel.canRetry(item.status)) {
+                if (isHeld && item.channel.isBlank()) {
+                    Text(
+                        text = "يتحول تلقائياً بعد الإعداد",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = AmberAccent
+                    )
+                } else if (DispatchStatusLabel.canRetry(item.status)) {
                     TextButton(
                         onClick = onRetry,
-                        modifier = Modifier.testTag("retry_dispatch_button_${item.id}")
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("retry_dispatch_button_${item.id}")
                     ) {
                         Text(
                             text = stringResource(R.string.action_retry_short),
@@ -269,8 +312,12 @@ private fun CompactDispatchCard(
                     }
                 }
             }
-            if (!item.errorReason.isNullOrBlank()) {
-                Text(text = item.errorReason, style = MaterialTheme.typography.bodySmall, color = CrimsonAlert)
+            if (displayReason.isNotBlank()) {
+                Text(
+                    text = displayReason,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (isHeld) AmberAccent else CrimsonAlert
+                )
             }
         }
     }

@@ -631,7 +631,10 @@ fun UserDashboardScreen(
                                 undeliveredCount = state.notDeliveredCount,
                                 isBusy = state.isRunningDiagnostic || state.isRunningSelfTest,
                                 onToggleForwarding = onToggleForwarding,
-                                onPrimaryAction = handlePrimaryHeroAction
+                                onPrimaryAction = handlePrimaryHeroAction,
+                                onFixIssue = { issue ->
+                                    handlePrimaryHeroAction(UnifiedStatusPresenter.actionForIssue(issue).second)
+                                }
                             )
                         }
 

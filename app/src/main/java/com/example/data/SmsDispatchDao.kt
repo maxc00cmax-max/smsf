@@ -199,6 +199,34 @@ interface SmsDispatchDao {
     suspend fun resetForManualRetry(id: Long, nowMs: Long)
 
     /**
+     * Re-binds a notification captured while no destination matched or existed to the newly ready
+     * destination and queues it for sending without losing its text or arrival order.
+     */
+    @Query(
+        """
+        UPDATE sms_dispatches
+        SET destinationId = :destinationId,
+            destinationLabel = :destinationLabel,
+            channel = :channel,
+            targetPhone = :targetPhone,
+            sendSubscriptionId = :sendSubscriptionId,
+            status = 'PENDING',
+            nextRetryAtMs = 0,
+            updatedAtMs = :nowMs
+        WHERE id = :id AND status = 'FAILED' AND channel = ''
+        """
+    )
+    suspend fun bindHeldRowForRetry(
+        id: Long,
+        destinationId: String,
+        destinationLabel: String,
+        channel: String,
+        targetPhone: String,
+        sendSubscriptionId: Int,
+        nowMs: Long
+    ): Int
+
+    /**
      * Rows the carrier took but whose sent callback never arrived. They are marked terminal,
      * never resent, so a lost callback cannot turn into a duplicate message for the customer.
      */

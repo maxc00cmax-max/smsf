@@ -1838,9 +1838,10 @@ internal fun CompactNotificationRuleCard(
                                 append(entry.appLabel)
                                 append(" · ")
                                 append(entry.reasonArabic())
-                                if (entry.detail.isNotBlank()) {
+                                val detailText = com.example.sms.HeldCapturePresenter.captureDetailArabic(entry.detail)
+                                if (detailText.isNotBlank()) {
                                     append("\n")
-                                    append(entry.detail)
+                                    append(detailText)
                                 }
                             },
                             style = MaterialTheme.typography.labelMedium,

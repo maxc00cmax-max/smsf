@@ -90,6 +90,15 @@ class SmsCaptureWithoutNotificationsTest {
         ) = Unit
         override suspend fun wakeDeferredForNetwork(nowMs: Long): Int = 0
         override suspend fun resetForManualRetry(id: Long, nowMs: Long) = Unit
+        override suspend fun bindHeldRowForRetry(
+            id: Long,
+            destinationId: String,
+            destinationLabel: String,
+            channel: String,
+            targetPhone: String,
+            sendSubscriptionId: Int,
+            nowMs: Long
+        ): Int = 0
         override suspend fun deleteTerminalBefore(cutoffMs: Long): Int = 0
         override suspend fun clearAll() = Unit
 

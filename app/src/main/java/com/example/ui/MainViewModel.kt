@@ -1422,6 +1422,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         if (!updated.isForwardingEnabled) {
                             SmsForwardService.stop(app)
                             SmsWatchdogJobService.cancel(app)
+                        } else {
+                            runCatching {
+                                com.example.sms.SmsDispatcher(app).releaseBlocked(
+                                    com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED
+                                )
+                            }
                         }
                         when (coordination) {
                             is NotificationScopeCoordinator.GlobalSaveDecision.AllowedCoordinated -> diag.copy(

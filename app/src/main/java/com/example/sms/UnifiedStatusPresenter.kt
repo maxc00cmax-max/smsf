@@ -171,7 +171,7 @@ object UnifiedStatusPresenter {
         )
     }
 
-    private fun actionForIssue(issue: ReadinessIssue): Pair<String, UnifiedPrimaryAction> =
+    fun actionForIssue(issue: ReadinessIssue): Pair<String, UnifiedPrimaryAction> =
         when (issue.fixTarget) {
             ReadinessFixTarget.ENABLE_FORWARDING ->
                 "تشغيل التحويل" to UnifiedPrimaryAction.EnableForwarding

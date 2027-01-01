@@ -70,6 +70,89 @@ class HeldCaptureAndReasonsTest {
         assertEquals(CaptureOutcome.NOT_MATCHED, restored.first().outcome)
     }
 
+    @Test
+    fun `held capture reason with package suffix still releases on CONFIG_SAVED`() {
+        assertEquals(
+            BlockedReasonRelease.Event.CONFIG_SAVED,
+            BlockedReasonRelease.eventFor("no_destination:com.whatsapp")
+        )
+        assertTrue(
+            BlockedReasonRelease.clears(
+                BlockedReasonRelease.Event.CONFIG_SAVED,
+                "no_matching_destination:com.bank.app"
+            )
+        )
+        assertTrue(
+            BlockedReasonRelease.clears(
+                BlockedReasonRelease.Event.CONFIG_SAVED,
+                "destination_muted:com.vodafone.cash"
+            )
+        )
+    }
+
+    @Test
+    fun `bindHeldRowForRetry binds blank-channel held capture and preserves order and text`() =
+        kotlinx.coroutines.runBlocking {
+            val context = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>()
+            val db = androidx.room.Room.inMemoryDatabaseBuilder(
+                context,
+                com.example.data.AppDatabase::class.java
+            ).allowMainThreadQueries().build()
+            try {
+                val dao = db.smsDispatchDao()
+                val createdAt = 1_700_000_000_000L
+                val heldId = dao.insert(
+                    com.example.data.SmsDispatchEntity(
+                        originalSender = "BankApp",
+                        matchedSection = "BankApp",
+                        messageBody = "تحويل 500 جنيه",
+                        targetPhone = "",
+                        subscriptionId = -1,
+                        dedupeHash = "hash-held-1",
+                        destinationId = "",
+                        destinationLabel = "",
+                        channel = "",
+                        status = com.example.data.DispatchStatus.FAILED,
+                        errorReason = "no_destination:com.bank.app",
+                        createdAtMs = createdAt,
+                        updatedAtMs = createdAt
+                    )
+                )
+                val boundRows = dao.bindHeldRowForRetry(
+                    id = heldId,
+                    destinationId = "bot-1",
+                    destinationLabel = "بوت البنك",
+                    channel = "TELEGRAM",
+                    targetPhone = "",
+                    sendSubscriptionId = -1,
+                    nowMs = createdAt + 10_000L
+                )
+                assertEquals(1, boundRows)
+                val updated = dao.getById(heldId)!!
+                assertEquals(com.example.data.DispatchStatus.PENDING, updated.status)
+                assertEquals("TELEGRAM", updated.channel)
+                assertEquals("bot-1", updated.destinationId)
+                assertEquals("بوت البنك", updated.destinationLabel)
+                assertEquals("تحويل 500 جنيه", updated.messageBody)
+                assertEquals(createdAt, updated.createdAtMs)
+                assertEquals("no_destination:com.bank.app", updated.errorReason)
+
+                // Already-bound row must not be overwritten by bindHeldRowForRetry.
+                val secondAttempt = dao.bindHeldRowForRetry(
+                    id = heldId,
+                    destinationId = "bot-2",
+                    destinationLabel = "بوت آخر",
+                    channel = "TELEGRAM",
+                    targetPhone = "",
+                    sendSubscriptionId = -1,
+                    nowMs = createdAt + 20_000L
+                )
+                assertEquals(0, secondAttempt)
+            } finally {
+                db.close()
+            }
+        }
+
     private fun decision(outcome: CaptureOutcome, body: String = "") = CaptureDecision(
         packageName = "com.whatsapp",
         appLabel = "WhatsApp",

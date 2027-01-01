@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.sms.ReadinessIssue
 import com.example.sms.UnifiedDashboardStatus
 import com.example.sms.UnifiedPrimaryAction
 import com.example.sms.UnifiedTone
@@ -82,9 +83,11 @@ fun UnifiedStatusHeroCard(
     isBusy: Boolean,
     onToggleForwarding: (Boolean) -> Unit,
     onPrimaryAction: (UnifiedPrimaryAction) -> Unit,
+    onFixIssue: ((ReadinessIssue) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showMoreIssues by remember { mutableStateOf(false) }
+    var selectedIssue by remember { mutableStateOf<ReadinessIssue?>(null) }
 
     val targetContainer = when (status.tone) {
         UnifiedTone.HEALTHY_PROVEN -> EmeraldContainer
@@ -325,25 +328,45 @@ fun UnifiedStatusHeroCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         status.secondaryIssues.forEach { issue ->
+                            val issueFix = StatusFixPolicy.forIssue(issue)
                             Surface(
                                 color = ObsidianSurfaceElevated,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, ObsidianBorder.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { selectedIssue = issue }
+                                    .testTag("hero_secondary_issue_${issue.id}")
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = issue.titleArabic,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = TextPrimary
-                                    )
-                                    Text(
-                                        text = issue.detailArabic,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = TextSecondary
-                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Text(
+                                            text = issue.titleArabic,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = TextPrimary
+                                        )
+                                        Text(
+                                            text = issue.detailArabic,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    if (issueFix.hasAction && onFixIssue != null) {
+                                        Text(
+                                            text = issue.fixLabelArabic,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = AmberAccent,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -351,6 +374,14 @@ fun UnifiedStatusHeroCard(
                 }
             }
         }
+    }
+
+    selectedIssue?.let { issue ->
+        StatusFixDialog(
+            fix = StatusFixPolicy.forIssue(issue),
+            onAction = { onFixIssue?.invoke(issue) },
+            onDismiss = { selectedIssue = null }
+        )
     }
 }
 

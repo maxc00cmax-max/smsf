@@ -507,6 +507,7 @@ class NotificationRelayService : NotificationListenerService() {
                 val dao = app.database.smsDispatchDao()
                 val now = System.currentTimeMillis()
                 if (dao.countRecentWithHash(dedupeHash, "", now - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS) > 0) return
+                val reasonWithPkg = if (pkg.isNotBlank()) "$reason:$pkg" else reason
                 dao.insert(
                     SmsDispatchEntity(
                         originalSender = appLabel.ifBlank { pkg },
@@ -519,7 +520,7 @@ class NotificationRelayService : NotificationListenerService() {
                         destinationLabel = "",
                         channel = "",
                         status = DispatchStatus.FAILED,
-                        errorReason = reason,
+                        errorReason = reasonWithPkg,
                         createdAtMs = postTimeMs.takeIf { it > 0L } ?: now,
                         updatedAtMs = now
                     )
@@ -640,11 +641,19 @@ class NotificationRelayService : NotificationListenerService() {
                     !config.isForwardingEnabled -> CaptureOutcome.SOURCE_OFF
                     !config.notificationForwardingEnabled -> CaptureOutcome.SOURCE_OFF
                     !config.notificationRuleVerified -> CaptureOutcome.RULE_NOT_VERIFIED
-                    !config.isDestinationReady -> CaptureOutcome.DESTINATION_NOT_READY
                     else -> null
                 }
                 if (blocked != null) {
                     recordDecisionFor(appContext, postTimeMs, pkg, title, blocked, "")
+                    return emptyList()
+                }
+                val appLabelEarly = appLabel
+                if (!config.isDestinationReady) {
+                    holdCapture(appContext, postTimeMs, pkg, title, combined, appLabelEarly, preHash, "no_destination")
+                    recordDecisionFor(
+                        appContext, postTimeMs, pkg, title,
+                        CaptureOutcome.DESTINATION_NOT_READY, "no_destination", combined
+                    )
                     return emptyList()
                 }
 

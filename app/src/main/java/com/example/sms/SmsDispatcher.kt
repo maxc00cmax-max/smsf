@@ -165,14 +165,123 @@ class SmsDispatcher(private val context: Context) {
     suspend fun releaseBlocked(event: com.example.core.BlockedReasonRelease.Event, nowMs: Long = System.currentTimeMillis()): Int {
         if (event == com.example.core.BlockedReasonRelease.Event.NONE) return 0
         val held = runCatching { dispatchDao.heldRows() }.getOrDefault(emptyList())
+        val config = if (event == com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED) {
+            runCatching { securityRepo.getForwardingConfig() }.getOrNull()
+        } else {
+            null
+        }
         var released = 0
         for (row in held) {
-            if (!com.example.core.BlockedReasonRelease.clears(event, row.errorReason.orEmpty())) continue
-            runCatching { dispatchDao.resetForManualRetry(row.id, nowMs) }
-            released++
+            val storedReason = row.errorReason.orEmpty()
+            if (!com.example.core.BlockedReasonRelease.clears(event, storedReason)) continue
+            if (row.channel.isBlank()) {
+                if (event != com.example.core.BlockedReasonRelease.Event.CONFIG_SAVED || config == null) continue
+                released += releaseHeldCaptureRow(row, config, storedReason, nowMs)
+            } else {
+                runCatching { dispatchDao.resetForManualRetry(row.id, nowMs) }
+                released++
+            }
         }
         if (released > 0) runCatching { drainQueue() }
         return released
+    }
+
+    private suspend fun releaseHeldCaptureRow(
+        row: SmsDispatchEntity,
+        config: ForwardingConfig,
+        storedReason: String,
+        nowMs: Long
+    ): Int {
+        if (!config.isForwardingEnabled || !config.notificationForwardingEnabled || !config.notificationRuleVerified) {
+            return 0
+        }
+        val targets = InboundQueueWriter.targetsFor(config)
+        if (targets.isEmpty()) return 0
+        val pkg = storedReason.substringAfter(':', "").trim()
+        val matchingTargets = targets.filter { destination ->
+            if (!destination.acceptNotifications) return@filter false
+            if (pkg.isBlank()) {
+                if (destination.notificationPackageFilter.isNotEmpty()) false
+                else if (destination.notificationPatternFilter.isBlank()) true
+                else {
+                    val rawPattern = destination.notificationPatternFilter.trim()
+                    val (mode, pattern) = if (rawPattern.startsWith("regex:", ignoreCase = true)) {
+                        com.example.data.NotificationFormatMode.REGEX_PATTERN to rawPattern.substring(6).trim()
+                    } else {
+                        com.example.data.NotificationFormatMode.CONTAINS_KEYWORD to rawPattern
+                    }
+                    NotificationMatcher.matches(
+                        selectedPackages = setOf("held.notification"),
+                        mode = mode,
+                        pattern = pattern,
+                        packageName = "held.notification",
+                        title = "",
+                        body = row.messageBody,
+                        captureAll = false
+                    )
+                }
+            } else {
+                BotRoutingPolicy.allowsNotification(destination, config, pkg, "", row.messageBody)
+            }
+        }
+        if (matchingTargets.isEmpty()) return 0
+        val pooledTargets = TelegramDestinationDispatch.collapseByChatPool(matchingTargets)
+        val freshTargets = pooledTargets.filter { destination ->
+            val memberIds = TelegramDestinationDispatch.poolMemberIds(destination, config.destinations)
+            memberIds.none { memberId ->
+                runCatching {
+                    dispatchDao.countRecentWithHash(
+                        row.dedupeHash,
+                        memberId,
+                        row.createdAtMs - NotificationDedupeTracker.SAME_CONTENT_WINDOW_MS
+                    )
+                }.getOrDefault(0) > 0
+            }
+        }
+        if (freshTargets.isEmpty()) return 0
+        var count = 0
+        val primary = freshTargets.first()
+        val bound = runCatching {
+            dispatchDao.bindHeldRowForRetry(
+                id = row.id,
+                destinationId = primary.id,
+                destinationLabel = primary.displayLabel(),
+                channel = if (primary.kind == com.example.data.DestinationKind.SMS) {
+                    DispatchChannelNames.SMS
+                } else {
+                    DispatchChannelNames.TELEGRAM
+                },
+                targetPhone = primary.phone,
+                sendSubscriptionId = config.preferredSubscriptionId,
+                nowMs = nowMs
+            )
+        }.getOrDefault(0)
+        if (bound > 0) {
+            count++
+            for (extra in freshTargets.drop(1)) {
+                runCatching {
+                    dispatchDao.insert(
+                        row.copy(
+                            id = 0L,
+                            destinationId = extra.id,
+                            destinationLabel = extra.displayLabel(),
+                            channel = if (extra.kind == com.example.data.DestinationKind.SMS) {
+                                DispatchChannelNames.SMS
+                            } else {
+                                DispatchChannelNames.TELEGRAM
+                            },
+                            targetPhone = extra.phone,
+                            sendSubscriptionId = config.preferredSubscriptionId,
+                            status = DispatchStatus.PENDING,
+                            nextRetryAtMs = 0L,
+                            updatedAtMs = nowMs
+                        )
+                    )
+                }
+                count++
+            }
+        }
+        return count
     }
 
     /** Retention is off by her decision; this exists so older call sites still compile and never delete. */

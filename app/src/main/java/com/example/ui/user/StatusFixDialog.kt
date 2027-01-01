@@ -3,16 +3,22 @@ package com.example.ui.user
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.AmberAccent
+import com.example.ui.theme.EmeraldOnPrimary
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
@@ -31,12 +37,17 @@ fun StatusFixDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
+        containerColor = ObsidianSurface,
+        titleContentColor = TextPrimary,
+        textContentColor = TextPrimary,
+        shape = RoundedCornerShape(20.dp),
         modifier = Modifier.testTag("status_fix_dialog"),
         title = {
             Text(
                 text = fix.title,
                 style = MaterialTheme.typography.titleMedium,
-                color = TextPrimary
+                color = TextPrimary,
+                fontWeight = FontWeight.Bold
             )
         },
         text = {
@@ -58,17 +69,23 @@ fun StatusFixDialog(
         },
         confirmButton = {
             if (fix.hasAction) {
-                TextButton(
+                Button(
                     onClick = {
                         onAction()
                         onDismiss()
                     },
-                    modifier = Modifier.testTag("status_fix_dialog_action")
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AmberAccent,
+                        contentColor = EmeraldOnPrimary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("status_fix_dialog_action")
                 ) {
                     Text(
                         text = "افتح مكان الإصلاح",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = AmberAccent
+                        style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
@@ -76,7 +93,9 @@ fun StatusFixDialog(
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                modifier = Modifier.testTag("status_fix_dialog_close")
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("status_fix_dialog_close")
             ) {
                 Text(text = "تمام", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
             }
